@@ -1,0 +1,24 @@
+[package]
+name = "httpc-gui"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "httpc desktop GUI (Tauri)"
+repository.workspace = true
+
+[lib]
+# The `_lib` suffix keeps the lib name unique and avoids conflicts with
+# the bin name (Windows-only cargo issue, see cargo#8519).
+name = "httpc_gui_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+httpc-core = { path = "../../crates/httpc-core" }
+tauri = { version = "2", features = [] }
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+serde = { workspace = true }
+serde_json = { workspace = true }

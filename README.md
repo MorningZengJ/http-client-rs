@@ -1,6 +1,6 @@
 # http-client-rs
 
-类似 IntelliJ IDEA HTTP Client 的命令行工具：在 `.http` 文件中按 IDEA 格式写好请求，直接发起。
+类似 IntelliJ IDEA HTTP Client 的工具集：在 `.http` 文件中按 IDEA 格式写好请求，用命令行或桌面 GUI 直接发起。
 
 ```bash
 httpc list requests.http          # 列出文件中的所有请求
@@ -12,16 +12,32 @@ httpc run requests.http --index 2 -e dev --var token=abc
 
 ## 项目结构
 
-| Crate | 说明 |
+| Crate / 目录 | 说明 |
 |-------|------|
-| `crates/httpc-core` | 核心库：解析、环境变量、`{{}}` 替换、请求执行、会话/请求链（后续 GUI 复用此库） |
+| `crates/httpc-core` | 核心库：解析、环境变量、`{{}}` 替换、请求执行、会话/请求链、编辑器诊断与补全（`analyze`） |
 | `crates/httpc-cli` | `httpc` 命令行，core 之上的薄壳 |
+| `gui/` | 桌面 GUI（Tauri 2 + React + Monaco），复用 core 的全部能力 |
 
 ```bash
 cargo build --release        # 产物：target/release/httpc.exe
 cargo test                   # 单元测试（不需要网络）
 cargo clippy --all-targets   # 静态检查
+
+# GUI 开发 / 构建（需要 Node.js）
+cd gui && npm install
+npm run tauri dev            # 开发模式（启动窗口）
+npm run tauri build          # 产物：gui/src-tauri/target/release/
 ```
+
+## 桌面 GUI
+
+- 打开 `.http` 文件，左侧请求列表、中间 Monaco 编辑器（VS Code 同款内核）、右侧响应面板
+- **语法高亮**：`.http` 专用 Monarch 语法（`###`、方法、header、`{{变量}}`、指令）
+- **语法检查**：解析错误 → 红色波浪线；未定义变量 / 非法动态变量 → 黄色警告（后端 `analyze` 模块，与 CLI/LSP 共享）
+- **语法提示**：按上下文补全——请求行补方法、header 区补常用 header、`{{` 内补环境/会话/动态变量、`> name = ` 后补提取源
+- 编辑器内容**未保存也可直接 Run**（后端按 buffer 解析，路径仅用于定位环境/文件引用）
+- 环境选择、Run / Run All、`>>` 保存结果、错误提示
+- `Ctrl+S` 保存
 
 ## `.http` 格式支持
 

@@ -1,6 +1,6 @@
 [workspace]
 resolver = "2"
-members = ["crates/httpc-core", "crates/httpc-cli"]
+members = ["crates/httpc-core", "crates/httpc-cli", "gui/src-tauri"]
 
 [workspace.package]
 version = "0.1.0"
@@ -22,3 +22,12 @@ uuid = { version = "1.29", features = ["v4"] }
 chrono = "0.4"
 regex = "1.13"
 form_urlencoded = "1.2"
+
+# Release profile for all binaries (CLI + GUI): small, optimized builds.
+# (Workspace-root profiles apply to every member.)
+[profile.release]
+codegen-units = 1
+lto = true
+opt-level = 3
+panic = "abort"
+strip = true

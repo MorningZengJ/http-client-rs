@@ -30,7 +30,7 @@ use std::path::{Path, PathBuf};
 use crate::error::{HttpcError, Result};
 
 /// Per-request flags parsed from `# @name` directive comments.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
 pub struct RequestFlags {
     /// `# @no-redirect` — do not follow redirects for this request.
     pub no_redirect: bool,
@@ -41,7 +41,7 @@ pub struct RequestFlags {
 }
 
 /// A `>>` / `>>!` response-save directive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SaveTarget {
     /// Destination path; may contain `{{variables}}` and
     /// `{{$historyFolder}}`. Relative paths resolve against the `.http`
@@ -54,7 +54,7 @@ pub struct SaveTarget {
 /// A `> name = source` variable-extraction rule: after the response
 /// arrives, `source` is evaluated and the value is stored as `name` for
 /// subsequent requests (see the session module).
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct ExtractRule {
     /// Variable name to set.
     pub name: String,
@@ -65,7 +65,7 @@ pub struct ExtractRule {
 
 /// A single request parsed from a `.http` file. Values may still contain
 /// unresolved `{{variable}}` placeholders.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct HttpRequest {
     /// Name given after `###`, if any.
     pub name: Option<String>,
@@ -88,7 +88,7 @@ pub struct HttpRequest {
 }
 
 /// All requests parsed from one `.http` file.
-#[derive(Debug, Clone, Default, PartialEq, Eq)]
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize)]
 pub struct HttpFile {
     pub path: PathBuf,
     pub requests: Vec<HttpRequest>,

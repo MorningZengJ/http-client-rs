@@ -13,7 +13,8 @@ use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, VarMap, resolve_dynamic, Sub
 
 /// Marker severity, editor-agnostic (map to Monaco `MarkerSeverity` /
 /// LSP `DiagnosticSeverity` at the boundary).
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum Severity {
     Error,
     Warning,
@@ -21,7 +22,7 @@ pub enum Severity {
 
 /// One diagnostic marker. Lines and columns are 0-based; `end_*` is
 /// exclusive, as Monaco expects.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct Diagnostic {
     pub line: usize,
     pub column: usize,
@@ -32,7 +33,8 @@ pub struct Diagnostic {
 }
 
 /// Completion kind, editor-agnostic.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, serde::Serialize)]
+#[serde(rename_all = "lowercase")]
 pub enum CompletionKind {
     Method,
     Header,
@@ -40,7 +42,7 @@ pub enum CompletionKind {
 }
 
 /// One completion candidate.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct CompletionItem {
     pub label: String,
     pub kind: CompletionKind,

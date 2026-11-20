@@ -45,7 +45,7 @@ pub struct RunOptions {
 }
 
 /// A file written by a `>>` directive.
-#[derive(Debug, Clone, PartialEq, Eq)]
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
 pub struct SavedFile {
     pub path: PathBuf,
     /// `false` when an existing file was kept because `>>` was used
@@ -54,7 +54,7 @@ pub struct SavedFile {
 }
 
 /// Result of running one request.
-#[derive(Debug)]
+#[derive(Debug, serde::Serialize)]
 pub struct RunResult {
     /// Environment that was selected, if any.
     pub selected_environment: Option<String>,
@@ -80,7 +80,26 @@ pub async fn run_file(
     index: Option<usize>,
     options: &RunOptions,
 ) -> Result<RunResult> {
-    let file = parser::parse_file(path)?;
+    let path = path.as_ref();
+    let content = std::fs::read_to_string(path).map_err(|source| HttpcError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    run_str(&content, path, name, index, options).await
+}
+
+/// Like [`run_file`], but executes an in-memory buffer — the path is
+/// still used for `.http`-relative context (file references, environment
+/// and session discovery). This is what editors call for unsaved
+/// changes.
+pub async fn run_str(
+    content: &str,
+    path: &Path,
+    name: Option<&str>,
+    index: Option<usize>,
+    options: &RunOptions,
+) -> Result<RunResult> {
+    let file = parser::parse_str(content, path)?;
     let request = file.select(name, index)?.clone();
     let mut chain = ChainState::load(&file.path, options)?;
     let result = run_one(&file, &request, &chain, options).await?;
@@ -95,7 +114,17 @@ pub async fn run_file(
 /// `> name = source` rules become available to subsequent requests (both
 /// in this run and in later invocations via the session file).
 pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> Result<Vec<RunResult>> {
-    let file = parser::parse_file(path)?;
+    let path = path.as_ref();
+    let content = std::fs::read_to_string(path).map_err(|source| HttpcError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    run_all_str(&content, path, options).await
+}
+
+/// Buffer variant of [`run_all`] (see [`run_str`]).
+pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> Result<Vec<RunResult>> {
+    let file = parser::parse_str(content, path)?;
     let mut chain = ChainState::load(&file.path, options)?;
     let mut results = Vec::with_capacity(file.requests.len());
     for request in &file.requests {

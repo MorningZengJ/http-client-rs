@@ -31,7 +31,7 @@ impl Default for ExecOptions {
 }
 
 /// A completed HTTP response.
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, serde::Serialize)]
 pub struct ExecResponse {
     /// Status code (e.g. `200`).
     pub status: u16,
