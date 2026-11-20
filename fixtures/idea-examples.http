@@ -1,0 +1,50 @@
+### GET request with a header
+GET https://examples.http-client.intellij.net/ip
+Accept: application/json
+
+### GET request with parameter
+GET https://examples.http-client.intellij.net/get?show_env=1
+Accept: application/json
+
+### GET request with environment variables
+// Tip: putting scheme:// + host to {{host}} allows switching schemes between different environments
+GET {{host}}/get?show_env={{show_env}}
+Accept: application/json
+
+### GET request with disabled redirects
+# @no-redirect
+GET https://examples.http-client.intellij.net/status/301
+
+### GET request without cookies
+# @no-cookie-jar
+GET https://examples.http-client.intellij.net/cookies
+
+### GET request with cookie passed through headers
+GET https://examples.http-client.intellij.net/cookies
+Cookie: theme=darcula; last_searched_location=IJburg
+
+### GET request with dynamic variables
+GET https://examples.http-client.intellij.net/anything?id={{$random.uuid}}&ts={{$timestamp}}
+
+### GET request with HTTP/2 protocol
+GET https://examples.http-client.intellij.net/get HTTP/2
+
+### Send POST request with json body
+POST https://examples.http-client.intellij.net/post
+Content-Type: application/json
+
+{
+  "id": 999,
+  "value": "content"
+}
+
+### Send request with dynamic variables in request's body
+POST https://examples.http-client.intellij.net/post
+Content-Type: application/json
+
+{
+  "id": "{{$random.uuid}}",
+  "price": {{$random.integer()}},
+  "ts": {{$timestamp}},
+  "value": "content"
+}

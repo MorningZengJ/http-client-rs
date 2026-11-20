@@ -1,0 +1,8 @@
+/target
+**/*.rs.bk
+
+# IDE
+/.idea/
+
+# httpc runtime state (extracted variables from request chaining)
+.httpc-session.json

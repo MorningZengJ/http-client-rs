@@ -1,0 +1,20 @@
+[package]
+name = "httpc-core"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Parse and execute IDEA-style .http request files"
+repository.workspace = true
+
+[dependencies]
+reqwest = { workspace = true }
+serde = { workspace = true }
+serde_json = { workspace = true }
+thiserror = { workspace = true }
+rand = { workspace = true }
+uuid = { workspace = true }
+chrono = { workspace = true }
+regex = { workspace = true }
+
+[dev-dependencies]
+tokio = { workspace = true }

@@ -1,0 +1,12 @@
+### 告警列表分页查询
+POST {{host-se}}/monitor-alarms/alarm/list
+Cookie: {{cookie}}
+Trust-Headers: msisdn
+msisdn: {{msisdn}}
+Content-Type: application/json
+
+{
+}
+
+### 健康检查
+GET {{host-se}}/actuator/health

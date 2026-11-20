@@ -1,0 +1,19 @@
+[package]
+name = "httpc-cli"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "CLI for running IDEA-style .http request files"
+repository.workspace = true
+
+[[bin]]
+name = "httpc"
+path = "src/main.rs"
+
+[dependencies]
+httpc-core = { path = "../httpc-core" }
+anyhow = { workspace = true }
+clap = { workspace = true }
+tokio = { workspace = true }
+colored = { workspace = true }
+serde_json = { workspace = true }

@@ -1,0 +1,12 @@
+# Normalize line endings: store LF in the repo, checkout native (CRLF on Windows).
+* text=auto
+
+*.rs    text eol=lf
+*.toml  text eol=lf
+*.md    text eol=lf
+*.json  text eol=lf
+*.http  text eol=lf
+*.sh    text eol=lf
+
+*.png   binary
+*.ico   binary

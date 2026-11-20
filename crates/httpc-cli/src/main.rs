@@ -1,0 +1,176 @@
+//! `httpc` — run IDEA-style `.http` request files from the command line.
+
+use std::path::PathBuf;
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use clap::{Args, Parser, Subcommand};
+use colored::Colorize;
+use httpc_core::exec::ExecOptions;
+use httpc_core::{RunOptions, env, parser};
+
+#[derive(Parser)]
+#[command(
+    name = "httpc",
+    version,
+    about = "Run IDEA-style .http request files",
+    long_about = None
+)]
+struct Cli {
+    #[command(subcommand)]
+    command: Command,
+}
+
+#[derive(Subcommand)]
+enum Command {
+    /// List the requests contained in a .http file
+    List {
+        /// Path to the .http file
+        file: PathBuf,
+    },
+    /// Execute a request from a .http file
+    Run(RunArgs),
+}
+
+#[derive(Args)]
+struct RunArgs {
+    /// Path to the .http file
+    file: PathBuf,
+
+    /// Select by the name written after ###
+    #[arg(long, conflicts_with = "index")]
+    name: Option<String>,
+
+    /// Select by 0-based index (see `httpc list`)
+    #[arg(long)]
+    index: Option<usize>,
+
+    /// Environment name from http-client.env.json
+    #[arg(short = 'e', long)]
+    env: Option<String>,
+
+    /// Override a variable; repeatable, e.g. --var token=abc
+    #[arg(long = "var", value_name = "KEY=VALUE")]
+    vars: Vec<String>,
+
+    /// Request timeout in seconds
+    #[arg(long, default_value_t = 30)]
+    timeout: u64,
+
+    /// Accept invalid TLS certificates
+    #[arg(long)]
+    insecure: bool,
+
+    /// Do not follow redirects
+    #[arg(long)]
+    no_follow: bool,
+
+    /// Include response headers in the output
+    #[arg(short = 'v', long)]
+    verbose: bool,
+}
+
+#[tokio::main]
+async fn main() {
+    if let Err(err) = run().await {
+        eprintln!("{} {err:#}", "error:".red().bold());
+        std::process::exit(1);
+    }
+}
+
+async fn run() -> Result<()> {
+    match Cli::parse().command {
+        Command::List { file } => list(&file),
+        Command::Run(args) => run_request(args).await,
+    }
+}
+
+fn list(file: &PathBuf) -> Result<()> {
+    let http_file = parser::parse_file(file)
+        .with_context(|| format!("failed to parse {}", file.display()))?;
+    for (index, request) in http_file.requests.iter().enumerate() {
+        let name = request.name.as_deref().unwrap_or("-");
+        println!(
+            "{index:>3}  {} {}  ({})",
+            request.method.bold(),
+            request.url.cyan(),
+            name
+        );
+    }
+    Ok(())
+}
+
+async fn run_request(args: RunArgs) -> Result<()> {
+    let cli_vars = env::parse_var_assignments(&args.vars).context("invalid --var assignment")?;
+    let options = RunOptions {
+        env_name: args.env.clone(),
+        cli_vars,
+        exec: ExecOptions {
+            timeout: Some(Duration::from_secs(args.timeout)),
+            insecure: args.insecure,
+            follow_redirects: !args.no_follow,
+        },
+    };
+
+    let name = args.name.as_deref();
+    let result = httpc_core::run_file(&args.file, name, args.index, &options)
+        .await
+        .with_context(|| format!("request failed for {}", args.file.display()))?;
+
+    print_request_line(&result);
+    print_response(&result.response, args.verbose);
+    Ok(())
+}
+
+fn print_request_line(result: &httpc_core::RunResult) {
+    let label = result.request.name.as_deref().unwrap_or("-");
+    let mut line = format!(
+        "{} {} {}",
+        "→".dimmed(),
+        result.request.method.bold(),
+        result.request.url.cyan()
+    );
+    if let Some(env) = &result.selected_environment {
+        line.push_str(&format!("  {} {env}", "env:".dimmed()));
+    }
+    if label != "-" {
+        line.push_str(&format!("  {}", format!("({label})").dimmed()));
+    }
+    println!("{line}");
+}
+
+fn print_response(response: &httpc_core::exec::ExecResponse, verbose: bool) {
+    let status_text = format!("{} {}", response.status, response.reason);
+    let colored_status = match response.status {
+        200..=299 => status_text.green().bold(),
+        300..=399 => status_text.cyan().bold(),
+        400..=499 => status_text.yellow().bold(),
+        _ => status_text.red().bold(),
+    };
+    println!(
+        "{} {} {}",
+        "←".dimmed(),
+        colored_status,
+        format!("({})", format_duration(response.elapsed)).dimmed()
+    );
+    if verbose {
+        for (header, value) in &response.headers {
+            println!("   {}: {}", header.dimmed(), value);
+        }
+    }
+
+    println!();
+    let text = response
+        .pretty_body()
+        .unwrap_or_else(|| response.body_text());
+    println!("{text}");
+}
+
+fn format_duration(duration: Duration) -> String {
+    let millis = duration.as_millis();
+    if millis < 1_000 {
+        format!("{millis}ms")
+    } else {
+        format!("{:.2}s", duration.as_secs_f64())
+    }
+}
