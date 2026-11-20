@@ -570,6 +570,7 @@ name = "httpc-core"
 version = "0.1.0"
 dependencies = [
  "chrono",
+ "form_urlencoded",
  "rand",
  "regex",
  "reqwest",

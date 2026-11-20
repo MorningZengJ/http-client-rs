@@ -107,6 +107,16 @@ pub fn substitute_request(
         .as_ref()
         .map(|body| substitute(body, vars).map_err(map_err))
         .transpose()?;
+    let save_targets = request
+        .save_targets
+        .iter()
+        .map(|target| {
+            Ok(crate::parser::SaveTarget {
+                path: substitute(&target.path, vars).map_err(map_err)?,
+                force: target.force,
+            })
+        })
+        .collect::<std::result::Result<Vec<_>, HttpcError>>()?;
 
     Ok(HttpRequest {
         name: request.name.clone(),
@@ -116,6 +126,8 @@ pub fn substitute_request(
         body,
         line: request.line,
         flags: request.flags,
+        save_targets,
+        extract: request.extract.clone(),
     })
 }
 
@@ -297,6 +309,8 @@ mod tests {
             body: None,
             line: 1,
             flags: Default::default(),
+            save_targets: vec![],
+            extract: vec![],
         }
     }
 
@@ -343,6 +357,8 @@ mod tests {
             body: Some("{\"k\":\"{{token}}\"}".into()),
             line: 1,
             flags: Default::default(),
+            save_targets: vec![],
+            extract: vec![],
         };
         let v = vars(&[("host", "http://h"), ("token", "t0")]);
         let resolved = substitute_request(&req, &v).unwrap();

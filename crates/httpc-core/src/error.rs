@@ -52,6 +52,19 @@ pub enum HttpcError {
         feature: String,
     },
 
+    #[error("cannot extract variable {var:?} from {from:?}: {reason}")]
+    Extract {
+        var: String,
+        from: String,
+        reason: String,
+    },
+
+    #[error("invalid session file {path}: {source}")]
+    SessionParse {
+        path: PathBuf,
+        source: serde_json::Error,
+    },
+
     #[error("invalid request line at {path}:{line}: {message}")]
     InvalidRequestLine {
         path: PathBuf,

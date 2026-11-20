@@ -4,5 +4,7 @@
 # IDE
 /.idea/
 
-# httpc runtime state (extracted variables from request chaining)
+# httpc runtime state (extracted variables from request chaining,
+# saved responses from >> directives)
 .httpc-session.json
+.httpc-history/

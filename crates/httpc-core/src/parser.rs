@@ -11,15 +11,19 @@
 //! - Lines up to the first blank line are headers (`Name: Value`, split
 //!   on the first colon only).
 //! - Everything after the first blank line is the raw body, except that
-//!   leading comment (`#`, `//`) and directive (`>>`, `>>!`) lines are
-//!   stripped before the body starts.
+//!   leading comment (`#`, `//`) and directive lines are stripped before
+//!   the body starts.
 //! - Comments (`#`, `//`) are recognized in the request-line/header
 //!   section and at the start of the body, never inside body content.
 //! - `# @directive` comments become [`RequestFlags`].
-//! - Response-save directives (`>>`, `>>!`) are recognized and ignored
-//!   (saving is not implemented yet).
-//! - File body references (`< file`) and response handler scripts
-//!   (`> ...`) are rejected with [`HttpcError::Unsupported`].
+//! - `>>` / `>>!` lines are response-save directives ([`SaveTarget`]).
+//! - `> name = source` lines are variable-extraction rules
+//!   ([`ExtractRule`]); `> {% ... %}` scripts are rejected with
+//!   [`HttpcError::Unsupported`].
+//! - A body consisting of (or containing) a `< path` line reads that
+//!   file — path relative to the `.http` file — as body content. Lines
+//!   starting with `<` that are not followed by whitespace (e.g. XML
+//!   `<root>`) are left untouched.
 
 use std::path::{Path, PathBuf};
 
@@ -34,6 +38,29 @@ pub struct RequestFlags {
     pub no_cookie_jar: bool,
     /// `# @no-auto-encoding` — send the body exactly as written.
     pub no_auto_encoding: bool,
+}
+
+/// A `>>` / `>>!` response-save directive.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct SaveTarget {
+    /// Destination path; may contain `{{variables}}` and
+    /// `{{$historyFolder}}`. Relative paths resolve against the `.http`
+    /// file's directory.
+    pub path: String,
+    /// `>>!` — overwrite an existing file. `>>` skips existing files.
+    pub force: bool,
+}
+
+/// A `> name = source` variable-extraction rule: after the response
+/// arrives, `source` is evaluated and the value is stored as `name` for
+/// subsequent requests (see the session module).
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtractRule {
+    /// Variable name to set.
+    pub name: String,
+    /// Where to read the value from: `json.path.to.value`,
+    /// `header.Header-Name`, or `body`.
+    pub source: String,
 }
 
 /// A single request parsed from a `.http` file. Values may still contain
@@ -54,6 +81,10 @@ pub struct HttpRequest {
     pub line: usize,
     /// Directives (`@no-redirect`, …) parsed from comments.
     pub flags: RequestFlags,
+    /// `>>` response-save targets.
+    pub save_targets: Vec<SaveTarget>,
+    /// `> name = source` extraction rules for subsequent requests.
+    pub extract: Vec<ExtractRule>,
 }
 
 /// All requests parsed from one `.http` file.
@@ -96,7 +127,8 @@ pub fn parse_file(path: impl AsRef<Path>) -> Result<HttpFile> {
     parse_str(&content, path)
 }
 
-/// Parse `.http` content already in memory.
+/// Parse `.http` content already in memory. `< file` references are
+/// resolved relative to `path`'s directory.
 pub fn parse_str(content: &str, path: impl AsRef<Path>) -> Result<HttpFile> {
     let path = path.as_ref().to_path_buf();
     // Strip UTF-8 BOM (Windows editors add it) and normalize all line endings.
@@ -132,6 +164,43 @@ pub fn parse_str(content: &str, path: impl AsRef<Path>) -> Result<HttpFile> {
     Ok(HttpFile { path, requests })
 }
 
+/// Mutable state accumulated while scanning one block.
+#[derive(Default)]
+struct BlockParts {
+    directives: Vec<String>,
+    save_targets: Vec<SaveTarget>,
+    extract: Vec<ExtractRule>,
+}
+
+impl BlockParts {
+    /// Classify a comment/directive line outside established body content;
+    /// returns `true` when the line was consumed.
+    fn consume_line(&mut self, line: &str) -> bool {
+        if let Some(comment) = comment_content(line) {
+            if let Some(directive) = directive_name(comment) {
+                self.directives.push(directive.to_string());
+            }
+            return true;
+        }
+        self.consume_directives(line)
+    }
+
+    /// Consume save/extract directive lines only (comments are left
+    /// alone). Used inside established body content, where comments are
+    /// ordinary text.
+    fn consume_directives(&mut self, line: &str) -> bool {
+        if let Some(target) = parse_save_directive(line) {
+            self.save_targets.push(target);
+            return true;
+        }
+        if let Some(rule) = parse_extract_directive(line) {
+            self.extract.push(rule);
+            return true;
+        }
+        false
+    }
+}
+
 /// Parse one block of lines into a request. Returns `None` for blocks that
 /// contain no request line (e.g. a trailing `###` or comment-only block).
 fn parse_block(
@@ -139,25 +208,22 @@ fn parse_block(
     name: Option<String>,
     path: &Path,
 ) -> Result<Option<HttpRequest>> {
-    let mut directives: Vec<&str> = Vec::new();
+    let mut parts = BlockParts::default();
 
     // Phase 1: locate the request line (skip blanks, comments, directives;
-    // reject unsupported constructs with a clear error).
+    // reject constructs that cannot work in this position).
     let mut i = 0;
     while i < lines.len() {
         let (line_no, line) = lines[i];
-        if let Some(comment) = comment_content(line) {
-            if let Some(directive) = directive_name(comment) {
-                directives.push(directive);
-            }
+        if parts.consume_line(line) {
             i += 1;
             continue;
         }
-        if line.trim().is_empty() || is_save_directive(line) {
+        if line.trim().is_empty() {
             i += 1;
             continue;
         }
-        if let Some(feature) = unsupported_feature(line) {
+        if let Some(feature) = misplaced_in_header(line) {
             return Err(HttpcError::Unsupported {
                 path: path.to_path_buf(),
                 line: line_no,
@@ -174,7 +240,7 @@ fn parse_block(
     i += 1;
 
     // Phase 2: headers until the first blank line, then body. Comments and
-    // save directives are stripped while the body has not started yet.
+    // directive lines are stripped while the body has not started yet.
     let mut headers = Vec::new();
     let mut body_lines: Vec<&str> = Vec::new();
     let mut in_body = false;
@@ -182,30 +248,25 @@ fn parse_block(
         let (line_no, line) = lines[i];
         if in_body {
             let body_started = !body_lines.is_empty();
-            if !body_started
-                && (line.trim().is_empty()
-                    || comment_content(line).is_some()
-                    || is_save_directive(line))
-            {
-                // Leading comments/directives/blanks are not body content.
-            } else if !body_started && let Some(feature) = unsupported_feature(line) {
+            if !body_started && (line.trim().is_empty() || parts.consume_line(line)) {
+                // Leading blanks/comments/directives are not body content.
+            } else if !body_started && line.trim_start().starts_with('>') {
                 return Err(HttpcError::Unsupported {
                     path: path.to_path_buf(),
                     line: line_no,
-                    feature: feature.to_string(),
+                    feature: script_error_message().to_string(),
                 });
+            } else if body_started && parts.consume_directives(line) {
+                // `>>` / `>` directives are recognized anywhere in the
+                // body too; ordinary content (incl. comments) is kept.
             } else {
                 body_lines.push(line);
             }
         } else if line.trim().is_empty() {
             in_body = true;
-        } else if let Some(comment) = comment_content(line) {
-            if let Some(directive) = directive_name(comment) {
-                directives.push(directive);
-            }
-        } else if is_save_directive(line) {
-            // `>>` / `>>!` response-save: recognized, not yet implemented.
-        } else if let Some(feature) = unsupported_feature(line) {
+        } else if parts.consume_line(line) {
+            // Comment / save / extract directive in the header section.
+        } else if let Some(feature) = misplaced_in_header(line) {
             return Err(HttpcError::Unsupported {
                 path: path.to_path_buf(),
                 line: line_no,
@@ -238,7 +299,7 @@ fn parse_block(
         body_lines.pop();
     }
     let body = if in_body && !body_lines.is_empty() {
-        Some(body_lines.join("\n"))
+        Some(expand_body_file_refs(&body_lines, path)?)
     } else {
         None
     };
@@ -250,7 +311,9 @@ fn parse_block(
         headers,
         body,
         line: req_line_no,
-        flags: flags_from_directives(&directives),
+        flags: flags_from_directives(&parts.directives),
+        save_targets: parts.save_targets,
+        extract: parts.extract,
     }))
 }
 
@@ -277,32 +340,74 @@ fn directive_name(comment: &str) -> Option<&str> {
         .map(|rest| rest.split_whitespace().next().unwrap_or(""))
 }
 
-/// `>>` / `>>!` response-save directives.
-fn is_save_directive(line: &str) -> bool {
-    line.trim_start().starts_with(">>")
+/// `>> path` / `>>! path` response-save directives.
+fn parse_save_directive(line: &str) -> Option<SaveTarget> {
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix(">>")?;
+    let force = rest.starts_with('!');
+    let path = rest.strip_prefix('!').unwrap_or(rest).trim();
+    if path.is_empty() {
+        return None;
+    }
+    Some(SaveTarget {
+        path: path.to_string(),
+        force,
+    })
 }
 
-/// Constructs we recognize but cannot execute yet, with a display name
-/// for the error message. `None` for ordinary lines.
-fn unsupported_feature(line: &str) -> Option<&'static str> {
+/// `> name = source` variable-extraction rules. Returns `None` for `>>`
+/// save directives (handled separately) and for `> {%` scripts (rejected
+/// by [`misplaced_or_unsupported`]).
+fn parse_extract_directive(line: &str) -> Option<ExtractRule> {
     let trimmed = line.trim_start();
-    if trimmed.starts_with('<') {
-        return Some("file body reference (`< file`)");
+    let rest = trimmed.strip_prefix('>')?;
+    if rest.starts_with('>') {
+        return None; // `>>` save directive
+    }
+    let rest = rest.trim();
+    if rest.starts_with("{%") {
+        return None; // script — rejected with a clear error elsewhere
+    }
+    let (name, source) = rest.split_once('=')?;
+    let name = name.trim();
+    let source = source.trim();
+    if name.is_empty() || source.is_empty() {
+        return None;
+    }
+    Some(ExtractRule {
+        name: name.to_string(),
+        source: source.to_string(),
+    })
+}
+
+/// Constructs that cannot work in the request-line/header section:
+/// a file reference before the blank line, or a script/malformed set
+/// directive. `None` for ordinary lines (including XML-like `<root>`).
+fn misplaced_in_header(line: &str) -> Option<&'static str> {
+    let trimmed = line.trim_start();
+    if trimmed.starts_with('<') && trimmed[1..].starts_with(char::is_whitespace) {
+        return Some(
+            "file body reference (`< file`) — it must appear in the body \
+             section, after the blank line",
+        );
     }
     if trimmed.starts_with('>') {
-        // Single `>` (script) only; `>>` save directives are handled
-        // separately and ignored.
-        return Some("response handler script (`> ...`)");
+        return Some(script_error_message());
     }
     None
 }
 
+fn script_error_message() -> &'static str {
+    "response handler script (`> {% … %}`) or malformed set directive; \
+     expected `> name = source`"
+}
+
 /// Build flags from collected `@directive` names. Unknown directives are
 /// ignored (forward compatibility).
-fn flags_from_directives(directives: &[&str]) -> RequestFlags {
+fn flags_from_directives(directives: &[String]) -> RequestFlags {
     let mut flags = RequestFlags::default();
     for directive in directives {
-        match *directive {
+        match directive.as_str() {
             "no-redirect" => flags.no_redirect = true,
             "no-cookie-jar" => flags.no_cookie_jar = true,
             "no-auto-encoding" => flags.no_auto_encoding = true,
@@ -310,6 +415,56 @@ fn flags_from_directives(directives: &[&str]) -> RequestFlags {
         }
     }
     flags
+}
+
+/// Expand `< path` file references in the body. A body that is exactly
+/// one reference line is replaced by the file's full content; otherwise
+/// matching lines are replaced in place (multipart-style usage).
+fn expand_body_file_refs(lines: &[&str], http_path: &Path) -> Result<String> {
+    if lines.len() == 1
+        && let Some(target) = file_ref_target(lines[0])
+    {
+        return read_file_ref(target, http_path);
+    }
+
+    let mut out: Vec<String> = Vec::with_capacity(lines.len());
+    for line in lines {
+        match file_ref_target(line) {
+            Some(target) => {
+                let content = read_file_ref(target, http_path)?;
+                let mut content_lines = content.split('\n').collect::<Vec<&str>>();
+                // Drop the file's single trailing newline so splicing does
+                // not accumulate blank lines.
+                if content.ends_with('\n') {
+                    content_lines.pop();
+                }
+                out.extend(content_lines.iter().map(|l| l.to_string()));
+            }
+            None => out.push(line.to_string()),
+        }
+    }
+    Ok(out.join("\n"))
+}
+
+/// Target path of a `< path` line. Requires whitespace after `<` so that
+/// XML-ish content such as `<root>` is never mistaken for a reference.
+fn file_ref_target(line: &str) -> Option<&str> {
+    let trimmed = line.trim_start();
+    let rest = trimmed.strip_prefix('<')?;
+    if !rest.starts_with(char::is_whitespace) {
+        return None;
+    }
+    let target = rest.trim();
+    if target.is_empty() { None } else { Some(target) }
+}
+
+fn read_file_ref(target: &str, http_path: &Path) -> Result<String> {
+    let base = http_path.parent().unwrap_or_else(|| Path::new("."));
+    let resolved = base.join(target);
+    std::fs::read_to_string(&resolved).map_err(|source| HttpcError::Io {
+        path: resolved,
+        source,
+    })
 }
 
 /// Split a request line into method and URL, stripping a trailing
@@ -356,9 +511,36 @@ fn strip_ascii_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::fs;
 
     fn parse(content: &str) -> HttpFile {
         parse_str(content, "test.http").expect("parse should succeed")
+    }
+
+    struct TempDir(PathBuf);
+    impl TempDir {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "httpc-parser-test-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+        fn write(&self, name: &str, content: &str) -> PathBuf {
+            let path = self.0.join(name);
+            fs::write(&path, content).unwrap();
+            path
+        }
+    }
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
     }
 
     #[test]
@@ -429,27 +611,123 @@ mod tests {
     }
 
     #[test]
-    fn leading_body_comments_and_save_directives_are_stripped() {
-        let file = parse(
-            "GET http://a/\n\
-             \n\
-             // file will be named my-response.json\n\
-             >> my-response.json\n",
-        );
-        let req = &file.requests[0];
-        assert_eq!(req.body, None, "comments/>> before body are not content");
-    }
-
-    #[test]
-    fn save_directive_in_header_section_is_ignored() {
+    fn parses_save_directives_anywhere() {
         let file = parse(
             "GET http://a/\n\
              Accept: application/json\n\
+             >> out.json\n\
+             \n\
+             // comment\n\
              >>! forced.json\n",
         );
         let req = &file.requests[0];
+        assert_eq!(
+            req.save_targets,
+            vec![
+                SaveTarget { path: "out.json".into(), force: false },
+                SaveTarget { path: "forced.json".into(), force: true },
+            ]
+        );
+        assert_eq!(req.body, None, ">> lines are never body content");
         assert_eq!(req.headers.len(), 1);
-        assert_eq!(req.body, None);
+    }
+
+    #[test]
+    fn parses_extract_directives() {
+        let file = parse(
+            "GET http://a/\n\
+             > token = json.data.token\n\
+             \n\
+             body\n\
+             > raw = body\n",
+        );
+        let req = &file.requests[0];
+        assert_eq!(
+            req.extract,
+            vec![
+                ExtractRule { name: "token".into(), source: "json.data.token".into() },
+                ExtractRule { name: "raw".into(), source: "body".into() },
+            ]
+        );
+        assert_eq!(req.body.as_deref(), Some("body"));
+    }
+
+    #[test]
+    fn response_script_is_rejected_with_clear_error() {
+        let err = parse_str("GET http://a/\n> {%\n", "t.http").unwrap_err();
+        match err {
+            HttpcError::Unsupported { feature, .. } => {
+                assert!(feature.contains("response handler script"));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn file_reference_in_header_section_is_rejected() {
+        let err = parse_str("POST http://a/\n< ./data.txt\n", "t.http").unwrap_err();
+        match err {
+            HttpcError::Unsupported { feature, .. } => {
+                assert!(feature.contains("file body reference"));
+            }
+            other => panic!("unexpected error: {other}"),
+        }
+    }
+
+    #[test]
+    fn whole_body_file_reference_is_expanded() {
+        let dir = TempDir::new();
+        dir.write("payload.json", "{\"from\":\"file\"}");
+        let http = dir.write(
+            "test.http",
+            "POST http://a/\nContent-Type: application/json\n\n< ./payload.json\n",
+        );
+        let file = parse_file(&http).unwrap();
+        assert_eq!(
+            file.requests[0].body.as_deref(),
+            Some("{\"from\":\"file\"}")
+        );
+    }
+
+    #[test]
+    fn line_level_file_reference_is_spliced() {
+        let dir = TempDir::new();
+        dir.write("part.txt", "line-from-file\nsecond\n");
+        let http = dir.write(
+            "test.http",
+            "POST http://a/\n\nbefore\n< ./part.txt\nafter\n",
+        );
+        let file = parse_file(&http).unwrap();
+        assert_eq!(
+            file.requests[0].body.as_deref(),
+            Some("before\nline-from-file\nsecond\nafter")
+        );
+    }
+
+    #[test]
+    fn missing_file_reference_reports_path() {
+        let dir = TempDir::new();
+        let http = dir.write("test.http", "POST http://a/\n\n< ./missing.txt\n");
+        match parse_file(&http) {
+            Err(HttpcError::Io { path, .. }) => {
+                assert!(path.to_string_lossy().contains("missing.txt"));
+            }
+            other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn xml_like_lines_are_not_file_references() {
+        let dir = TempDir::new();
+        let http = dir.write(
+            "test.http",
+            "POST http://a/\nContent-Type: application/xml\n\n<root><child>x</child></root>\n",
+        );
+        let file = parse_file(&http).unwrap();
+        assert_eq!(
+            file.requests[0].body.as_deref(),
+            Some("<root><child>x</child></root>")
+        );
     }
 
     #[test]
@@ -491,33 +769,6 @@ mod tests {
         // Only a space-separated trailing token is stripped.
         let file = parse("GET http://a/HTTP%2F2\n");
         assert_eq!(file.requests[0].url, "http://a/HTTP%2F2");
-    }
-
-    #[test]
-    fn file_reference_is_rejected_with_clear_error() {
-        let err = parse_str(
-            "POST http://a/\nContent-Type: text/plain\n\n< ./data.txt\n",
-            "t.http",
-        )
-        .unwrap_err();
-        match err {
-            HttpcError::Unsupported { line, feature, .. } => {
-                assert_eq!(line, 4);
-                assert!(feature.contains("file body reference"));
-            }
-            other => panic!("unexpected error: {other}"),
-        }
-    }
-
-    #[test]
-    fn response_script_is_rejected_with_clear_error() {
-        let err = parse_str("GET http://a/\n> {%\n", "t.http").unwrap_err();
-        match err {
-            HttpcError::Unsupported { feature, .. } => {
-                assert!(feature.contains("response handler script"));
-            }
-            other => panic!("unexpected error: {other}"),
-        }
     }
 
     #[test]

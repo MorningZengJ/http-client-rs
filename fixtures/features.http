@@ -1,0 +1,21 @@
+### GET ip and extract origin
+GET https://examples.http-client.intellij.net/ip
+> origin = json.origin
+
+### POST form (auto-formatted)
+POST https://examples.http-client.intellij.net/post
+Content-Type: application/x-www-form-urlencoded
+
+id = 999 &
+value = content &
+fact = IntelliJ %+ HTTP Client %= <3
+
+### POST JSON body from file
+POST https://examples.http-client.intellij.net/post
+Content-Type: application/json
+
+< ./payload.json
+
+### Use extracted origin in query and save response
+GET https://examples.http-client.intellij.net/get?extracted_origin={{origin}}
+>> {{$historyFolder}}/last-get.json

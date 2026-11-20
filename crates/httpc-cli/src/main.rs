@@ -38,12 +38,17 @@ struct RunArgs {
     file: PathBuf,
 
     /// Select by the name written after ###
-    #[arg(long, conflicts_with = "index")]
+    #[arg(long, conflicts_with = "index", conflicts_with = "all")]
     name: Option<String>,
 
     /// Select by 0-based index (see `httpc list`)
-    #[arg(long)]
+    #[arg(long, conflicts_with = "all")]
     index: Option<usize>,
+
+    /// Run every request in the file in order; extracted variables flow
+    /// to subsequent requests and are stored in .httpc-session.json
+    #[arg(long, conflicts_with = "name", conflicts_with = "index")]
+    all: bool,
 
     /// Environment name from http-client.env.json
     #[arg(short = 'e', long)]
@@ -81,7 +86,13 @@ async fn main() {
 async fn run() -> Result<()> {
     match Cli::parse().command {
         Command::List { file } => list(&file),
-        Command::Run(args) => run_request(args).await,
+        Command::Run(args) => {
+            if args.all {
+                run_all(args).await
+            } else {
+                run_single(args).await
+            }
+        }
     }
 }
 
@@ -100,18 +111,8 @@ fn list(file: &PathBuf) -> Result<()> {
     Ok(())
 }
 
-async fn run_request(args: RunArgs) -> Result<()> {
-    let cli_vars = env::parse_var_assignments(&args.vars).context("invalid --var assignment")?;
-    let options = RunOptions {
-        env_name: args.env.clone(),
-        cli_vars,
-        exec: ExecOptions {
-            timeout: Some(Duration::from_secs(args.timeout)),
-            insecure: args.insecure,
-            follow_redirects: !args.no_follow,
-        },
-    };
-
+async fn run_single(args: RunArgs) -> Result<()> {
+    let options = build_options(&args)?;
     let name = args.name.as_deref();
     let result = httpc_core::run_file(&args.file, name, args.index, &options)
         .await
@@ -119,7 +120,38 @@ async fn run_request(args: RunArgs) -> Result<()> {
 
     print_request_line(&result);
     print_response(&result.response, args.verbose);
+    print_saved(&result.saved);
     Ok(())
+}
+
+async fn run_all(args: RunArgs) -> Result<()> {
+    let options = build_options(&args)?;
+    let results = httpc_core::run_all(&args.file, &options)
+        .await
+        .with_context(|| format!("request failed for {}", args.file.display()))?;
+
+    for (position, result) in results.iter().enumerate() {
+        if position > 0 {
+            println!();
+        }
+        print_request_line(result);
+        print_response(&result.response, args.verbose);
+        print_saved(&result.saved);
+    }
+    Ok(())
+}
+
+fn build_options(args: &RunArgs) -> Result<RunOptions> {
+    let cli_vars = env::parse_var_assignments(&args.vars).context("invalid --var assignment")?;
+    Ok(RunOptions {
+        env_name: args.env.clone(),
+        cli_vars,
+        exec: ExecOptions {
+            timeout: Some(Duration::from_secs(args.timeout)),
+            insecure: args.insecure,
+            follow_redirects: !args.no_follow,
+        },
+    })
 }
 
 fn print_request_line(result: &httpc_core::RunResult) {
@@ -164,6 +196,20 @@ fn print_response(response: &httpc_core::exec::ExecResponse, verbose: bool) {
         .pretty_body()
         .unwrap_or_else(|| response.body_text());
     println!("{text}");
+}
+
+fn print_saved(saved: &[httpc_core::SavedFile]) {
+    for file in saved {
+        if file.written {
+            println!("{} {}", "saved:".dimmed(), file.path.display());
+        } else {
+            println!(
+                "{} {} (exists, use >>! to overwrite)",
+                "kept:".dimmed(),
+                file.path.display()
+            );
+        }
+    }
 }
 
 fn format_duration(duration: Duration) -> String {
