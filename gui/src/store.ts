@@ -2,7 +2,7 @@ import { create } from "zustand";
 import { api } from "./api";
 import type { Diagnostic, RequestSummary, RunResult } from "./types";
 
-interface AppState {
+export interface AppState {
   /** Absolute path of the open `.http` file. */
   filePath: string | null;
   /** Display name (basename) of the open file. */
