@@ -242,7 +242,7 @@ fn parse_block(
     // Phase 2: headers until the first blank line, then body. Comments and
     // directive lines are stripped while the body has not started yet.
     let mut headers = Vec::new();
-    let mut body_lines: Vec<&str> = Vec::new();
+    let mut body_lines: Vec<(usize, &str)> = Vec::new();
     let mut in_body = false;
     while i < lines.len() {
         let (line_no, line) = lines[i];
@@ -260,7 +260,7 @@ fn parse_block(
                 // `>>` / `>` directives are recognized anywhere in the
                 // body too; ordinary content (incl. comments) is kept.
             } else {
-                body_lines.push(line);
+                body_lines.push((line_no, line));
             }
         } else if line.trim().is_empty() {
             in_body = true;
@@ -295,7 +295,7 @@ fn parse_block(
     // Trailing blank lines are structural (file ending, blank line before
     // the next `###`), not body content — drop them. Internal blank lines
     // are preserved.
-    while body_lines.last().is_some_and(|line| line.trim().is_empty()) {
+    while body_lines.last().is_some_and(|(_, line)| line.trim().is_empty()) {
         body_lines.pop();
     }
     let body = if in_body && !body_lines.is_empty() {
@@ -419,19 +419,21 @@ fn flags_from_directives(directives: &[String]) -> RequestFlags {
 
 /// Expand `< path` file references in the body. A body that is exactly
 /// one reference line is replaced by the file's full content; otherwise
-/// matching lines are replaced in place (multipart-style usage).
-fn expand_body_file_refs(lines: &[&str], http_path: &Path) -> Result<String> {
+/// matching lines are replaced in place (multipart-style usage). Read
+/// failures are reported with the reference's line number so editors can
+/// place a marker.
+fn expand_body_file_refs(lines: &[(usize, &str)], http_path: &Path) -> Result<String> {
     if lines.len() == 1
-        && let Some(target) = file_ref_target(lines[0])
+        && let Some(target) = file_ref_target(lines[0].1)
     {
-        return read_file_ref(target, http_path);
+        return read_file_ref(target, lines[0].0, http_path);
     }
 
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
-    for line in lines {
+    for (line_no, line) in lines {
         match file_ref_target(line) {
             Some(target) => {
-                let content = read_file_ref(target, http_path)?;
+                let content = read_file_ref(target, *line_no, http_path)?;
                 let mut content_lines = content.split('\n').collect::<Vec<&str>>();
                 // Drop the file's single trailing newline so splicing does
                 // not accumulate blank lines.
@@ -458,12 +460,13 @@ fn file_ref_target(line: &str) -> Option<&str> {
     if target.is_empty() { None } else { Some(target) }
 }
 
-fn read_file_ref(target: &str, http_path: &Path) -> Result<String> {
+fn read_file_ref(target: &str, line: usize, http_path: &Path) -> Result<String> {
     let base = http_path.parent().unwrap_or_else(|| Path::new("."));
     let resolved = base.join(target);
-    std::fs::read_to_string(&resolved).map_err(|source| HttpcError::Io {
-        path: resolved,
-        source,
+    std::fs::read_to_string(&resolved).map_err(|source| HttpcError::Parse {
+        path: http_path.to_path_buf(),
+        line,
+        message: format!("cannot read file reference {target:?}: {source}"),
     })
 }
 
@@ -705,12 +708,13 @@ mod tests {
     }
 
     #[test]
-    fn missing_file_reference_reports_path() {
+    fn missing_file_reference_reports_line() {
         let dir = TempDir::new();
         let http = dir.write("test.http", "POST http://a/\n\n< ./missing.txt\n");
         match parse_file(&http) {
-            Err(HttpcError::Io { path, .. }) => {
-                assert!(path.to_string_lossy().contains("missing.txt"));
+            Err(HttpcError::Parse { line, message, .. }) => {
+                assert_eq!(line, 3, "reference sits on line 3");
+                assert!(message.contains("missing.txt"), "message: {message}");
             }
             other => panic!("unexpected result: {other:?}"),
         }

@@ -23,6 +23,7 @@ use crate::parser::{HttpFile, HttpRequest};
 use crate::session::Session;
 use crate::vars::VarMap;
 
+pub mod analyze;
 pub mod env;
 pub mod error;
 pub mod exec;
@@ -108,6 +109,29 @@ pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> Result<Vec
     Ok(results)
 }
 
+/// Variables visible to editors and other non-CLI consumers: environment
+/// files + session values + `$historyFolder`, **without** CLI overrides.
+/// Used by [`analyze`] callers (GUI diagnostics/completions); the CLI
+/// layer adds `--var` on top via [`RunOptions::cli_vars`].
+pub fn context_vars(http_path: &Path, env_name: Option<&str>) -> Result<(Option<String>, VarMap)> {
+    let environments: Environments = env::load_environments(http_path)?;
+    let (environment, env_vars) = env::resolve_environment(&environments, env_name)?;
+    let session = Session::load(http_path)?;
+    let merged = merge_context_vars(env_vars, &session.values(&session::env_key(environment)));
+    Ok((environment.map(str::to_string), merged))
+}
+
+/// Shared merge order: environment < session < `$historyFolder`.
+fn merge_context_vars(env_vars: &VarMap, session_vars: &VarMap) -> VarMap {
+    let mut vars = env_vars.clone();
+    vars.extend(session_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
+    vars.insert(
+        "$historyFolder".to_string(),
+        ".httpc-history".to_string(),
+    );
+    vars
+}
+
 /// Environment + session state shared across the requests of one
 /// invocation.
 struct ChainState {
@@ -136,12 +160,7 @@ impl ChainState {
     /// Variables for one request: env files < session < CLI, plus the
     /// `$historyFolder` built-in (relative to the `.http` file).
     fn vars_for(&self, options: &RunOptions) -> VarMap {
-        let mut vars = self.env_vars.clone();
-        vars.extend(self.session.values(&self.session_key()));
-        vars.insert(
-            "$historyFolder".to_string(),
-            ".httpc-history".to_string(),
-        );
+        let mut vars = merge_context_vars(&self.env_vars, &self.session.values(&self.session_key()));
         vars.extend(options.cli_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
         vars
     }

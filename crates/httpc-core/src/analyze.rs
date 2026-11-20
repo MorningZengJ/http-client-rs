@@ -1,0 +1,529 @@
+//! Static analysis for editors: diagnostics (syntax errors, undefined
+//! variables) and context-aware completions.
+//!
+//! All positions are **0-based line/column**, matching the Monaco/VS
+//! Code convention. The same functions power the Tauri GUI today and can
+//! back an LSP server later.
+
+use std::path::Path;
+
+use crate::error::HttpcError;
+use crate::parser::parse_str;
+use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, VarMap, resolve_dynamic, SubstError};
+
+/// Marker severity, editor-agnostic (map to Monaco `MarkerSeverity` /
+/// LSP `DiagnosticSeverity` at the boundary).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Severity {
+    Error,
+    Warning,
+}
+
+/// One diagnostic marker. Lines and columns are 0-based; `end_*` is
+/// exclusive, as Monaco expects.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Diagnostic {
+    pub line: usize,
+    pub column: usize,
+    pub end_line: usize,
+    pub end_column: usize,
+    pub severity: Severity,
+    pub message: String,
+}
+
+/// Completion kind, editor-agnostic.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CompletionKind {
+    Method,
+    Header,
+    Variable,
+}
+
+/// One completion candidate.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CompletionItem {
+    pub label: String,
+    pub kind: CompletionKind,
+    /// Short description shown next to the label.
+    pub detail: Option<String>,
+    /// Text actually inserted; defaults to `label`.
+    pub insert_text: String,
+}
+
+/// Analyze editor content for `path`.
+///
+/// - Parse errors become [`Severity::Error`] markers (file-reference
+///   failures included).
+/// - Every `{{placeholder}}` that is neither a known variable nor a
+///   dynamic variable becomes a [`Severity::Warning`]; malformed dynamic
+///   variables are warned about too.
+///
+/// The two checks are independent: a syntax error does not suppress
+/// variable feedback and vice versa.
+pub fn diagnostics(content: &str, path: &Path, vars: &VarMap) -> Vec<Diagnostic> {
+    let mut out = Vec::new();
+    match parse_str(content, path) {
+        Ok(_) => {}
+        Err(HttpcError::NoRequests(_)) => {}
+        Err(error) => {
+            if let Some(diagnostic) = parse_error_diagnostic(&error, content) {
+                out.push(diagnostic);
+            }
+        }
+    }
+    out.extend(undefined_variable_diagnostics(content, vars));
+    out
+}
+
+/// Map a parser error onto a marker. Errors without a source location
+/// (e.g. an unreadable included file reported as [`HttpcError::Io`]) are
+/// skipped here; they still surface when the request runs.
+fn parse_error_diagnostic(error: &HttpcError, content: &str) -> Option<Diagnostic> {
+    let (line_1_based, message) = match error {
+        HttpcError::Parse { line, message, .. }
+        | HttpcError::InvalidRequestLine { line, message, .. }
+        | HttpcError::InvalidHeader { line, message, .. } => (*line, message.clone()),
+        HttpcError::Unsupported { line, feature, .. } => {
+            (*line, format!("unsupported: {feature}"))
+        }
+        _ => return None,
+    };
+    let line = line_1_based.saturating_sub(1);
+    let end_column = line_end_column(content, line);
+    Some(Diagnostic {
+        line,
+        column: 0,
+        end_line: line,
+        end_column,
+        severity: Severity::Error,
+        message,
+    })
+}
+
+/// Warnings for placeholders that cannot be resolved.
+fn undefined_variable_diagnostics(content: &str, vars: &VarMap) -> Vec<Diagnostic> {
+    let line_starts = line_start_offsets(content);
+    let mut out = Vec::new();
+    for caps in PLACEHOLDER.captures_iter(content) {
+        let whole = caps.get(0).expect("capture 0 exists");
+        let name = caps[1].trim();
+        if vars.contains_key(name) {
+            continue;
+        }
+        let message = match resolve_dynamic(name) {
+            Ok(_) => continue,
+            Err(SubstError::Undefined(_)) => format!("undefined variable {{{{{name}}}}}"),
+            Err(SubstError::InvalidDynamic { message, .. }) => {
+                format!("invalid dynamic variable {{{{{name}}}}}: {message}")
+            }
+        };
+        let (start_line, start_column) = offset_to_position(&line_starts, whole.start());
+        let (end_line, end_column) = offset_to_position(&line_starts, whole.end());
+        out.push(Diagnostic {
+            line: start_line,
+            column: start_column,
+            end_line,
+            end_column,
+            severity: Severity::Warning,
+            message,
+        });
+    }
+    out
+}
+
+/// Completions for the cursor at 0-based `(line, column)`.
+///
+/// Context detection is line-based and intentionally tolerant of broken
+/// syntax — completions must work while the user is still typing:
+/// - inside an unclosed `{{` → variables (environment, session, dynamic)
+/// - `>` set-directive line → extraction sources
+/// - first content line of a `###` block → HTTP methods
+/// - header region (no blank line yet) → common header names
+/// - otherwise (body, `###`, comments) → nothing
+pub fn completions(content: &str, line: usize, column: usize, vars: &VarMap) -> Vec<CompletionItem> {
+    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let lines: Vec<&str> = normalized.split('\n').collect();
+    let Some(current) = lines.get(line) else {
+        return Vec::new();
+    };
+    let before = safe_prefix(current, column);
+
+    // Inside an unclosed `{{ …` on this line.
+    if let Some(open) = before.rfind("{{")
+        && !before[open + 2..].contains("}}")
+    {
+        let partial = before[open + 2..].trim_start();
+        return variable_completions(partial, vars);
+    }
+
+    let trimmed = before.trim_start();
+    if trimmed.starts_with("###") {
+        return Vec::new();
+    }
+
+    // `> name = …` extraction sources: suggest only in the source position
+    // (after `=`); before `=` the user is typing the variable name.
+    if trimmed.starts_with('>') && !trimmed.starts_with(">>") {
+        let after_arrow = trimmed.strip_prefix('>').unwrap_or("");
+        return match after_arrow.split_once('=') {
+            None => Vec::new(),
+            Some((_, source_partial)) => {
+                let partial = source_partial.trim_start();
+                vec![
+                    item(
+                        "body",
+                        CompletionKind::Variable,
+                        Some("raw response body"),
+                        "body",
+                    ),
+                    item(
+                        "json.",
+                        CompletionKind::Variable,
+                        Some("path into the response JSON"),
+                        "json.",
+                    ),
+                    item(
+                        "header.",
+                        CompletionKind::Variable,
+                        Some("response header name"),
+                        "header.",
+                    ),
+                ]
+                .into_iter()
+                .filter(|candidate| candidate.label.starts_with(partial))
+                .collect()
+            }
+        };
+    }
+
+    // A comment line gets no completions.
+    if trimmed.starts_with('#') || trimmed.starts_with("//") {
+        return Vec::new();
+    }
+
+    // Locate the block start: nearest `###` line above, else file start.
+    let block_start = lines[..line]
+        .iter()
+        .rposition(|l| l.starts_with("###"))
+        .map(|idx| idx + 1)
+        .unwrap_or(0);
+
+    // Blank line already appeared in this block → body region.
+    let blank_before = lines[block_start..line]
+        .iter()
+        .any(|l| l.trim().is_empty());
+    if blank_before {
+        return Vec::new();
+    }
+
+    // Count content lines (non-blank, non-comment) before the current one.
+    let content_before = lines[block_start..line]
+        .iter()
+        .filter(|l| {
+            let t = l.trim_start();
+            !t.is_empty() && !t.starts_with('#') && !t.starts_with("//")
+        })
+        .count();
+
+    if content_before == 0 {
+        // Request-line position: suggest methods (prefix-filtered).
+        return method_completions(trimmed);
+    }
+    if trimmed.is_empty() || !trimmed.contains(':') {
+        // Header region: the request line exists, no blank line yet.
+        return header_completions(trimmed);
+    }
+    Vec::new()
+}
+
+fn item(
+    label: &str,
+    kind: CompletionKind,
+    detail: Option<&str>,
+    insert_text: &str,
+) -> CompletionItem {
+    CompletionItem {
+        label: label.to_string(),
+        kind,
+        detail: detail.map(str::to_string),
+        insert_text: insert_text.to_string(),
+    }
+}
+
+fn method_completions(prefix: &str) -> Vec<CompletionItem> {
+    const METHODS: &[&str] = &[
+        "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "PURGE",
+    ];
+    METHODS
+        .iter()
+        .filter(|method| method.starts_with(prefix))
+        .map(|method| {
+            item(
+                method,
+                CompletionKind::Method,
+                Some("HTTP method"),
+                method,
+            )
+        })
+        .collect()
+}
+
+fn header_completions(prefix: &str) -> Vec<CompletionItem> {
+    const HEADERS: &[&str] = &[
+        "Accept",
+        "Accept-Encoding",
+        "Accept-Language",
+        "Authorization",
+        "Cache-Control",
+        "Connection",
+        "Content-Encoding",
+        "Content-Length",
+        "Content-Type",
+        "Cookie",
+        "Host",
+        "If-Match",
+        "If-None-Match",
+        "Origin",
+        "Pragma",
+        "Proxy-Authorization",
+        "Range",
+        "Referer",
+        "Retry-After",
+        "User-Agent",
+        "X-Forwarded-For",
+        "X-Request-Id",
+    ];
+    HEADERS
+        .iter()
+        .filter(|header| header.starts_with(prefix))
+        .map(|header| {
+            item(
+                header,
+                CompletionKind::Header,
+                Some("HTTP header"),
+                header,
+            )
+        })
+        .collect()
+}
+
+fn variable_completions(partial: &str, vars: &VarMap) -> Vec<CompletionItem> {
+    let mut out: Vec<CompletionItem> = vars
+        .keys()
+        .filter(|name| name.starts_with(partial))
+        .map(|name| item(name, CompletionKind::Variable, Some("variable"), name))
+        .collect();
+    out.extend(
+        DYNAMIC_COMPLETIONS
+            .iter()
+            .filter(|(label, _, _)| label.starts_with(partial))
+            .map(|(label, insert, detail)| {
+                item(label, CompletionKind::Variable, Some(detail), insert)
+            }),
+    );
+    out.sort_by(|a, b| a.label.cmp(&b.label));
+    out.dedup_by(|a, b| a.label == b.label);
+    out
+}
+
+/// Byte offsets where each line starts, for offset → line/column lookup.
+fn line_start_offsets(content: &str) -> Vec<usize> {
+    let mut starts = vec![0usize];
+    for (idx, byte) in content.bytes().enumerate() {
+        if byte == b'\n' {
+            starts.push(idx + 1);
+        }
+    }
+    starts
+}
+
+fn offset_to_position(line_starts: &[usize], offset: usize) -> (usize, usize) {
+    let line = match line_starts.binary_search(&offset) {
+        Ok(exact) => exact,
+        Err(insert) => insert - 1,
+    };
+    (line, offset - line_starts[line])
+}
+
+/// Column of the last character on `line` (0-based, end-exclusive), or 0.
+fn line_end_column(content: &str, line: usize) -> usize {
+    content
+        .lines()
+        .nth(line)
+        .map(|text| text.chars().count())
+        .unwrap_or(0)
+}
+
+/// Cut `text` at a safe char boundary at/after byte `column`-like index.
+/// `column` here is a character index (Monaco columns are UTF-16 code
+/// units; for the BMP-heavy `.http` use case chars≈UTF-16, and we clamp
+/// rather than panic on astral chars).
+fn safe_prefix(text: &str, column: usize) -> &str {
+    for (chars, (idx, _)) in text.char_indices().enumerate() {
+        if chars >= column {
+            return &text[..idx];
+        }
+    }
+    text
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::path::PathBuf;
+
+    fn vars(pairs: &[(&str, &str)]) -> VarMap {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    fn diag(content: &str, vars: &VarMap) -> Vec<Diagnostic> {
+        diagnostics(content, Path::new("test.http"), vars)
+    }
+
+    #[test]
+    fn parse_errors_become_error_markers() {
+        let out = diag("GET http://a/\nnot-a-header\n", &VarMap::new());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].severity, Severity::Error);
+        assert_eq!(out[0].line, 1, "0-based line of the bad header");
+        assert!(out[0].message.contains("Name: Value"));
+    }
+
+    #[test]
+    fn undefined_variable_is_a_warning_with_position() {
+        let content = "GET http://a/\nX-Api: {{missing}}\n";
+        let out = diag(content, &vars(&[("known", "1")]));
+        assert_eq!(out.len(), 1);
+        let marker = &out[0];
+        assert_eq!(marker.severity, Severity::Warning);
+        assert_eq!(marker.line, 1);
+        assert_eq!(marker.column, 7, "{{ starts after 'X-Api: '");
+        assert_eq!(marker.end_column, 7 + "{{missing}}".len());
+        assert!(marker.message.contains("{{missing}}"));
+    }
+
+    #[test]
+    fn known_and_dynamic_variables_produce_no_warnings() {
+        let content = "GET {{host}}/x?ts={{$timestamp}}&k={{known}}\n";
+        let out = diag(content, &vars(&[("host", "http://h"), ("known", "1")]));
+        assert!(out.is_empty(), "unexpected: {out:?}");
+    }
+
+    #[test]
+    fn malformed_dynamic_variable_is_warned() {
+        let out = diag("GET http://a/?x={{$random.integer(1)}}\n", &VarMap::new());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].severity, Severity::Warning);
+        assert!(out[0].message.contains("invalid dynamic"));
+    }
+
+    #[test]
+    fn parse_error_and_variable_warnings_coexist() {
+        // Bad header line AND an undefined variable on the request line.
+        let out = diag("GET {{nope}}/\nbad-header\n", &VarMap::new());
+        let has_error = out.iter().any(|d| d.severity == Severity::Error);
+        let has_warning = out.iter().any(|d| d.severity == Severity::Warning);
+        assert!(has_error && has_warning, "got: {out:?}");
+    }
+
+    #[test]
+    fn empty_file_has_no_diagnostics() {
+        assert!(diag("", &VarMap::new()).is_empty());
+        assert!(diag("### just a name\n", &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn method_completion_at_request_line() {
+        let out = completions("GE", 0, 2, &VarMap::new());
+        assert!(out.iter().any(|c| c.label == "GET"), "{out:?}");
+        assert!(out.iter().all(|c| c.kind == CompletionKind::Method));
+    }
+
+    #[test]
+    fn header_completion_after_request_line() {
+        let content = "GET http://a/\nAcc";
+        let out = completions(content, 1, 3, &VarMap::new());
+        assert!(out.iter().any(|c| c.label == "Accept"), "{out:?}");
+        assert!(out.iter().all(|c| c.kind == CompletionKind::Header));
+    }
+
+    #[test]
+    fn variable_completion_inside_braces() {
+        let content = "GET http://a/\nX-Api: {{ho";
+        let out = completions(content, 1, 14, &vars(&[("host", "h"), ("other", "o")]));
+        assert!(out.iter().any(|c| c.label == "host"), "{out:?}");
+        assert!(!out.iter().any(|c| c.label == "other"));
+        assert!(out.iter().all(|c| c.kind == CompletionKind::Variable));
+    }
+
+    #[test]
+    fn dynamic_variable_completion_inside_braces() {
+        let content = "GET http://a/?x={{$time";
+        let out = completions(content, 0, 22, &VarMap::new());
+        assert!(out.iter().any(|c| c.label == "$timestamp"), "{out:?}");
+    }
+
+    #[test]
+    fn no_completions_in_body_or_on_separator() {
+        let body = "GET http://a/\n\n{\"k\": ";
+        assert!(completions(body, 2, 5, &VarMap::new()).is_empty());
+        assert!(completions("### ", 0, 4, &VarMap::new()).is_empty());
+        assert!(completions("# comm", 0, 6, &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn extraction_source_completion_after_equals() {
+        let content = "GET http://a/\n> token = js";
+        let out = completions(content, 1, 20, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"json."), "got: {labels:?}");
+        assert!(!labels.contains(&"body"), "prefix filter must apply");
+
+        let content = "GET http://a/\n> token = ";
+        let out = completions(content, 1, 21, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"body") && labels.contains(&"header."));
+
+        // Before `=` the user is typing the variable name: nothing to offer.
+        let content = "GET http://a/\n> tok";
+        assert!(completions(content, 1, 4, &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn completions_tolerate_crlf_content() {
+        let content = "GET http://a/\r\nAcc";
+        let out = completions(content, 1, 3, &VarMap::new());
+        assert!(out.iter().any(|c| c.label == "Accept"), "{out:?}");
+    }
+
+    #[test]
+    fn completions_survive_missing_file_and_bad_utf8_cut() {
+        // Cursor beyond the end of the file → empty, no panic.
+        assert!(completions("GET http://a/\n", 99, 0, &VarMap::new()).is_empty());
+        // Multi-byte char before the cursor must not panic.
+        let content = "GET http://a/\nX-Ü: {{";
+        let _ = completions(content, 1, 20, &VarMap::new());
+    }
+
+    #[test]
+    fn diagnostics_report_missing_file_reference() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-analyze-test-{}",
+            std::process::id()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let http = dir.join("t.http");
+        let content = "POST http://a/\n\n< ./no-such-file.txt\n";
+        let out = diagnostics(content, &http, &VarMap::new());
+        // File-reference failure surfaces as an error marker.
+        assert!(
+            out.iter().any(|d| d.severity == Severity::Error),
+            "expected an error marker, got: {out:?}"
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+        let _: PathBuf = http;
+    }
+}

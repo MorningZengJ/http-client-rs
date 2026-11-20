@@ -13,9 +13,50 @@ use crate::parser::HttpRequest;
 pub type VarMap = HashMap<String, String>;
 
 /// `{{name}}` placeholder; names contain no braces. Compiled once per
-/// process.
-static PLACEHOLDER: LazyLock<Regex> =
+/// process. Exposed for editor diagnostics ([`crate::analyze`]).
+pub(crate) static PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{([^{}]*)\}\}").expect("static regex is valid"));
+
+/// Dynamic variables offered as editor completions:
+/// `(label, insert_text, detail)`. Functions are inserted with `()` so
+/// the caller can fill in arguments.
+pub const DYNAMIC_COMPLETIONS: &[(&str, &str, &str)] = &[
+    ("$uuid", "$uuid", "UUID-v4"),
+    ("$random.uuid", "$random.uuid", "UUID-v4"),
+    ("$timestamp", "$timestamp", "current UNIX timestamp (seconds)"),
+    ("$isoTimestamp", "$isoTimestamp", "current time, ISO-8601 UTC"),
+    ("$randomInt", "$randomInt", "random integer 0..1000"),
+    (
+        "$random.integer",
+        "$random.integer()",
+        "random integer in [from, to); no args: 0..1000",
+    ),
+    (
+        "$random.float",
+        "$random.float()",
+        "random float in [from, to); no args: 0..1000",
+    ),
+    (
+        "$random.alphabetic",
+        "$random.alphabetic()",
+        "random letters of the given length",
+    ),
+    (
+        "$random.alphanumeric",
+        "$random.alphanumeric()",
+        "random letters/digits/_ of the given length",
+    ),
+    (
+        "$random.hexadecimal",
+        "$random.hexadecimal()",
+        "random hex string of the given length",
+    ),
+    (
+        "$historyFolder",
+        "$historyFolder",
+        "response history directory (next to the .http file)",
+    ),
+];
 
 /// Failure modes for [`substitute`].
 #[derive(Debug, Clone, PartialEq, Eq)]
