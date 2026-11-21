@@ -5,6 +5,7 @@ import type {
   OpenedFile,
   RequestSummary,
   RunResult,
+  WorkspaceNode,
 } from "./types";
 
 /** Typed wrappers around the Tauri commands. */
@@ -63,5 +64,12 @@ export const api = {
 
   saveFile(path: string, content: string): Promise<void> {
     return invoke<void>("save_file", { path, content });
+  },
+
+  scanWorkspace(
+    folders: string[],
+    ignoredDirs: string[],
+  ): Promise<WorkspaceNode[]> {
+    return invoke<WorkspaceNode[]>("scan_workspace", { folders, ignoredDirs });
   },
 };

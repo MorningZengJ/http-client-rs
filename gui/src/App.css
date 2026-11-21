@@ -210,15 +210,172 @@ body,
   user-select: none;
 }
 
-/* ================= request rail ================= */
+/* ================= left rail: workspace + requests ================= */
 
-.request-rail {
+.left-rail {
   background: var(--panel);
   border-right: 1px solid var(--line);
-  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.workspace-panel {
+  flex: 1 1 auto;
   min-height: 0;
   display: flex;
   flex-direction: column;
+  border-bottom: 1px solid var(--line);
+}
+
+.panel-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-right: 8px;
+}
+
+.panel-label-row .panel-label {
+  padding-bottom: 4px;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.panel-btn {
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+
+.panel-btn:hover:not(:disabled) {
+  color: var(--lamp);
+  background: var(--raised);
+}
+
+.panel-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tree-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 6px;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  padding: 3px 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tree-row:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.tree-row.dir .tree-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.tree-chevron {
+  background: none;
+  border: none;
+  color: var(--faint);
+  width: 12px;
+  flex: 0 0 auto;
+  padding: 0;
+  cursor: pointer;
+  font-size: 10px;
+  line-height: 1;
+}
+
+.tree-chevron:hover {
+  color: var(--lamp);
+}
+
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-remove {
+  display: none;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 15px;
+  line-height: 1;
+  padding: 0 4px;
+}
+
+.tree-row.dir:hover .tree-remove {
+  display: block;
+}
+
+.tree-remove:hover {
+  color: var(--s4xx);
+}
+
+.file-suffix {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 500;
+  color: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}
+
+.file-suffix.s-http {
+  color: var(--lamp);
+  border-color: rgb(242 169 59 / 35%);
+}
+
+.file-suffix.s-rest {
+  color: var(--s3xx);
+  border-color: rgb(107 163 247 / 35%);
+}
+
+.tree-row.file.active {
+  background: var(--raised-2);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--lamp);
+}
+
+.request-rail {
+  /* Bottom section of the left rail: requests of the open file. */
+  flex: 0 0 auto;
+  max-height: 42%;
+  overflow-y: auto;
+  background: transparent;
+  border-top: 1px solid var(--line);
 }
 
 .request-row {
@@ -311,6 +468,32 @@ body,
 }
 
 /* ================= editor ================= */
+
+/* IDEA-style run glyph in the gutter (one per request line). */
+.run-glyph {
+  cursor: pointer;
+}
+
+.run-glyph::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-45%, -50%);
+  border-style: solid;
+  border-width: 4.5px 0 4.5px 7px;
+  border-color: transparent transparent transparent var(--lamp);
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+.run-glyph:hover::before {
+  opacity: 1;
+}
+
+.run-glyph:hover {
+  background: var(--lamp-dim);
+}
 
 .editor-pane {
   min-width: 0;

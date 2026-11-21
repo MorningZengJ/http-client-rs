@@ -121,5 +121,47 @@ export function mockState(): Partial<AppState> {
     results: [result],
     running: false,
     error: null,
+    workspaceRoots: ["C:/demo"],
+    workspace: [
+      {
+        path: "C:/demo",
+        name: "demo",
+        is_dir: true,
+        children: [
+          {
+            path: "C:/demo/alarms.http",
+            name: "alarms.http",
+            is_dir: false,
+          },
+          {
+            path: "C:/demo/idea-examples.http",
+            name: "idea-examples.http",
+            is_dir: false,
+          },
+          {
+            path: "C:/demo/http-client.env.json",
+            name: "http-client.env.json",
+            is_dir: false,
+          },
+          {
+            path: "C:/demo/sub",
+            name: "sub",
+            is_dir: true,
+            children: [
+              {
+                path: "C:/demo/sub/features.http",
+                name: "features.http",
+                is_dir: false,
+              },
+              {
+                path: "C:/demo/sub/http-client.private.env.json",
+                name: "http-client.private.env.json",
+                is_dir: false,
+              },
+            ],
+          },
+        ],
+      },
+    ],
   };
 }

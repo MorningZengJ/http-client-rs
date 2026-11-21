@@ -340,10 +340,13 @@ fn directive_name(comment: &str) -> Option<&str> {
         .map(|rest| rest.split_whitespace().next().unwrap_or(""))
 }
 
-/// `>> path` / `>>! path` response-save directives.
+/// `>> path` / `>>! path` response-save directives. `<>` is accepted as
+/// an alias for `>>` (some IDEA-generated files render/use it).
 fn parse_save_directive(line: &str) -> Option<SaveTarget> {
     let trimmed = line.trim_start();
-    let rest = trimmed.strip_prefix(">>")?;
+    let rest = trimmed
+        .strip_prefix(">>")
+        .or_else(|| trimmed.strip_prefix("<>"))?;
     let force = rest.starts_with('!');
     let path = rest.strip_prefix('!').unwrap_or(rest).trim();
     if path.is_empty() {
@@ -621,7 +624,8 @@ mod tests {
              >> out.json\n\
              \n\
              // comment\n\
-             >>! forced.json\n",
+             >>! forced.json\n\
+             <> alias-out.json\n",
         );
         let req = &file.requests[0];
         assert_eq!(
@@ -629,9 +633,10 @@ mod tests {
             vec![
                 SaveTarget { path: "out.json".into(), force: false },
                 SaveTarget { path: "forced.json".into(), force: true },
+                SaveTarget { path: "alias-out.json".into(), force: false },
             ]
         );
-        assert_eq!(req.body, None, ">> lines are never body content");
+        assert_eq!(req.body, None, ">>/<> lines are never body content");
         assert_eq!(req.headers.len(), 1);
     }
 

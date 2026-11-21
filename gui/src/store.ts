@@ -1,6 +1,24 @@
 import { create } from "zustand";
+import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import type { Diagnostic, RequestSummary, RunResult } from "./types";
+import type { Diagnostic, RequestSummary, RunResult, WorkspaceNode } from "./types";
+
+/**
+ * Placeholder ignore list for workspace scans. The backend takes this as
+ * a parameter (no hardcoded policy there); when the GUI settings page
+ * ships it will read the user's configuration instead of this default.
+ */
+export const DEFAULT_IGNORED_DIRS = [
+  "node_modules",
+  "target",
+  "dist",
+  "build",
+  "__pycache__",
+  ".idea",
+];
+
+const LS_ROOTS = "httpc.workspaceRoots";
+const LS_LAST_FILE = "httpc.lastFile";
 
 export interface AppState {
   /** Absolute path of the open `.http` file. */
@@ -18,7 +36,18 @@ export interface AppState {
   running: boolean;
   error: string | null;
 
+  /** Mounted workspace folders (absolute paths). */
+  workspaceRoots: string[];
+  /** Scanned tree for `workspaceRoots`. */
+  workspace: WorkspaceNode[];
+
+  restoreSession: () => Promise<void>;
   openPath: (path: string) => Promise<void>;
+  /** Open a file from the workspace tree, confirming unsaved changes. */
+  openTreeFile: (path: string) => Promise<void>;
+  addFolder: () => Promise<void>;
+  removeFolder: (path: string) => Promise<void>;
+  rescanWorkspace: () => Promise<void>;
   setContent: (content: string) => void;
   selectRequest: (index: number) => void;
   setActiveEnv: (env: string | null) => void;
@@ -86,6 +115,20 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
+  async function rescan(): Promise<void> {
+    const roots = get().workspaceRoots;
+    if (roots.length === 0) {
+      set({ workspace: [] });
+      return;
+    }
+    try {
+      const workspace = await api.scanWorkspace(roots, DEFAULT_IGNORED_DIRS);
+      set({ workspace });
+    } catch (error) {
+      set({ error: String(error) });
+    }
+  }
+
   return {
     filePath: null,
     fileName: null,
@@ -99,10 +142,37 @@ export const useStore = create<AppState>((set, get) => {
     results: [],
     running: false,
     error: null,
+    workspaceRoots: [],
+    workspace: [],
+
+    async restoreSession() {
+      try {
+        const rawRoots = localStorage.getItem(LS_ROOTS);
+        if (rawRoots) {
+          const roots: unknown = JSON.parse(rawRoots);
+          if (Array.isArray(roots)) {
+            set({ workspaceRoots: roots.filter((r): r is string => typeof r === "string") });
+            await rescan();
+          }
+        }
+        const lastFile = localStorage.getItem(LS_LAST_FILE);
+        if (lastFile) {
+          await get().openPath(lastFile);
+          if (get().filePath !== lastFile) {
+            // The file is gone or unreadable — forget it quietly.
+            get().clearError();
+            localStorage.removeItem(LS_LAST_FILE);
+          }
+        }
+      } catch {
+        // Corrupt localStorage entries are not worth surfacing.
+      }
+    },
 
     async openPath(path) {
       try {
         const opened = await api.openFile(path);
+        localStorage.setItem(LS_LAST_FILE, path);
         set({
           filePath: opened.path,
           fileName: opened.path.split(/[\\/]/).pop() ?? opened.path,
@@ -122,6 +192,55 @@ export const useStore = create<AppState>((set, get) => {
       }
     },
 
+    async openTreeFile(path) {
+      const { filePath, dirty, fileName } = get();
+      if (filePath === path) return;
+      if (dirty && filePath) {
+        const choice = await message(
+          `Save changes to ${fileName} before opening another file?`,
+          {
+            title: "Unsaved changes",
+            kind: "warning",
+            buttons: { yes: "Save", no: "Discard", cancel: "Cancel" },
+          },
+        );
+        if (choice !== "Save" && choice !== "Discard") return;
+        if (choice === "Save") {
+          await get().save();
+          if (get().dirty) return; // save failed; error banner already shown
+        }
+      }
+      await get().openPath(path);
+    },
+
+    async addFolder() {
+      try {
+        const selected = await openDialog({
+          directory: true,
+          multiple: false,
+          title: "Add workspace folder",
+        });
+        if (typeof selected !== "string") return;
+        const roots = get().workspaceRoots;
+        if (roots.includes(selected)) return;
+        const next = [...roots, selected];
+        localStorage.setItem(LS_ROOTS, JSON.stringify(next));
+        set({ workspaceRoots: next });
+        await rescan();
+      } catch (error) {
+        set({ error: String(error) });
+      }
+    },
+
+    async removeFolder(path) {
+      const next = get().workspaceRoots.filter((root) => root !== path);
+      localStorage.setItem(LS_ROOTS, JSON.stringify(next));
+      set({ workspaceRoots: next });
+      await rescan();
+    },
+
+    rescanWorkspace: rescan,
+
     setContent(content) {
       set({ content, dirty: true });
       scheduleRefresh();
@@ -139,7 +258,6 @@ export const useStore = create<AppState>((set, get) => {
     runSelected() {
       const { selectedIndex, requests } = get();
       if (selectedIndex == null) {
-        // Nothing selected: run the first request.
         return execute({ all: false });
       }
       const selected = requests[selectedIndex];

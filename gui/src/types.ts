@@ -91,3 +91,13 @@ export interface RunResult {
   response: ExecResponse;
   saved: SavedFile[];
 }
+
+/** Node of the workspace tree returned by the `scan_workspace` command. */
+export interface WorkspaceNode {
+  /** Absolute path (files and directories alike). */
+  path: string;
+  name: string;
+  is_dir: boolean;
+  /** Present on directories only. */
+  children?: WorkspaceNode[];
+}

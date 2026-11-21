@@ -18,21 +18,67 @@ export function EditorPane() {
   const requests = useStore((s) => s.requests);
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  const decorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+
+  // Race-free: called from onMount (which may fire after React effects)
+  // and from the requests effect.
+  const applyDecorations = () => {
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (!decorationsRef.current) {
+      decorationsRef.current = editor.createDecorationsCollection([]);
+    }
+    const current = useStore.getState().requests;
+    decorationsRef.current.set(
+      current.map((request) => ({
+        range: new monaco.Range(request.line, 1, request.line, 1),
+        options: {
+          glyphMarginClassName: "run-glyph",
+          glyphMarginHoverMessage: {
+            value: `Run **${request.name ?? request.url}**`,
+          },
+        },
+      })),
+    );
+  };
 
   const onMount: OnMount = (editor) => {
     editorRef.current = editor;
     registerHttpLanguage();
     registerCompletionProvider();
+    editor.updateOptions({ glyphMargin: true });
+
+    // IDEA-style: click the glyph in the gutter to run that request.
+    editor.onMouseDown((event) => {
+      if (
+        event.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
+      ) {
+        return;
+      }
+      const line = event.target.position?.lineNumber;
+      if (!line) return;
+      const state = useStore.getState();
+      const position = state.requests.findIndex((r) => r.line === line);
+      if (position === -1) return;
+      state.selectRequest(position);
+      void state.runSelected();
+    });
+
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       void useStore.getState().save();
     });
     editor.focus();
+    applyDecorations();
   };
 
   useEffect(() => {
     const editor = editorRef.current;
     if (editor) applyDiagnostics(editor, diagnostics);
   }, [diagnostics]);
+
+  useEffect(() => {
+    applyDecorations();
+  }, [requests]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -54,7 +100,7 @@ export function EditorPane() {
         <div className="editor-empty">
           <div className="mark">httpc</div>
           <p>Open a .http file to start sending requests.</p>
-          <div className="hint">Open… in the top bar</div>
+          <div className="hint">Add a folder in the workspace, or Open…</div>
         </div>
       </main>
     );
@@ -76,6 +122,7 @@ export function EditorPane() {
             fontSize: 13,
             lineHeight: 21,
             minimap: { enabled: false },
+            glyphMargin: true,
             automaticLayout: true,
             scrollBeyondLastLine: false,
             renderWhitespace: "none",

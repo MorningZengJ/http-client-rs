@@ -12,6 +12,7 @@ pub fn run() {
             commands::completions,
             commands::run,
             commands::save_file,
+            commands::scan_workspace,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
