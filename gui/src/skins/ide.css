@@ -1,0 +1,33 @@
+/* ============================================================
+   Skin: 精密 IDE (ide) — flat, neutral, high density.
+   Steel-blue accent (#6ba3f7 family), no shadows, 3px corners,
+   tighter panel padding, readout without glow.
+   ============================================================ */
+
+:root[data-skin="ide"] {
+  --lamp: #6ba3f7;
+  --lamp-dim: rgba(107, 163, 247, 0.14);
+  --lamp-glow: rgba(107, 163, 247, 0.3);
+
+  --card-shadow: none;
+  --card-radius: 3px;
+  --panel-pad: 20px;
+  --st-radius: 4px;
+  --sel-dot: 0;
+  --eyebrow-dot: 1;
+  --readout-glow: 0%;
+  --strip-h: 3px;
+}
+
+/* Preview card: same knowledge, scoped to the appearance-page mini. */
+.skin-card[data-skin-id="ide"] {
+  --lamp: #6ba3f7;
+  --lamp-dim: rgba(107, 163, 247, 0.14);
+  --lamp-glow: rgba(107, 163, 247, 0.3);
+  --card-shadow: none;
+  --card-radius: 3px;
+  --sel-dot: 0;
+  --eyebrow-dot: 1;
+  --readout-glow: 0%;
+  --strip-h: 3px;
+}

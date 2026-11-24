@@ -1,6 +1,6 @@
 import React from "react";
 import ReactDOM from "react-dom/client";
-import { MantineProvider, createTheme } from "@mantine/core";
+import { MantineProvider } from "@mantine/core";
 import "@fontsource/jetbrains-mono/400.css";
 import "@fontsource/jetbrains-mono/500.css";
 import "@fontsource/jetbrains-mono/700.css";
@@ -9,62 +9,33 @@ import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
 import "@mantine/core/styles.css";
 import App from "./App";
+// After App so skin CSS lands after App.css (belt-and-braces: the
+// `:root[data-skin]` blocks already win on specificity).
+import { applySkin, buildTheme, readSkin } from "./skins";
+import { useStore } from "./store";
+
+// First paint: sync before React renders — settings.toml remains the
+// source of truth and re-applies (correcting this) on session restore.
+applySkin(readSkin());
 
 /**
- * Design tokens live in App.css as CSS variables; the Mantine theme maps
- * the same values so components (Select, Alert, Collapse…) match.
+ * Design tokens live in App.css as CSS variables (shared base) plus
+ * per-skin files in src/skins/; the Mantine theme mirrors the active
+ * skin's accent so filled buttons and focus rings follow along.
  */
-const theme = createTheme({
-  primaryColor: "lamp",
-  defaultRadius: "sm",
-  fontFamily: "'IBM Plex Sans', system-ui, sans-serif",
-  headings: {
-    fontFamily: "'JetBrains Mono', ui-monospace, monospace",
-  },
-  colors: {
-    // Single-hue ramp derived from the lamp amber for Mantine components.
-    lamp: [
-      "#FFF4E0",
-      "#FFE7BC",
-      "#FFD58A",
-      "#FCC25A",
-      "#F2A93B",
-      "#DE9224",
-      "#C47B18",
-      "#A66412",
-      "#854F0E",
-      "#633A0A",
-    ],
-    ink: [
-      "#F0F2F6",
-      "#E7E9EE",
-      "#8B93A3",
-      "#7A8294",
-      "#5F6675",
-      "#4A505D",
-      "#3A3F4B",
-      "#2A303C",
-      "#1A1F29",
-      "#0E1116",
-    ],
-  },
-  components: {
-    Select: {
-      defaultProps: {
-        size: "xs",
-        comboboxProps: { withinPortal: true },
-      },
-    },
-    Button: {
-      defaultProps: { size: "xs" },
-    },
-  },
-});
+function Providers({ children }: { children: React.ReactNode }) {
+  const skin = useStore((s) => s.settings?.skin) ?? readSkin();
+  return (
+    <MantineProvider theme={buildTheme(skin)} defaultColorScheme="dark">
+      {children}
+    </MantineProvider>
+  );
+}
 
 ReactDOM.createRoot(document.getElementById("root") as HTMLElement).render(
   <React.StrictMode>
-    <MantineProvider theme={theme} defaultColorScheme="dark">
+    <Providers>
       <App />
-    </MantineProvider>
+    </Providers>
   </React.StrictMode>,
 );

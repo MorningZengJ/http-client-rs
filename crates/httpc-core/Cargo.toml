@@ -16,6 +16,11 @@ uuid = { workspace = true }
 chrono = { workspace = true }
 regex = { workspace = true }
 form_urlencoded = { workspace = true }
+fake = { workspace = true }
+
+# Windows system proxy lookup (`Internet Settings` registry values).
+[target.'cfg(windows)'.dependencies]
+winreg = "0.56"
 
 [dev-dependencies]
 tokio = { workspace = true }

@@ -32,17 +32,75 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 ## 桌面 GUI
 
 - **工作区**：左侧可挂载多个目录（Zed 式树），展示 `.http` / `.rest` 与环境配置 JSON；
-  忽略目录等扫描配置以后由 **GUI 设置页**提供（当前为前端默认值，后端零硬编码）
-- **多文件**：树中点击切换文件；**未保存修改时弹 Save / Discard / Cancel 确认**；
-  挂载目录与上次打开的文件持久化（localStorage），重启恢复
-- **请求列表**：左栏下方展示当前文件的请求（方法色条 + 名称 + URL）
+  忽略目录等扫描配置由 **GUI 设置页**提供（存 `settings.toml`，后端零硬编码）
+- **标签页**：编辑器顶部 IDEA 式标签条——点击切换、× 关闭（关闭未保存标签时弹
+  Save / Discard / Cancel，Save 为保存并关闭）、中键关闭、尾部 **＋ 新建文件**
+  （默认建于活动文件同目录）；每个标签独立缓冲/撤销历史，
+  切换零成本；挂载目录与打开的标签持久化，重启恢复
+- **新建 `.http` 文件**：工作区**文件夹行 hover 出现 ＋** → IDEA 式「New File」
+  对话框（仅文件名输入）→ 创建于该文件夹并打开；后端 `create_new`，已存在即报错
+- **新建环境文件**：编辑器工具行（标签下方）的 **Run with: 环境下拉**尾部
+  「＋ New environment file…」→ 同款对话框（默认 `http-client.env.json`）→
+  创建于当前 `.http` 文件所在目录并刷新各标签的环境列表
+- **编辑器工具行**（替代原顶部 header）：`Run with:` 环境选择（带图标）+ 橙色
+  **Run 分裂按钮**——Run 执行光标所在请求，▾ 列出文件内全部请求与 Run all；
+  随活动标签联动；**单请求执行也可用行号旁 gutter ▶**；env 文件标签禁用运行
+- **自动保存**：输入停顿约 0.8s 后自动写盘（现代编辑器式），标签脏标仅在
+  防抖窗口内出现；`Ctrl+S` 立即保存；保存失败走错误横幅；关闭仍有未落盘
+  修改的标签时弹 Save / Discard / Cancel
+- **多文件**：树中点击切换/打开文件；环境文件用 Monaco 官方 JSON 语言
+  （语法校验 + 补全），保存后自动刷新 `.http` 标签的环境名列表
+- **请求列表**：左栏下方展示当前文件的请求（方法色条 + 名称 + URL）；环境标签显示说明文案
 - **Gutter 执行**：编辑器行号区的琥珀 ▶ 与请求行对齐，点击即执行该请求（IDEA 式）
+- **编辑器状态行**：语言 chip · Ln/Col（随光标）· UTF-8 · 内容大小 · **格式化**
+  （env 标签走 Monaco JSON 格式化；`.http` 就地美化光标所在请求的 JSON body，
+  无 body / 非 JSON 只弹 `Format failed` 横幅、不动缓冲）
+- **响应三页签**：Response / Headers / Cookies（Cookies 解析响应 `Set-Cookie`，
+  属性灰字附注），读出卡常驻各页签；空态带线性文档图形
+- **底部状态栏**：Ready / Running… / Error · Environment（与工具行同一状态
+  双向同步，下拉向上弹） · Proxy（manual 显示 `host:port`，system 经
+  `effective_proxy` 命令读真实系统代理地址，点击打开设置） ·
+  Online / Offline（`navigator.onLine`） · 设置齿轮
+- **图标体系**：全应用统一 Tabler 线性图标（工作区头、树文件夹/文件、标签关闭与
+  ＋、响应页签、状态栏、设置页），仅保留必要的文字徽标（GET/POST 方法、
+  http/json 芯片、脏点）
+- **可拖拽分栏**：左栏│编辑器、编辑器│响应区、工作区│请求列表三处分隔线均可
+  拖动调宽/调高（指针捕获 + 限位保证编辑器最小宽度），悬停亮强调色、
+  双击复位默认值，尺寸存 localStorage（`httpc.split*`）跨启动回显
+- **Ctrl+点击跳转**：`{{变量}}` 悬停显示下划线，Ctrl+Click 跳到定义——
+  优先同文件 `> name =` 提取规则，其次环境文件中的键（含 private/expose-to
+  与目录优先级），最后 `.httpc-session.json`；`>> 保存路径` 与 `< body 文件
+  引用` 跳到被引用的文件（路径支持 `{{}}` 代入，文件不存在则无动作）；
+  `$` 动态变量无定义、不生成链接
 - **编辑器**：Monaco（VS Code 同款内核）+ `.http` 专用 Monarch 语法
-- **语法检查**：解析错误 → 红色波浪线；未定义变量 / 非法动态变量 → 黄色警告（后端 `analyze` 模块，与 CLI/LSP 共享）
-- **语法提示**：按上下文补全——请求行补方法、header 区补常用 header、`{{` 内补环境/会话/动态变量、`> name = ` 后补提取源
-- 编辑器内容**未保存也可直接 Run**（后端按 buffer 解析，路径仅用于定位环境/文件引用）
-- 环境选择、Run / Run all、`>>` 保存结果、错误提示
-- `Ctrl+S` 保存
+- **语法检查**：解析错误 → 红色波浪线；未定义变量 / 非法动态变量 → 黄色警告
+  （后端 `analyze` 模块，与 CLI/LSP 共享）；`$` 前缀解析失败提示
+  `unsupported dynamic variable`（区别于普通变量的 `undefined variable`）
+- **语法提示**：按上下文补全——请求行补方法、header 区补常用 header、
+  `{{` 内补环境/会话/动态/faker 变量、`> name = ` 后补提取源；
+  **前缀匹配默认忽略大小写**（设置页「编辑器」可关闭）
+- **设置页**（工作区头部 ⚙）：**Premium Dark** 布局——标题栏 + 152px 线性图标导航
+  （Tabler）+ 面板（mono 眉标/主标题/一句话目的/分组卡片）+ 固定底部操作栏，
+  对话框独立色板 `--st-*`（强调色跟随当前皮肤）；持久化于 Tauri
+  `app_config_dir()/settings.toml`（TOML + serde，缺失/损坏字段自动回默认）——
+  - 通用：请求超时秒数、自动保存延迟
+  - 外观：**三款皮肤**（控制台 / 机架 / 精密 IDE，点选即存即生效）、等宽字体、字号
+    （实时生效）；皮肤为独立模块 `src/skins/`（一皮肤一 CSS 文件 + 注册表，
+    `App.css` 零皮肤分支、只消费 token），全应用换肤（`html[data-skin]` +
+    Mantine 主题随动），加新皮肤 = 加一个文件 + 一条注册
+  - 编辑器：补全忽略大小写、自动换行
+  - 代理：**不代理 / 自动（系统）/ 手动（HTTP、SOCKS5，含账号密码）** 三态；
+    系统代理 Windows 读 `Internet Settings` 注册表、其他平台回落环境变量；
+    **连接测试**：输入地址（默认空）→ 点「测试连接」→ 仪表卡显示状态色顶条、
+    **荧光延迟大数**与错误分类（失败给 timeout/dns/tls…），地址持久化并下次回显
+  - 安全：**信任所有证书（跳过 TLS 校验）**，默认关、带安全警告（对应 CLI `--insecure`）
+  - 工作区：扫描忽略目录列表（保存后立即重扫）
+  - 快捷键：运行当前请求 / 运行全部（默认 Ctrl+Enter / Ctrl+Alt+Enter，可改键）
+- **错误可读**：请求失败横幅展示**完整原因链**
+  （如 `request failed: … : invalid peer certificate: NotValidForName`），
+  不再只有 `error sending request for url`
+- 编辑器内容**未落盘也可直接执行**（后端按 buffer 解析，路径仅用于定位环境/文件引用）
+- 工作区头部 ↥ 可直接打开工作区外的文件
 
 ## `.http` 格式支持
 
@@ -85,9 +143,39 @@ Authorization: Bearer {{token}}
 | `$random.integer(from, to)` | `[from, to)` 整数，缺省 `[0, 1000)` |
 | `$random.float(from, to)` | `[from, to)` 浮点，缺省 `[0, 1000)` |
 | `$random.alphabetic(n)` / `$random.alphanumeric(n)` / `$random.hexadecimal(n)` | 指定长度随机串 |
+| `$random.email` | 随机邮箱地址 |
 | `$historyFolder` | 响应历史目录（`.http` 同级的 `.httpc-history/`），主要用于 `>>` 路径 |
 
 环境/CLI 中定义的同名变量优先（可覆盖动态变量）。
+
+#### Faker 随机数据变量
+
+对齐 IDEA 文档「More dynamic variables」：支持 Java faker 库**无参方法**的
+点路径写法，如 `{{$random.name.lastName}}`。由 [`fake`] crate 生成，补全与
+执行共用同一张表（`httpc-core/src/faker.rs`），常用类覆盖：
+
+- `name` — `firstName` / `lastName` / `fullName` / `nameWithMiddle` /
+  `prefix` / `suffix` / `username`
+- `internet` — `emailAddress` / `safeEmailAddress` / `freeEmail` /
+  `userName` / `domainName` / `domainWord` / `domainSuffix` /
+  `ipAddress` / `ipV4Address` / `ipV6Address` / `macAddress` /
+  `userAgent` / `userAgentAny` / `image`
+- `address` — `city` / `cityPrefix` / `citySuffix` / `streetName` /
+  `streetSuffix` / `streetAddress` / `buildingNumber` /
+  `secondaryAddress` / `zipCode` / `country` / `countryCode` / `state` /
+  `stateAbbr` / `timeZone` / `latitude` / `longitude`
+- `lorem` — `word` / `sentence` / `paragraph`
+- `company` — `name` / `suffix` / `catchPhrase` / `bs`
+- `phoneNumber` — `phoneNumber` / `cellPhone`
+- 其余：`bool.bool`、`color.name` / `color.hex` / `color.rgb`、
+  `number.randomDigit`、`job.title` / `job.seniority` / `job.field` /
+  `job.position`、`$random.email`
+
+未覆盖的类（beer、shakespeare、superhero、team、university、
+`$random.locale.*` 等）明确提示 `unsupported dynamic variable`，不会静默
+发错请求；`{{…}}` 内输入时补全同样忽略大小写。
+
+[`fake`]: https://crates.io/crates/fake
 
 ## 请求链
 
@@ -160,6 +248,9 @@ httpc run <file> [--name <请求名>] [--index <n>] [--all] [-e <env>]
 ## 计划延后
 
 - multipart/form-data 的 boundary 自动组装（当前按原文发送）
-- `$random.email`、`$random.locale.*` 等其余动态变量
+- `$random.locale.*` 地域化变体、beer/shakespeare/superhero 等其余 faker 类
 - `> {% … %}` 脚本（如需要，评估轻量 JS 引擎）
-- GUI（基于 `httpc-core`）
+- 设置页：主题深浅切换（当前皮肤均为深色）、完整命令级改键系统；代理对 PAC 脚本 /
+  GNOME·macOS 桌面代理设置的解析（当前：Windows 注册表 + 环境变量）；
+  机架皮肤的更重拟物细节（螺丝/拨杆等，当前为 token 级质感近似）
+- CLI 读取同一份 `settings.toml`（当前 CLI 仍用 `--insecure`/`--timeout` 与环境变量）

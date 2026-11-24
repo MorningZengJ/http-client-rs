@@ -1,0 +1,38 @@
+/* ============================================================
+   Skin: 机架 (rack) — sheet-metal bevels + LED accents.
+   Same DOM everywhere; tactility comes from tokens only:
+   warm-orange LED (#ff9f43 family), embossed card shadow,
+   hard 4px corners, lit selection dot.
+   ============================================================ */
+
+:root[data-skin="rack"] {
+  --lamp: #ff9f43;
+  --lamp-dim: rgba(255, 159, 67, 0.16);
+  --lamp-glow: rgba(255, 159, 67, 0.38);
+
+  --card-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 7%),
+    0 2px 6px rgb(0 0 0 / 45%);
+  --card-radius: 4px;
+  --panel-pad: 22px;
+  --st-radius: 6px;
+  --sel-dot: 1;
+  --eyebrow-dot: 1;
+  --readout-glow: 55%;
+  --strip-h: 4px;
+}
+
+/* Preview card: same knowledge, scoped to the appearance-page mini. */
+.skin-card[data-skin-id="rack"] {
+  --lamp: #ff9f43;
+  --lamp-dim: rgba(255, 159, 67, 0.16);
+  --lamp-glow: rgba(255, 159, 67, 0.38);
+  --card-shadow:
+    inset 0 1px 0 rgb(255 255 255 / 7%),
+    0 2px 6px rgb(0 0 0 / 45%);
+  --card-radius: 4px;
+  --sel-dot: 1;
+  --eyebrow-dot: 1;
+  --readout-glow: 55%;
+  --strip-h: 4px;
+}

@@ -1,0 +1,285 @@
+import { useEffect, useRef, useState } from "react";
+import { Button, Group, Modal, Text } from "@mantine/core";
+import { IconCheck } from "@tabler/icons-react";
+import { api } from "../api";
+import { useStore } from "../store";
+import type { AppSettings, ProxySettings } from "../types";
+import { categoryMeta } from "./settings/catalog";
+import { PanelHead } from "./settings/primitives";
+import { SettingsSidebar } from "./settings/Sidebar";
+import {
+  AppearanceSection,
+  EditorSection,
+  GeneralSection,
+  ProxySection,
+  SecuritySection,
+  ShortcutsSection,
+  WorkspaceSection,
+  type SectionProps,
+} from "./settings/sections";
+import type { ProbeState } from "./settings/widgets";
+
+/**
+ * Settings dialog (Premium Dark): title bar → channel sidebar + panel
+ * (mono eyebrow → title → purpose → group cards) → fixed footer.
+ * Edits stay in a draft until 保存 — 「测试连接」 runs against the
+ * draft (test before commit) and the test URL persists immediately;
+ * skins commit on click (see `commitSkin`). Structure lives in
+ * `./settings/*`; this file owns state and composition only.
+ */
+export function SettingsModal() {
+  const opened = useStore((s) => s.settingsOpen);
+  const close = useStore((s) => s.closeSettings);
+  const saved = useStore((s) => s.settings);
+
+  const [category, setCategory] = useState("general");
+  const [draft, setDraft] = useState<AppSettings | null>(null);
+  const [ignoredText, setIgnoredText] = useState("");
+  const [probe, setProbe] = useState<ProbeState>({
+    url: "",
+    loading: false,
+    result: null,
+    error: null,
+  });
+  const [saving, setSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [savedFlash, setSavedFlash] = useState(false);
+
+  // Every open re-fetches settings straight from the backend: the file
+  // is the source of truth (probes persist the test URL through it, and
+  // it may change on disk between opens). The draft is created from
+  // that fresh snapshot and dropped again on close; a sequence token
+  // discards superseded fetches (close, reopen) so a slow response can
+  // never clobber an in-progress draft.
+  const openSeq = useRef(0);
+  useEffect(() => {
+    if (!opened) {
+      setDraft(null);
+      openSeq.current += 1;
+      return;
+    }
+    const seq = ++openSeq.current;
+    void (async () => {
+      let fresh: AppSettings | null = null;
+      try {
+        fresh = await api.getSettings();
+        useStore.getState().setSettings(fresh);
+      } catch {
+        // Fall back to whatever the store has (may still be null).
+        fresh = useStore.getState().settings;
+      }
+      if (!fresh || seq !== openSeq.current) return;
+      setDraft(structuredClone(fresh));
+      setIgnoredText(fresh.ignored_dirs.join("\n"));
+      setProbe({
+        url: fresh.proxy.last_test_url ?? "",
+        loading: false,
+        result: null,
+        error: null,
+      });
+      setSaveError(null);
+      setSavedFlash(false);
+      setCategory("general");
+    })();
+  }, [opened]);
+
+  const patch = (next: Partial<AppSettings>) =>
+    setDraft((current) => (current ? { ...current, ...next } : current));
+  const patchProxy = (next: Partial<ProxySettings>) =>
+    setDraft((current) =>
+      current ? { ...current, proxy: { ...current.proxy, ...next } } : current,
+    );
+
+  const save = async () => {
+    if (!draft) return;
+    const next: AppSettings = {
+      ...draft,
+      ignored_dirs: ignoredText
+        .split("\n")
+        .map((line) => line.trim())
+        .filter(Boolean),
+    };
+    const ignoreListChanged =
+      saved !== null &&
+      JSON.stringify(saved.ignored_dirs) !== JSON.stringify(next.ignored_dirs);
+    setSaving(true);
+    setSaveError(null);
+    try {
+      await api.saveSettings(next);
+      useStore.getState().setSettings(next);
+      if (ignoreListChanged) void useStore.getState().rescanWorkspace();
+      // Light confirmation before the dialog retires.
+      setSaving(false);
+      setSavedFlash(true);
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      setSavedFlash(false);
+      close();
+    } catch (error) {
+      setSaveError(String(error));
+      setSaving(false);
+    }
+  };
+
+  const runProbe = async () => {
+    if (!draft) return;
+    const url = probe.url.trim();
+    if (!url) {
+      setProbe((current) => ({ ...current, error: "请先输入测试地址" }));
+      return;
+    }
+    setProbe((current) => ({ ...current, loading: true, error: null, result: null }));
+    try {
+      const result = await api.testConnection(url, draft);
+      // The backend persisted the URL; mirror it into the saved store
+      // (echo on next open) *and* the draft, so a later save cannot
+      // overwrite it with a stale value.
+      const savedNow = useStore.getState().settings;
+      if (savedNow) {
+        useStore.getState().setSettings({
+          ...savedNow,
+          proxy: { ...savedNow.proxy, last_test_url: url },
+        });
+      }
+      patchProxy({ last_test_url: url });
+      setProbe((current) => ({ ...current, loading: false, result }));
+    } catch (error) {
+      setProbe((current) => ({ ...current, loading: false, error: String(error) }));
+    }
+  };
+
+  const renderPanel = () => {
+    if (!draft) {
+      return (
+        <Text size="sm" c="dimmed">
+          加载设置中…
+        </Text>
+      );
+    }
+    const meta = categoryMeta(category);
+    const props: SectionProps = {
+      draft,
+      patch,
+      patchProxy,
+      probe,
+      setProbe,
+      runProbe,
+    };
+    return (
+      <>
+        <PanelHead eyebrow={meta.eyebrow} title={meta.label} desc={meta.desc} />
+        <div className="settings-groups">
+          {category === "general" && <GeneralSection {...props} />}
+          {category === "appearance" && <AppearanceSection {...props} />}
+          {category === "editor" && <EditorSection {...props} />}
+          {category === "proxy" && <ProxySection {...props} />}
+          {category === "security" && <SecuritySection {...props} />}
+          {category === "workspace" && (
+            <WorkspaceSection ignoredText={ignoredText} setIgnoredText={setIgnoredText} />
+          )}
+          {category === "shortcuts" && <ShortcutsSection {...props} />}
+        </div>
+      </>
+    );
+  };
+
+  return (
+    <Modal
+      opened={opened}
+      onClose={close}
+      title="设置"
+      // Mantine derives `size` as rem (51.25rem → 666px under this
+      // app's 13px root) and pins it as BOTH flex-basis and max-width —
+      // flex-basis beats `width`. All three are pinned here in px, and
+      // the dialog bands (title / body / footer) lay out as a column.
+      size="820px"
+      centered
+      closeOnClickOutside={false}
+      closeButtonProps={{ className: "settings-close", "aria-label": "Close settings" }}
+      styles={{
+        content: {
+          flexBasis: "min(820px, calc(100vw - 40px))",
+          width: "min(820px, calc(100vw - 40px))",
+          maxWidth: "820px",
+          height: "min(596px, calc(100vh - 40px))",
+          display: "flex",
+          flexDirection: "column",
+          padding: 0,
+          overflow: "hidden",
+          background: "var(--st-bg)",
+          borderColor: "var(--st-border)",
+          borderRadius: "var(--st-dlg-radius)",
+          boxShadow: "0 24px 64px -16px rgb(0 0 0 / 60%)",
+        },
+        // Mantine wraps our nodes in `.mantine-Modal-body`; without
+        // growing THIS layer the tall sections push the footer out of
+        // the dialog (flex-grow: 0 by default). Its default padding
+        // (0 13px 13px) also left a gap under the footer and inset the
+        // bands — kill it so header/body/footer are full-bleed.
+        body: {
+          flex: "1 1 auto",
+          minHeight: 0,
+          display: "flex",
+          flexDirection: "column",
+          overflow: "hidden",
+          padding: 0,
+        },
+        header: {
+          padding: "0 10px 0 22px",
+          height: 52,
+          flex: "0 0 auto",
+          background: "var(--st-bg)",
+          borderBottom: "1px solid var(--st-border)",
+          borderRadius: 0,
+        },
+        title: {
+          fontFamily: "var(--font-ui)",
+          fontSize: "15.5px",
+          fontWeight: 600,
+          color: "var(--st-text)",
+          letterSpacing: "0.01em",
+        },
+        close: {
+          color: "var(--st-text-3)",
+          width: 32,
+          height: 32,
+          borderRadius: 8,
+        },
+      }}
+    >
+      <div className="settings-body">
+        <SettingsSidebar active={category} onSelect={setCategory} />
+        <div className="settings-panel">{renderPanel()}</div>
+      </div>
+
+      <Group justify="flex-end" gap={10} className="settings-footer">
+        {saveError && (
+          <Text size="sm" className="st-save-error" style={{ flex: 1 }}>
+            保存失败：{saveError}
+          </Text>
+        )}
+        <Button
+          variant="default"
+          className="st-btn-cancel"
+          onClick={close}
+          disabled={saving}
+        >
+          取消
+        </Button>
+        <Button
+          className="st-btn-save"
+          onClick={() => void save()}
+          loading={saving}
+          disabled={!draft || savedFlash}
+        >
+          {savedFlash ? (
+            <>
+              <IconCheck size={14} /> 已保存
+            </>
+          ) : (
+            "保存"
+          )}
+        </Button>
+      </Group>
+    </Modal>
+  );
+}

@@ -1,0 +1,78 @@
+/**
+ * Classify the token under the cursor (or in a line) for Ctrl+click
+ * navigation. One implementation serves both the hover decorations and
+ * the click handler so they can never disagree.
+ *
+ * Columns are 0-based UTF-16 units — exactly what Monaco reports.
+ */
+
+/** A jumpable token found in a line. */
+export type JumpToken =
+  | { kind: "variable"; name: string; start: number; end: number }
+  | { kind: "fileRef"; ref: string; start: number; end: number };
+
+/** `{{name}}` placeholders in `line`, skipping dynamic `$…` names. */
+function variableTokens(line: string): JumpToken[] {
+  const out: JumpToken[] = [];
+  const re = /\{\{([^{}]*)\}\}/g;
+  let match: RegExpExecArray | null;
+  while ((match = re.exec(line)) !== null) {
+    const name = match[1].trim();
+    if (!name || name.startsWith("$")) continue;
+    out.push({
+      kind: "variable",
+      name,
+      start: match.index,
+      end: match.index + match[0].length,
+    });
+  }
+  return out;
+}
+
+/** File-reference spans on `line` (`>> path`, `<> path`, `< path`). */
+function fileRefTokens(line: string): JumpToken[] {
+  const out: JumpToken[] = [];
+  // Response-save: `>> path` / `>>! path` / `<> path` (IDEA alias).
+  const save = line.match(/^\s*(?:>>!?|<>)\s+(\S.*)$/);
+  if (save) {
+    const start = line.indexOf(save[1]);
+    out.push({
+      kind: "fileRef",
+      ref: save[1].trim(),
+      start,
+      end: start + save[1].length,
+    });
+    return out;
+  }
+  // Body file reference: `< path` (whitespace required after `<` so
+  // XML-ish `<root>` is never treated as a link).
+  const body = line.match(/^\s*<\s+(\S.*)$/);
+  if (body) {
+    const start = line.indexOf(body[1]);
+    out.push({
+      kind: "fileRef",
+      ref: body[1].trim(),
+      start,
+      end: start + body[1].length,
+    });
+  }
+  return out;
+}
+
+/** Every jumpable token in `line` (for hover decorations). */
+export function tokensInLine(line: string): JumpToken[] {
+  const refs = fileRefTokens(line);
+  // A file-ref line owns the whole path — including embedded `{{…}}`:
+  // clicking `>> {{history}}/x.json` should open the file, not the var.
+  if (refs.length > 0) return refs;
+  return variableTokens(line);
+}
+
+/** The token under 0-based `column`, or `null`. */
+export function tokenAt(line: string, column: number): JumpToken | null {
+  return (
+    tokensInLine(line).find(
+      (token) => column >= token.start && column < token.end,
+    ) ?? null
+  );
+}

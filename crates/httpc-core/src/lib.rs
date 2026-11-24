@@ -27,11 +27,13 @@ pub mod analyze;
 pub mod env;
 pub mod error;
 pub mod exec;
+pub mod faker;
+pub mod navigate;
 pub mod parser;
 pub mod session;
 pub mod vars;
 
-pub use error::HttpcError;
+pub use error::{HttpcError, display_chain};
 
 /// High-level options for [`run_file`] / [`run_all`].
 #[derive(Debug, Clone, Default)]

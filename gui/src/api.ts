@@ -1,10 +1,13 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AppSettings,
   CompletionItem,
   Diagnostic,
   OpenedFile,
+  ProbeResult,
   RequestSummary,
   RunResult,
+  VariableDefinition,
   WorkspaceNode,
 } from "./types";
 
@@ -52,13 +55,15 @@ export const api = {
     vars?: string[];
   }): Promise<RunResult[]> {
     return invoke<RunResult[]>("run", {
-      path: options.path,
-      content: options.content,
-      name: options.name ?? null,
-      index: options.index ?? null,
-      all: options.all,
-      environment: options.environment,
-      vars: options.vars ?? [],
+      request: {
+        path: options.path,
+        content: options.content,
+        name: options.name ?? null,
+        index: options.index ?? null,
+        all: options.all,
+        environment: options.environment,
+        vars: options.vars ?? [],
+      },
     });
   },
 
@@ -66,10 +71,64 @@ export const api = {
     return invoke<void>("save_file", { path, content });
   },
 
-  scanWorkspace(
-    folders: string[],
-    ignoredDirs: string[],
-  ): Promise<WorkspaceNode[]> {
-    return invoke<WorkspaceNode[]>("scan_workspace", { folders, ignoredDirs });
+  /** Create a new file; rejects when the path already exists. */
+  createFile(path: string, content: string): Promise<void> {
+    return invoke<void>("create_file", { path, content });
+  },
+
+  /** Skipped directory names come from the backend settings store. */
+  scanWorkspace(folders: string[]): Promise<WorkspaceNode[]> {
+    return invoke<WorkspaceNode[]>("scan_workspace", { folders });
+  },
+
+  /** Current `settings.toml` snapshot. */
+  getSettings(): Promise<AppSettings> {
+    return invoke<AppSettings>("get_settings");
+  },
+
+  /** Proxy URL the saved settings resolve to (status bar), if any. */
+  effectiveProxy(): Promise<string | null> {
+    return invoke<string | null>("effective_proxy");
+  },
+
+  /** Persist the whole settings tree. */
+  saveSettings(settings: AppSettings): Promise<void> {
+    return invoke<void>("save_settings", { settings });
+  },
+
+  /**
+   * Probe `testUrl` through the DRAFT settings (tested before saving);
+   * the backend also persists the URL for the next echo.
+   */
+  testConnection(testUrl: string, draft: AppSettings): Promise<ProbeResult> {
+    return invoke<ProbeResult>("test_connection", { testUrl, draft });
+  },
+
+  /** Definition of `{{name}}` for the buffer at `path` (Ctrl+click jump). */
+  jumpVariable(
+    path: string,
+    content: string,
+    name: string,
+    environment: string | null,
+  ): Promise<VariableDefinition | null> {
+    return invoke<VariableDefinition | null>("jump_variable", {
+      path,
+      content,
+      name,
+      environment,
+    });
+  },
+
+  /** Resolve `< file` / `>> file` references against the `.http` dir. */
+  jumpFileReference(
+    path: string,
+    reference: string,
+    environment: string | null,
+  ): Promise<string | null> {
+    return invoke<string | null>("jump_file_reference", {
+      path,
+      reference,
+      environment,
+    });
   },
 };

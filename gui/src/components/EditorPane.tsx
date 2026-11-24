@@ -1,36 +1,62 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { useStore } from "../store";
+import { Alert, Text } from "@mantine/core";
+import { IconCode } from "@tabler/icons-react";
+import { activeTab, useStore } from "../store";
+import { api } from "../api";
+import { formatBytes } from "../format";
+import { TabBar } from "./TabBar";
+import { EditorToolbar } from "./EditorToolbar";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
 import { LANGUAGE_ID, registerHttpLanguage } from "../editor/httpLanguage";
+import { tokenAt, tokensInLine } from "../editor/jump";
+import { matchesBinding } from "../editor/shortcuts";
 import { monaco } from "../editor/setup";
+
+// Fallbacks mirroring `AppSettings::default()` — only used in the
+// moments before the settings file has loaded.
+const DEFAULT_FONT_FAMILY =
+  "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace";
+const DEFAULT_FONT_SIZE = 13;
 
 // Register language + theme at module load so they exist before the
 // Editor component creates its instance (theme="httpc-dark").
 registerHttpLanguage();
 
 export function EditorPane() {
-  const filePath = useStore((s) => s.filePath);
-  const content = useStore((s) => s.content);
+  const tab = useStore(activeTab);
   const setContent = useStore((s) => s.setContent);
-  const diagnostics = useStore((s) => s.diagnostics);
-  const selectedIndex = useStore((s) => s.selectedIndex);
-  const requests = useStore((s) => s.requests);
+  const error = useStore((s) => s.error);
+  const errorTitle = useStore((s) => s.errorTitle);
+  const clearError = useStore((s) => s.clearError);
+  const settings = useStore((s) => s.settings);
+  const selectedIndex = tab?.selectedIndex ?? null;
+  const requests = tab?.requests ?? [];
+  const diagnostics = tab?.diagnostics ?? [];
+  // Status-row cursor readout (Ln/Col), fed by Monaco events.
+  const [cursor, setCursor] = useState({ line: 1, column: 1 });
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
-  const decorationsRef = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  // Decoration IDs keyed by model URI. A shared decorations collection
+  // loses track of IDs when the editor swaps models (tab switch), which
+  // would duplicate the run glyphs when switching back; tracking per
+  // model keeps each file's gutter exactly right.
+  const decorationsRef = useRef<Map<string, string[]>>(new Map());
+  // Same story for the Ctrl+click link decorations.
+  const linkDecorationsRef = useRef<Map<string, string[]>>(new Map());
 
   // Race-free: called from onMount (which may fire after React effects)
   // and from the requests effect.
   const applyDecorations = () => {
     const editor = editorRef.current;
-    if (!editor) return;
-    if (!decorationsRef.current) {
-      decorationsRef.current = editor.createDecorationsCollection([]);
-    }
-    const current = useStore.getState().requests;
-    decorationsRef.current.set(
-      current.map((request) => ({
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const uri = model.uri.toString();
+    const stale = decorationsRef.current.get(uri) ?? [];
+    const current = activeTab(useStore.getState());
+    const next = model.deltaDecorations(
+      stale,
+      (current?.requests ?? []).map((request) => ({
         range: new monaco.Range(request.line, 1, request.line, 1),
         options: {
           glyphMarginClassName: "run-glyph",
@@ -40,6 +66,190 @@ export function EditorPane() {
         },
       })),
     );
+    decorationsRef.current.set(uri, next);
+  };
+
+  // Highlight every jumpable token ({{var}}, >>/< file refs) so the
+  // Ctrl+click affordance is visible before the user presses Ctrl.
+  const applyLinkDecorations = () => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const uri = model.uri.toString();
+    const stale = linkDecorationsRef.current.get(uri) ?? [];
+    const current = activeTab(useStore.getState());
+    if (!current || current.kind !== "http") {
+      const cleared = model.deltaDecorations(stale, []);
+      linkDecorationsRef.current.set(uri, cleared);
+      return;
+    }
+    const next = model.deltaDecorations(
+      stale,
+      current.content.split("\n").flatMap((line, index) =>
+        tokensInLine(line).map((token) => ({
+          range: new monaco.Range(
+            index + 1,
+            token.start + 1,
+            index + 1,
+            token.end + 1,
+          ),
+          options: {
+            inlineClassName: "jump-link",
+            hoverMessage: {
+              value: "**Ctrl+Click** to go to definition",
+            },
+          },
+        })),
+      ),
+    );
+    linkDecorationsRef.current.set(uri, next);
+  };
+
+  // Follow a jump: resolve the token against the backend, then either
+  // move the cursor (same file) or open the target and remember the
+  // position for the editor to apply once the tab is active.
+  const followJump = async (lineNumber: number, column: number) => {
+    const state = useStore.getState();
+    const tab = activeTab(state);
+    const editor = editorRef.current;
+    if (!tab || !editor || tab.kind !== "http") return;
+    const line = editor.getModel()?.getLineContent(lineNumber) ?? "";
+    const token = tokenAt(line, column - 1);
+    if (!token) return;
+
+    if (token.kind === "variable") {
+      const def = await api.jumpVariable(
+        tab.path,
+        tab.content,
+        token.name,
+        tab.activeEnv,
+      );
+      if (!def) return; // dynamic/unknown: no-op
+      if (def.file === tab.path) {
+        editor.setPosition({ lineNumber: def.line + 1, column: def.column + 1 });
+        editor.revealLineInCenterIfOutsideViewport(def.line + 1);
+        editor.focus();
+      } else {
+        state.setPendingReveal({
+          path: def.file,
+          line: def.line,
+          column: def.column,
+        });
+        await state.openPath(def.file);
+      }
+    } else {
+      const file = await api.jumpFileReference(
+        tab.path,
+        token.ref,
+        tab.activeEnv,
+      );
+      if (file) await state.openPath(file);
+      // Missing file → silent no-op (no dead-link error banner).
+    }
+  };
+
+  // Run the request at the cursor (toolbar Run button): same
+  // line→request rule as the gutter, walking back to the nearest
+  // request at/above the cursor instead of requiring an exact line.
+  const runAtCursor = () => {
+    const editor = editorRef.current;
+    const state = useStore.getState();
+    const current = activeTab(state);
+    if (
+      !editor ||
+      !current ||
+      current.kind !== "http" ||
+      current.requests.length === 0
+    )
+      return;
+    const line = editor.getPosition()?.lineNumber ?? current.requests[0].line;
+    let position = 0;
+    for (let i = 0; i < current.requests.length; i++) {
+      if (current.requests[i].line <= line) position = i;
+    }
+    state.selectRequest(position);
+    void state.runSelected();
+  };
+
+  /**
+   * Pretty-print JSON in place: the whole document for env tabs
+   * (Monaco's formatter), otherwise the body of the request at the
+   * cursor. A missing/non-JSON body never touches the buffer — it
+   * surfaces as a "Format failed" banner instead.
+   */
+  const formatBuffer = () => {
+    const editor = editorRef.current;
+    const current = activeTab(useStore.getState());
+    const model = editor?.getModel();
+    if (!editor || !current || !model) return;
+    const fail = (message: string) =>
+      useStore.setState({ error: message, errorTitle: "Format failed" });
+
+    if (current.kind === "env") {
+      // Undoable; onChange marks the tab dirty and autosaves as usual.
+      void editor.getAction("editor.action.formatDocument")?.run();
+      return;
+    }
+
+    // Walk back from the cursor to the owning request (same rule as
+    // runAtCursor), then scan its block: headers end at the first
+    // blank line, body runs to the next blank line / `###` / EOF.
+    const cursorLine = editor.getPosition()?.lineNumber ?? 1;
+    const requestLines = current.requests.map((r) => r.line);
+    let startLine = requestLines[0];
+    for (const requestLine of requestLines) {
+      if (requestLine <= cursorLine) startLine = requestLine;
+    }
+    if (!startLine) {
+      fail("No request found at the cursor.");
+      return;
+    }
+    const total = model.getLineCount();
+    const block: string[] = [];
+    for (let line = startLine; line <= total; line++) {
+      const text = model.getLineContent(line);
+      if (line > startLine && text.startsWith("###")) break;
+      block.push(text);
+    }
+    let i = 1; // skip the request line itself
+    while (i < block.length && block[i].trim() !== "" && !block[i].startsWith("###")) i++;
+    if (i >= block.length || block[i].trim() !== "") {
+      fail("This request has no body.");
+      return;
+    }
+    i += 1; // past the blank line → body start
+    const bodyStart = i;
+    while (i < block.length && block[i].trim() !== "" && !block[i].startsWith("###")) i++;
+    if (i === bodyStart) {
+      fail("This request has no body.");
+      return;
+    }
+    const bodyText = block.slice(bodyStart, i).join("\n");
+    let formatted: string;
+    try {
+      formatted = JSON.stringify(JSON.parse(bodyText), null, 2);
+    } catch {
+      fail("Body is not valid JSON — buffer left unchanged.");
+      return;
+    }
+    const fromLine = startLine + bodyStart;
+    const toLine = startLine + i - 1;
+    model.pushEditOperations(
+      [],
+      [
+        {
+          range: new monaco.Range(
+            fromLine,
+            1,
+            toLine,
+            model.getLineMaxColumn(toLine),
+          ),
+          text: formatted,
+        },
+      ],
+      () => null,
+    );
+    editor.setPosition({ lineNumber: fromLine, column: 1 });
   };
 
   const onMount: OnMount = (editor) => {
@@ -49,27 +259,87 @@ export function EditorPane() {
     editor.updateOptions({ glyphMargin: true });
 
     // IDEA-style: click the glyph in the gutter to run that request.
+    // Ctrl+Click on a jumpable token follows it (variables, file refs).
     editor.onMouseDown((event) => {
       if (
-        event.target.type !== monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
+        event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
       ) {
+        const line = event.target.position?.lineNumber;
+        if (!line) return;
+        const state = useStore.getState();
+        const current = activeTab(state);
+        if (!current || current.kind !== "http") return;
+        const position = current.requests.findIndex((r) => r.line === line);
+        if (position === -1) return;
+        state.selectRequest(position);
+        void state.runSelected();
         return;
       }
-      const line = event.target.position?.lineNumber;
-      if (!line) return;
-      const state = useStore.getState();
-      const position = state.requests.findIndex((r) => r.line === line);
-      if (position === -1) return;
-      state.selectRequest(position);
-      void state.runSelected();
+      // Ctrl+Click (or Cmd on macOS) inside the text area.
+      if (
+        (event.event.ctrlKey || event.event.metaKey) &&
+        event.target.type === monaco.editor.MouseTargetType.CONTENT_TEXT &&
+        event.target.position
+      ) {
+        event.event.preventDefault();
+        void followJump(
+          event.target.position.lineNumber,
+          event.target.position.column,
+        );
+      }
     });
 
     editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
       void useStore.getState().save();
     });
+
+    // Status-row Ln/Col: cursor moves plus model swaps (tab switches
+    // don't reliably fire a cursor event on their own).
+    const syncCursor = () => {
+      const pos = editor.getPosition();
+      if (pos) setCursor({ line: pos.lineNumber, column: pos.column });
+    };
+    editor.onDidChangeCursorPosition(syncCursor);
+    editor.onDidChangeModel(syncCursor);
+    syncCursor();
+
+    // Configurable run shortcuts (settings → 快捷键). The handler reads
+    // the store per event, so rebinding applies without re-registration.
+    editor.onKeyDown((event) => {
+      const current = useStore.getState().settings;
+      if (!current) return;
+      const browserEvent = event.browserEvent;
+      if (matchesBinding(browserEvent, current.run_request_key)) {
+        browserEvent.preventDefault();
+        void useStore.getState().runSelected();
+      } else if (matchesBinding(browserEvent, current.run_all_key)) {
+        browserEvent.preventDefault();
+        void useStore.getState().runAll();
+      }
+    });
+
     editor.focus();
     applyDecorations();
+    applyLinkDecorations();
   };
+
+  // Re-highlight jumpable tokens whenever the buffer or tab changes.
+  useEffect(() => {
+    applyLinkDecorations();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [tab?.content, tab?.path]);
+
+  // Apply a cross-file jump once its target tab is active.
+  const pendingReveal = useStore((s) => s.pendingReveal);
+  useEffect(() => {
+    const editor = editorRef.current;
+    if (!editor || !pendingReveal || pendingReveal.path !== tab?.path) return;
+    const { line, column } = pendingReveal;
+    editor.setPosition({ lineNumber: line + 1, column: column + 1 });
+    editor.revealLineInCenterIfOutsideViewport(line + 1);
+    editor.focus();
+    useStore.getState().setPendingReveal(null);
+  }, [pendingReveal, tab?.path]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -78,7 +348,10 @@ export function EditorPane() {
 
   useEffect(() => {
     applyDecorations();
-  }, [requests]);
+    // Re-apply when the visible tab changes: decorations live on the
+    // editor's current model, which is swapped with the tab.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [requests, tab?.path]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -92,15 +365,34 @@ export function EditorPane() {
     // Only selection changes should move the cursor, not list refreshes
     // while typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIndex]);
+  }, [selectedIndex, tab?.path]);
 
-  if (!filePath) {
+  const banner = error ? (
+    <Alert
+      color="red"
+      variant="filled"
+      className="error-banner"
+      withCloseButton
+      onClose={clearError}
+      title={errorTitle ?? "Request failed"}
+    >
+      <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
+        {error}
+      </Text>
+    </Alert>
+  ) : null;
+
+  if (!tab) {
     return (
       <main className="editor-pane">
+        <TabBar />
+        {banner}
         <div className="editor-empty">
           <div className="mark">httpc</div>
           <p>Open a .http file to start sending requests.</p>
-          <div className="hint">Add a folder in the workspace, or Open…</div>
+          <div className="hint">
+            Add a folder in the workspace, or use ＋ to create a file
+          </div>
         </div>
       </main>
     );
@@ -108,18 +400,22 @@ export function EditorPane() {
 
   return (
     <main className="editor-pane">
+      <TabBar />
+      <EditorToolbar runAtCursor={runAtCursor} />
+      {banner}
       <div className="monaco-root">
         <Editor
-          language={LANGUAGE_ID}
+          // JSON tabs (env / session files) get Monaco's official JSON
+          // language service: syntax validation + completions for free.
+          language={tab.kind === "http" ? LANGUAGE_ID : "json"}
           theme="httpc-dark"
-          value={content}
-          path={filePath}
+          value={tab.content}
+          path={tab.path}
           onChange={(value) => setContent(value ?? "")}
           onMount={onMount}
           options={{
-            fontFamily:
-              "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace",
-            fontSize: 13,
+            fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
+            fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
             lineHeight: 21,
             minimap: { enabled: false },
             glyphMargin: true,
@@ -127,7 +423,7 @@ export function EditorPane() {
             scrollBeyondLastLine: false,
             renderWhitespace: "none",
             tabSize: 2,
-            wordWrap: "on",
+            wordWrap: settings?.word_wrap === false ? "off" : "on",
             smoothScrolling: true,
             padding: { top: 12, bottom: 12 },
             scrollbar: {
@@ -137,6 +433,19 @@ export function EditorPane() {
           }}
           loading={<div className="editor-empty">Loading editor…</div>}
         />
+      </div>
+      <div className="editor-status">
+        <span className="lang-chip">{tab.kind === "http" ? "HTTP" : "JSON"}</span>
+        <span>
+          Ln {cursor.line}, Col {cursor.column}
+        </span>
+        <span>UTF-8</span>
+        <span>{formatBytes(new TextEncoder().encode(tab.content).length)}</span>
+        <span className="editor-status-spacer" />
+        <button type="button" className="editor-status-btn" onClick={formatBuffer}>
+          <IconCode size={14} />
+          格式化
+        </button>
       </div>
     </main>
   );

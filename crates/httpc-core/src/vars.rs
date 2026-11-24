@@ -202,7 +202,12 @@ pub fn resolve_dynamic(name: &str) -> std::result::Result<String, SubstError> {
         "$isoTimestamp" => Ok(chrono::Utc::now()
             .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
         "$randomInt" => Ok(rand::random_range(0..1000).to_string()),
-        _ if name.starts_with("$random.") => resolve_random_function(name),
+        // Faker table first (parameterless paths like $random.name.lastName,
+        // plus $random.email), then the parameterized $random.* functions.
+        _ if name.starts_with("$random.") => match crate::faker::resolve(name) {
+            Some(value) => Ok(value),
+            None => resolve_random_function(name),
+        },
         _ => Err(SubstError::Undefined(name.to_string())),
     }
 }
@@ -521,11 +526,15 @@ mod tests {
             resolve_dynamic("$random.alphabetic(0)"),
             Err(SubstError::InvalidDynamic { .. })
         ));
-        // Unknown dynamic name falls back to "undefined".
+        // Unknown dynamic name falls back to "undefined" — the editor
+        // renders $-prefixed misses as "unsupported dynamic variable".
         assert_eq!(
-            resolve_dynamic("$random.email"),
-            Err(SubstError::Undefined("$random.email".into()))
+            resolve_dynamic("$random.beer.name"),
+            Err(SubstError::Undefined("$random.beer.name".into()))
         );
+        // Faker-backed path resolves to a generated value.
+        let last = resolve_dynamic("$random.name.lastName").expect("faker path");
+        assert!(!last.is_empty() && !last.starts_with('$'));
     }
 
     #[test]

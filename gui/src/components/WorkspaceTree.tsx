@@ -1,12 +1,22 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, ScrollArea, Text } from "@mantine/core";
+import {
+  IconBraces,
+  IconChevronDown,
+  IconChevronRight,
+  IconFileImport,
+  IconFileText,
+  IconFolder,
+  IconFolderOpen,
+  IconFolderPlus,
+  IconPlus,
+  IconRefresh,
+  IconSettings,
+  IconX,
+} from "@tabler/icons-react";
 import { useStore } from "../store";
+import { NewFileDialog } from "./NewFileDialog";
 import type { WorkspaceNode } from "../types";
-
-function fileSuffix(name: string): string {
-  const dot = name.lastIndexOf(".");
-  return dot >= 0 ? name.slice(dot + 1) : "";
-}
 
 interface NodeRowProps {
   node: WorkspaceNode;
@@ -17,25 +27,50 @@ interface NodeRowProps {
 }
 
 function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
-  const openTreeFile = useStore((s) => s.openTreeFile);
+  const openPath = useStore((s) => s.openPath);
   const removeFolder = useStore((s) => s.removeFolder);
+  const [newOpen, setNewOpen] = useState(false);
 
   if (node.is_dir) {
     const isOpen = expanded.has(node.path);
     return (
       <>
-        <div className="tree-row dir" style={{ paddingLeft: 8 + depth * 14 }}>
+        <div
+          className="tree-row dir"
+          style={{ paddingLeft: 8 + depth * 14 }}
+          title={`${node.path} — hover ＋ to create a file here`}
+        >
           <button
             type="button"
             className="tree-chevron"
             onClick={() => toggle(node.path)}
             aria-label={isOpen ? "Collapse" : "Expand"}
           >
-            {isOpen ? "▾" : "▸"}
+            {isOpen ? (
+              <IconChevronDown size={14} />
+            ) : (
+              <IconChevronRight size={14} />
+            )}
           </button>
+          <span className="tree-folder-icon" aria-hidden="true">
+            {isOpen ? <IconFolderOpen size={14} /> : <IconFolder size={14} />}
+          </span>
           <span className="tree-name" title={node.path}>
             {node.name}
           </span>
+          {/* IDEA-style: hover the folder, click ＋ to create a file in it. */}
+          <button
+            type="button"
+            className="tree-new"
+            title={`New file in ${node.name}`}
+            aria-label={`New file in ${node.name}`}
+            onClick={(e) => {
+              e.stopPropagation();
+              setNewOpen(true);
+            }}
+          >
+            <IconPlus size={14} />
+          </button>
           {depth === 0 && (
             <button
               type="button"
@@ -46,10 +81,17 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
                 void removeFolder(node.path);
               }}
             >
-              ×
+              <IconX size={14} />
             </button>
           )}
         </div>
+        <NewFileDialog
+          dir={node.path}
+          dirName={node.name}
+          kind="http"
+          opened={newOpen}
+          onClose={() => setNewOpen(false)}
+        />
         {isOpen &&
           node.children?.map((child) => (
             <NodeRow
@@ -65,17 +107,24 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
     );
   }
 
-  const suffix = fileSuffix(node.name);
+  const lower = node.name.toLowerCase();
+  const isJson = lower.endsWith(".json");
+  const isHttp = lower.endsWith(".http") || lower.endsWith(".rest");
   const isActive = activePath === node.path;
   return (
     <button
       type="button"
       className={`tree-row file ${isActive ? "active" : ""}`}
-      style={{ paddingLeft: 8 + depth * 14 + 16 }}
-      onClick={() => void openTreeFile(node.path)}
+      style={{ paddingLeft: 8 + depth * 14 + 20 }}
+      onClick={() => void openPath(node.path)}
       title={node.path}
     >
-      <span className={`file-suffix s-${suffix || "other"}`}>{suffix}</span>
+      <span
+        className={`tree-file-icon ${isJson ? "f-json" : isHttp ? "f-http" : "f-other"}`}
+        aria-hidden="true"
+      >
+        {isJson ? <IconBraces size={14} /> : <IconFileText size={14} />}
+      </span>
       <span className="tree-name">{node.name}</span>
     </button>
   );
@@ -84,8 +133,9 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
 export function WorkspaceTree() {
   const roots = useStore((s) => s.workspaceRoots);
   const workspace = useStore((s) => s.workspace);
-  const filePath = useStore((s) => s.filePath);
+  const activePath = useStore((s) => s.activePath);
   const addFolder = useStore((s) => s.addFolder);
+  const openFilePicker = useStore((s) => s.openFilePicker);
   const rescan = useStore((s) => s.rescanWorkspace);
 
   const [expanded, setExpanded] = useState<Set<string>>(() => new Set(roots));
@@ -118,11 +168,19 @@ export function WorkspaceTree() {
           <button
             type="button"
             className="panel-btn"
+            title="Open file…"
+            onClick={() => void openFilePicker()}
+          >
+            <IconFileImport size={16} />
+          </button>
+          <button
+            type="button"
+            className="panel-btn"
             title="Rescan workspace"
             onClick={() => void rescan()}
             disabled={!hasRoots}
           >
-            ↻
+            <IconRefresh size={16} />
           </button>
           <button
             type="button"
@@ -130,7 +188,15 @@ export function WorkspaceTree() {
             title="Add folder"
             onClick={() => void addFolder()}
           >
-            ＋
+            <IconFolderPlus size={16} />
+          </button>
+          <button
+            type="button"
+            className="panel-btn"
+            title="Settings"
+            onClick={() => useStore.getState().openSettings()}
+          >
+            <IconSettings size={16} />
           </button>
         </div>
       </div>
@@ -153,12 +219,13 @@ export function WorkspaceTree() {
               depth={0}
               expanded={expanded}
               toggle={toggle}
-              activePath={filePath}
+              activePath={activePath}
             />
           ))}
           {fileCount === 0 && (
             <Text size="xs" c="dimmed" p="sm">
-              No .http files found in the mounted folders.
+              No .http files found in the mounted folders. Hover a folder and
+              click ＋ to create one.
             </Text>
           )}
         </ScrollArea.Autosize>

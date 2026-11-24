@@ -1,30 +1,33 @@
 import { create } from "zustand";
-import { open as openDialog, message } from "@tauri-apps/plugin-dialog";
+import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
-import type { Diagnostic, RequestSummary, RunResult, WorkspaceNode } from "./types";
-
-/**
- * Placeholder ignore list for workspace scans. The backend takes this as
- * a parameter (no hardcoded policy there); when the GUI settings page
- * ships it will read the user's configuration instead of this default.
- */
-export const DEFAULT_IGNORED_DIRS = [
-  "node_modules",
-  "target",
-  "dist",
-  "build",
-  "__pycache__",
-  ".idea",
-];
+import { monaco } from "./editor/setup";
+import { applySkin } from "./skins";
+import type {
+  AppSettings,
+  Diagnostic,
+  RequestSummary,
+  RunResult,
+  SkinKind,
+  WorkspaceNode,
+} from "./types";
 
 const LS_ROOTS = "httpc.workspaceRoots";
+const LS_TABS = "httpc.openTabs";
+const LS_ACTIVE = "httpc.activeTab";
+/** Pre-tabs key; read once as a migration fallback. */
 const LS_LAST_FILE = "httpc.lastFile";
 
-export interface AppState {
-  /** Absolute path of the open `.http` file. */
-  filePath: string | null;
-  /** Display name (basename) of the open file. */
-  fileName: string | null;
+/** What kind of editor a tab gets: `.http` request buffers vs JSON config. */
+export type FileKind = "http" | "env";
+
+/** One open editor tab with its own buffer and derived state. */
+export interface OpenTab {
+  /** Absolute path; also Monaco's model URI key. */
+  path: string;
+  /** Basename, shown on the tab. */
+  fileName: string;
+  kind: FileKind;
   content: string;
   dirty: boolean;
   requests: RequestSummary[];
@@ -33,18 +36,62 @@ export interface AppState {
   activeEnv: string | null;
   diagnostics: Diagnostic[];
   results: RunResult[];
+}
+
+export interface AppState {
+  /** Open tabs in MRU-agnostic creation order. */
+  tabs: OpenTab[];
+  /** Path of the visible tab; `null` when no tab is open. */
+  activePath: string | null;
   running: boolean;
   error: string | null;
+  /**
+   * Banner headline for the current `error` — `null` renders the
+   * default "Request failed". Set only by deliberate UI actions
+   * (e.g. 格式化); every other error path resets it to `null`.
+   */
+  errorTitle: string | null;
+  /**
+   * Cursor target to apply once `path` becomes the active tab — set by
+   * Ctrl+click jumps that open another file; cleared by the editor
+   * once applied.
+   */
+  pendingReveal: { path: string; line: number; column: number } | null;
 
   /** Mounted workspace folders (absolute paths). */
   workspaceRoots: string[];
   /** Scanned tree for `workspaceRoots`. */
   workspace: WorkspaceNode[];
 
+  /**
+   * Loaded from `settings.toml` at startup; `null` until the first
+   * load resolves (readers use fallbacks meanwhile). Saving happens
+   * through the settings dialog, never from here.
+   */
+  settings: AppSettings | null;
+  /** The settings dialog is open. */
+  settingsOpen: boolean;
+  setSettings: (settings: AppSettings) => void;
+  /** Persist + apply a skin immediately (appearance page, click-to-commit). */
+  commitSkin: (skin: SkinKind) => Promise<void>;
+  openSettings: () => void;
+  closeSettings: () => void;
+
   restoreSession: () => Promise<void>;
+  /** Open `path` in a tab, or focus its tab when already open. */
   openPath: (path: string) => Promise<void>;
-  /** Open a file from the workspace tree, confirming unsaved changes. */
-  openTreeFile: (path: string) => Promise<void>;
+  activateTab: (path: string) => void;
+  /** Close a tab, prompting to save when it has unsaved changes. */
+  closeTab: (path: string) => Promise<void>;
+  /** Create `dir/fileName` (IDEA-style name dialog) and open it in a tab.
+   *  Returns an error message for inline display, or null on success. */
+  createNewFile: (
+    kind: FileKind,
+    dir: string,
+    fileName: string,
+  ) => Promise<string | null>;
+  /** System file picker for opening a `.http`/`.rest` file directly. */
+  openFilePicker: () => Promise<void>;
   addFolder: () => Promise<void>;
   removeFolder: (path: string) => Promise<void>;
   rescanWorkspace: () => Promise<void>;
@@ -55,36 +102,164 @@ export interface AppState {
   runAll: () => Promise<void>;
   save: () => Promise<void>;
   clearError: () => void;
+  setPendingReveal: (target: AppState["pendingReveal"]) => void;
+}
+
+/** Selector: the visible tab, or `null`. */
+export function activeTab(state: AppState): OpenTab | null {
+  return state.tabs.find((tab) => tab.path === state.activePath) ?? null;
 }
 
 /** Debounce handle for the analyze refresh (list + diagnostics). */
 let refreshTimer: ReturnType<typeof setTimeout> | null = null;
+/** Tabs whose buffer changed since the last flush. */
+const pendingRefresh = new Set<string>();
+/** Paths with an `openPath` call in flight (double-click guard). */
+const openingPaths = new Set<string>();
+/** Tabs with unsaved edits waiting for the auto-save flush. */
+const pendingAutoSave = new Set<string>();
+let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Fallback auto-save delay until `settings.toml` has been loaded. */
+const AUTO_SAVE_DELAY_MS = 800;
+
+function basename(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+
+function joinPath(dir: string, name: string): string {
+  const sep = dir.includes("\\") ? "\\" : "/";
+  return dir.endsWith("/") || dir.endsWith("\\") ? dir + name : dir + sep + name;
+}
+
+function isHttpPath(path: string): boolean {
+  const lower = basename(path).toLowerCase();
+  return lower.endsWith(".http") || lower.endsWith(".rest");
+}
+
+const HTTP_TEMPLATE = "### New request\nGET https://example.com\n\n";
+const ENV_TEMPLATE = '{\n  "dev": {\n    "host": "https://example.com"\n  }\n}\n';
 
 export const useStore = create<AppState>((set, get) => {
-  /** Re-parse the buffer: refresh the request list and diagnostics. */
-  function scheduleRefresh(): void {
-    if (refreshTimer) clearTimeout(refreshTimer);
+  function tabByPath(path: string): OpenTab | undefined {
+    return get().tabs.find((tab) => tab.path === path);
+  }
+
+  function patchTab(path: string, patch: Partial<OpenTab>): void {
+    set({
+      tabs: get().tabs.map((tab) =>
+        tab.path === path ? { ...tab, ...patch } : tab,
+      ),
+    });
+  }
+
+  function persistTabs(): void {
+    const { tabs, activePath } = get();
+    localStorage.setItem(LS_TABS, JSON.stringify(tabs.map((tab) => tab.path)));
+    if (activePath) localStorage.setItem(LS_ACTIVE, activePath);
+    else localStorage.removeItem(LS_ACTIVE);
+  }
+
+  /** Queue a debounced re-analysis of `path` (request list + diagnostics). */
+  function scheduleRefresh(path: string | null): void {
+    if (!path) return;
+    pendingRefresh.add(path);
+    if (refreshTimer) return;
     refreshTimer = setTimeout(() => {
       refreshTimer = null;
-      void refreshNow();
+      const paths = [...pendingRefresh];
+      pendingRefresh.clear();
+      for (const p of paths) void refreshNow(p);
     }, 250);
   }
 
-  async function refreshNow(): Promise<void> {
-    const { filePath, content, activeEnv } = get();
-    if (!filePath) return;
+  /** Queue `path` for the auto-save flush (modern-editor save style:
+   *  the buffer is written shortly after typing pauses; Ctrl+S flushes
+   *  immediately via `saveTab`). */
+  function scheduleAutoSave(path: string): void {
+    pendingAutoSave.add(path);
+    if (autoSaveTimer) return;
+    autoSaveTimer = setTimeout(() => {
+      autoSaveTimer = null;
+      const paths = [...pendingAutoSave];
+      pendingAutoSave.clear();
+      for (const p of paths) void saveTab(p);
+    }, get().settings?.auto_save_ms ?? AUTO_SAVE_DELAY_MS);
+  }
+
+  /** Drop any pending auto-save for `path` (explicit save or close). */
+  function cancelAutoSave(path: string): void {
+    pendingAutoSave.delete(path);
+  }
+
+  /** Re-parse one tab's buffer: refresh request list and diagnostics. */
+  async function refreshNow(path: string): Promise<void> {
+    const tab = tabByPath(path);
+    if (!tab) return;
+    if (tab.kind !== "http") {
+      // JSON tabs are validated by Monaco's JSON language service;
+      // the .http analyze module would misread JSON as request syntax.
+      if (tab.requests.length > 0 || tab.diagnostics.length > 0) {
+        patchTab(path, { requests: [], diagnostics: [] });
+      }
+      return;
+    }
     try {
-      const requests = await api.listRequests(filePath, content);
-      set({ requests });
+      const requests = await api.listRequests(path, tab.content);
+      patchTab(path, { requests });
     } catch {
       // Buffer does not parse (mid-edit): keep the last good list;
       // diagnostics below explain what is wrong.
     }
     try {
-      const diagnostics = await api.diagnostics(filePath, content, activeEnv);
-      set({ diagnostics });
+      const diagnostics = await api.diagnostics(
+        path,
+        tab.content,
+        tab.activeEnv,
+      );
+      patchTab(path, { diagnostics });
     } catch {
-      set({ diagnostics: [] });
+      patchTab(path, { diagnostics: [] });
+    }
+  }
+
+  /**
+   * Re-read environment names from disk for every open `.http` tab.
+   * Called after an environment file is created or saved. Buffer
+   * contents are left untouched — only `environments`/`activeEnv` are
+   * merged, keeping the user's selection when it still exists.
+   */
+  async function refreshHttpEnvironments(): Promise<void> {
+    for (const tab of get().tabs.filter((t) => t.kind === "http")) {
+      try {
+        const opened = await api.openFile(tab.path);
+        const current = tabByPath(tab.path);
+        if (!current) continue; // closed while we were reading
+        const environments = opened.environments;
+        const activeEnv =
+          current.activeEnv && environments.includes(current.activeEnv)
+            ? current.activeEnv
+            : opened.active_environment;
+        patchTab(tab.path, { environments, activeEnv });
+        scheduleRefresh(tab.path);
+      } catch {
+        // Unreadable file: keep the tab's last known environment list.
+      }
+    }
+  }
+
+  async function saveTab(path: string): Promise<boolean> {
+    cancelAutoSave(path);
+    const tab = tabByPath(path);
+    if (!tab) return false;
+    try {
+      await api.saveFile(path, tab.content);
+      patchTab(path, { dirty: false });
+      if (tab.kind === "env") await refreshHttpEnvironments();
+      return true;
+    } catch (error) {
+      set({ error: String(error), errorTitle: null });
+      return false;
     }
   }
 
@@ -93,23 +268,27 @@ export const useStore = create<AppState>((set, get) => {
     index?: number | null;
     all: boolean;
   }): Promise<void> {
-    const { filePath, content, activeEnv, running } = get();
-    if (!filePath || running) return;
-    set({ running: true, error: null });
+    const { running } = get();
+    const tab = activeTab(get());
+    if (!tab || tab.kind !== "http" || running) return;
+    const path = tab.path;
+    set({ running: true, error: null, errorTitle: null });
     try {
       const results = await api.run({
-        path: filePath,
-        content,
+        path: tab.path,
+        content: tab.content,
         name: options.name ?? null,
         index: options.index ?? null,
         all: options.all,
-        environment: activeEnv,
+        environment: tab.activeEnv,
       });
-      set({ results });
+      // Results belong to the tab that initiated the run, even when the
+      // user switched tabs while the request was in flight.
+      if (tabByPath(path)) patchTab(path, { results });
       // `>>` files and session values may have changed; re-analyze.
-      scheduleRefresh();
+      scheduleRefresh(path);
     } catch (error) {
-      set({ error: String(error) });
+      set({ error: String(error), errorTitle: null });
     } finally {
       set({ running: false });
     }
@@ -122,95 +301,244 @@ export const useStore = create<AppState>((set, get) => {
       return;
     }
     try {
-      const workspace = await api.scanWorkspace(roots, DEFAULT_IGNORED_DIRS);
+      const workspace = await api.scanWorkspace(roots);
       set({ workspace });
     } catch (error) {
-      set({ error: String(error) });
+      set({ error: String(error), errorTitle: null });
     }
   }
 
   return {
-    filePath: null,
-    fileName: null,
-    content: "",
-    dirty: false,
-    requests: [],
-    selectedIndex: null,
-    environments: [],
-    activeEnv: null,
-    diagnostics: [],
-    results: [],
+    tabs: [],
+    activePath: null,
     running: false,
     error: null,
+    errorTitle: null,
+    pendingReveal: null,
     workspaceRoots: [],
     workspace: [],
+    settings: null,
+    settingsOpen: false,
+
+    setSettings(settings) {
+      set({ settings });
+    },
+    async commitSkin(skin) {
+      // Merge into the SAVED snapshot (not the dialog draft): like the
+      // probe URL, this field commits on click without dragging other
+      // unsaved edits to disk.
+      const saved = get().settings;
+      if (!saved) return;
+      applySkin(skin);
+      if (saved.skin === skin) return;
+      try {
+        const next = { ...saved, skin };
+        await api.saveSettings(next);
+        set({ settings: next });
+      } catch (error) {
+        set({ error: String(error), errorTitle: null });
+      }
+    },
+    openSettings() {
+      set({ settingsOpen: true });
+    },
+    closeSettings() {
+      set({ settingsOpen: false });
+    },
 
     async restoreSession() {
+      // Settings first: the initial scan and every editor effect read
+      // them (backend falls back to defaults if this call fails).
+      try {
+        const settings = await api.getSettings();
+        set({ settings });
+        // settings.toml is the source of truth over localStorage.
+        applySkin(settings.skin);
+      } catch {
+        // Leave null; UI fallbacks mirror the backend defaults.
+      }
       try {
         const rawRoots = localStorage.getItem(LS_ROOTS);
         if (rawRoots) {
           const roots: unknown = JSON.parse(rawRoots);
           if (Array.isArray(roots)) {
-            set({ workspaceRoots: roots.filter((r): r is string => typeof r === "string") });
+            set({
+              workspaceRoots: roots.filter(
+                (r): r is string => typeof r === "string",
+              ),
+            });
             await rescan();
           }
         }
-        const lastFile = localStorage.getItem(LS_LAST_FILE);
-        if (lastFile) {
-          await get().openPath(lastFile);
-          if (get().filePath !== lastFile) {
-            // The file is gone or unreadable — forget it quietly.
-            get().clearError();
-            localStorage.removeItem(LS_LAST_FILE);
+
+        let paths: string[] = [];
+        const rawTabs = localStorage.getItem(LS_TABS);
+        if (rawTabs) {
+          const parsed: unknown = JSON.parse(rawTabs);
+          if (Array.isArray(parsed)) {
+            paths = parsed.filter(
+              (p): p is string => typeof p === "string",
+            );
+          }
+        } else {
+          const lastFile = localStorage.getItem(LS_LAST_FILE);
+          if (lastFile) paths = [lastFile];
+        }
+
+        for (const path of paths) {
+          await get().openPath(path);
+        }
+
+        // Prefer the remembered active tab, else the last one opened.
+        const remembered = localStorage.getItem(LS_ACTIVE);
+        const target =
+          remembered && paths.includes(remembered)
+            ? remembered
+            : paths[paths.length - 1];
+        if (target) {
+          const match = get().tabs.find((tab) => tab.path === target);
+          if (match) {
+            set({ activePath: match.path });
+            persistTabs();
           }
         }
+        // Restore is best-effort: a file deleted since last session
+        // must not leave an error banner on startup.
+        get().clearError();
       } catch {
         // Corrupt localStorage entries are not worth surfacing.
       }
     },
 
     async openPath(path) {
+      const existing = tabByPath(path);
+      if (existing) {
+        get().activateTab(path);
+        return;
+      }
+      // Double-click (or two rapid activations) can re-enter before the
+      // first `openFile` resolves; without this guard both calls pass
+      // the existence check above and append the same file twice.
+      if (openingPaths.has(path)) return;
+      openingPaths.add(path);
       try {
         const opened = await api.openFile(path);
-        localStorage.setItem(LS_LAST_FILE, path);
-        set({
-          filePath: opened.path,
-          fileName: opened.path.split(/[\\/]/).pop() ?? opened.path,
+        // A previously closed tab may have left a stale Monaco model
+        // (discarded edits, on-disk changes) — drop it so the fresh
+        // buffer from disk wins and undo cannot resurrect old content.
+        monaco.editor.getModel(monaco.Uri.parse(opened.path))?.dispose();
+
+        const kind: FileKind = isHttpPath(opened.path) ? "http" : "env";
+        const tab: OpenTab = {
+          path: opened.path,
+          fileName: basename(opened.path),
+          kind,
           content: opened.content,
           dirty: false,
-          requests: opened.requests,
-          selectedIndex: opened.requests.length > 0 ? 0 : null,
+          requests: kind === "http" ? opened.requests : [],
+          selectedIndex:
+            kind === "http" && opened.requests.length > 0 ? 0 : null,
           environments: opened.environments,
           activeEnv: opened.active_environment,
           diagnostics: [],
           results: [],
+        };
+        set({
+          tabs: [...get().tabs, tab],
+          activePath: tab.path,
           error: null,
+          errorTitle: null,
         });
-        scheduleRefresh();
+        persistTabs();
+        scheduleRefresh(tab.path);
       } catch (error) {
-        set({ error: String(error) });
+        set({ error: String(error), errorTitle: null });
+      } finally {
+        openingPaths.delete(path);
       }
     },
 
-    async openTreeFile(path) {
-      const { filePath, dirty, fileName } = get();
-      if (filePath === path) return;
-      if (dirty && filePath) {
+    activateTab(path) {
+      if (get().activePath === path || !tabByPath(path)) return;
+      set({ activePath: path });
+      persistTabs();
+      scheduleRefresh(path);
+    },
+
+    async closeTab(path) {
+      const tab = tabByPath(path);
+      if (!tab) return;
+      // Hold the auto-save flush while the dialog decides; otherwise a
+      // background save could land mid-dialog and make "Discard" lie.
+      cancelAutoSave(path);
+      if (tab.dirty) {
         const choice = await message(
-          `Save changes to ${fileName} before opening another file?`,
+          `Save changes to ${tab.fileName} before closing?`,
           {
             title: "Unsaved changes",
             kind: "warning",
             buttons: { yes: "Save", no: "Discard", cancel: "Cancel" },
           },
         );
-        if (choice !== "Save" && choice !== "Discard") return;
+        if (choice !== "Save" && choice !== "Discard") {
+          // Cancelled: resume the normal auto-save cadence.
+          if (tabByPath(path)?.dirty) scheduleAutoSave(path);
+          return;
+        }
         if (choice === "Save") {
-          await get().save();
-          if (get().dirty) return; // save failed; error banner already shown
+          const saved = await saveTab(path);
+          if (!saved || tabByPath(path)?.dirty) return; // save failed
         }
       }
+      const oldTabs = get().tabs;
+      const closedIndex = oldTabs.findIndex((t) => t.path === path);
+      const remaining = oldTabs.filter((t) => t.path !== path);
+      let activePath = get().activePath;
+      if (activePath === path) {
+        // IDEA: activate the neighbor to the right, else the left one.
+        activePath =
+          remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
+      }
+      set({ tabs: remaining, activePath });
+      persistTabs();
+    },
+
+    async createNewFile(kind, dir, fileName) {
+      const name = fileName.trim();
+      if (!name) return "File name is required";
+      const withExt =
+        kind === "http" && !/\.(http|rest)$/i.test(name)
+          ? `${name}.http`
+          : kind === "env" && !/\.json$/i.test(name)
+            ? `${name}.json`
+            : name;
+      const path = joinPath(dir, withExt);
+      try {
+        await api.createFile(
+          path,
+          kind === "http" ? HTTP_TEMPLATE : ENV_TEMPLATE,
+        );
+      } catch (error) {
+        return String(error);
+      }
+      await rescan();
       await get().openPath(path);
+      if (kind === "env") await refreshHttpEnvironments();
+      return null;
+    },
+
+    async openFilePicker() {
+      try {
+        const selected = await openDialog({
+          multiple: false,
+          filters: [
+            { name: "HTTP request files", extensions: ["http", "rest"] },
+          ],
+        });
+        if (typeof selected === "string") await get().openPath(selected);
+      } catch (error) {
+        set({ error: String(error), errorTitle: null });
+      }
     },
 
     async addFolder() {
@@ -228,7 +556,7 @@ export const useStore = create<AppState>((set, get) => {
         set({ workspaceRoots: next });
         await rescan();
       } catch (error) {
-        set({ error: String(error) });
+        set({ error: String(error), errorTitle: null });
       }
     },
 
@@ -242,25 +570,33 @@ export const useStore = create<AppState>((set, get) => {
     rescanWorkspace: rescan,
 
     setContent(content) {
-      set({ content, dirty: true });
-      scheduleRefresh();
+      const path = get().activePath;
+      if (!path) return;
+      patchTab(path, { content, dirty: true });
+      scheduleRefresh(path);
+      scheduleAutoSave(path);
     },
 
     selectRequest(index) {
-      set({ selectedIndex: index });
+      const path = get().activePath;
+      if (!path) return;
+      patchTab(path, { selectedIndex: index });
     },
 
     setActiveEnv(env) {
-      set({ activeEnv: env });
-      scheduleRefresh();
+      const path = get().activePath;
+      if (!path) return;
+      patchTab(path, { activeEnv: env });
+      scheduleRefresh(path);
     },
 
     runSelected() {
-      const { selectedIndex, requests } = get();
-      if (selectedIndex == null) {
+      const tab = activeTab(get());
+      if (!tab || tab.kind !== "http") return Promise.resolve();
+      if (tab.selectedIndex == null) {
         return execute({ all: false });
       }
-      const selected = requests[selectedIndex];
+      const selected = tab.requests[tab.selectedIndex];
       return selected
         ? execute({ index: selected.index, all: false })
         : execute({ all: false });
@@ -271,18 +607,17 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async save() {
-      const { filePath, content } = get();
-      if (!filePath) return;
-      try {
-        await api.saveFile(filePath, content);
-        set({ dirty: false });
-      } catch (error) {
-        set({ error: String(error) });
-      }
+      const path = get().activePath;
+      if (!path) return;
+      await saveTab(path);
     },
 
     clearError() {
-      set({ error: null });
+      set({ error: null, errorTitle: null });
+    },
+
+    setPendingReveal(target) {
+      set({ pendingReveal: target });
     },
   };
 });

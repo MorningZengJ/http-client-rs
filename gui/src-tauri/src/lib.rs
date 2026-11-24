@@ -1,10 +1,19 @@
 mod commands;
+mod settings;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .setup(|app| {
+            use tauri::Manager;
+            // `<app_config_dir>/settings.toml` — the single source of
+            // truth for run/scan/completion behavior.
+            let dir = app.path().app_config_dir()?;
+            app.manage(settings::SettingsStore::open(dir.join("settings.toml")));
+            Ok(())
+        })
         .invoke_handler(tauri::generate_handler![
             commands::open_file,
             commands::list_requests,
@@ -12,7 +21,14 @@ pub fn run() {
             commands::completions,
             commands::run,
             commands::save_file,
+            commands::create_file,
             commands::scan_workspace,
+            commands::jump_variable,
+            commands::jump_file_reference,
+            commands::get_settings,
+            commands::save_settings,
+            commands::test_connection,
+            commands::effective_proxy,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

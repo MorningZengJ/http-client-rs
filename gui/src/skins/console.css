@@ -1,0 +1,33 @@
+/* ============================================================
+   Skin: 控制台 (console) — ink blue-black + lamp amber.
+   The stock "network operations console". Declares its own tokens
+   explicitly (no "default = me"), so every skin file reads the same.
+   ============================================================ */
+
+:root[data-skin="console"] {
+  --lamp: #f2a93b;
+  --lamp-dim: rgba(242, 169, 59, 0.14);
+  --lamp-glow: rgba(242, 169, 59, 0.35);
+
+  --card-shadow: none;
+  --card-radius: 8px;
+  --panel-pad: 24px;
+  --st-radius: 11px;
+  --sel-dot: 0;
+  --eyebrow-dot: 1;
+  --readout-glow: 45%;
+  --strip-h: 3px;
+}
+
+/* Preview card: same knowledge, scoped to the appearance-page mini. */
+.skin-card[data-skin-id="console"] {
+  --lamp: #f2a93b;
+  --lamp-dim: rgba(242, 169, 59, 0.14);
+  --lamp-glow: rgba(242, 169, 59, 0.35);
+  --card-shadow: none;
+  --card-radius: 8px;
+  --sel-dot: 0;
+  --eyebrow-dot: 1;
+  --readout-glow: 45%;
+  --strip-h: 3px;
+}

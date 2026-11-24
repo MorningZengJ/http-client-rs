@@ -1,7 +1,10 @@
-import { useState } from "react";
-import { Collapse } from "@mantine/core";
-import { useStore } from "../store";
+import { useEffect, useRef, useState } from "react";
+import { IconFileCode, IconSparkles } from "@tabler/icons-react";
+import { activeTab, useStore } from "../store";
+import { formatBytes } from "../format";
 import type { ExecResponse, RunResult } from "../types";
+
+type RespView = "body" | "headers" | "cookies";
 
 function statusClass(status: number): string {
   if (status >= 200 && status < 300) return "status-2xx";
@@ -14,12 +17,6 @@ function statusClass(status: number): string {
 function formatElapsed(elapsed: { secs: number; nanos: number }): string {
   const ms = elapsed.secs * 1000 + elapsed.nanos / 1_000_000;
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
-}
-
-function bodySize(body: number[]): string {
-  const bytes = body.length;
-  if (bytes < 1024) return `${bytes} B`;
-  return `${(bytes / 1024).toFixed(1)} KB`;
 }
 
 function decodeBody(body: number[]): string {
@@ -41,7 +38,7 @@ function Readout({ response }: { response: ExecResponse }) {
       <div className="meta">
         <span>{formatElapsed(response.elapsed)}</span>
         <span className="sep">·</span>
-        <span>{bodySize(response.body)}</span>
+        <span>{formatBytes(response.body.length)}</span>
         <span className="sep">·</span>
         <span>{response.headers.length} headers</span>
       </div>
@@ -52,8 +49,51 @@ function Readout({ response }: { response: ExecResponse }) {
   );
 }
 
-function ResultBlock({ result, label }: { result: RunResult; label: string }) {
-  const [headersOpen, setHeadersOpen] = useState(false);
+/** Response `Set-Cookie` headers as `name=value` rows with attributes. */
+function CookiesList({ response }: { response: ExecResponse }) {
+  const cookies = response.headers.filter(
+    ([name]) => name.toLowerCase() === "set-cookie",
+  );
+  if (cookies.length === 0) {
+    return (
+      <div className="resp-empty">
+        No cookies were returned in this response.
+      </div>
+    );
+  }
+  return (
+    <div className="headers-list">
+      {cookies.map(([, raw], index) => {
+        const [pair, ...attrs] = raw.split(";");
+        const eq = pair.indexOf("=");
+        const name = (eq >= 0 ? pair.slice(0, eq) : pair).trim();
+        const value = eq >= 0 ? pair.slice(eq + 1).trim() : "";
+        const attributeText = attrs.map((attr) => attr.trim()).filter(Boolean);
+        return (
+          <div key={`${name}-${index}`} className="header-line">
+            <span className="h-name">{name}:</span>
+            <span className="h-value">
+              {value}
+              {attributeText.length > 0 && (
+                <span className="cookie-attrs"> {attributeText.join(" · ")}</span>
+              )}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
+
+function ResultBlock({
+  result,
+  label,
+  view,
+}: {
+  result: RunResult;
+  label: string;
+  view: RespView;
+}) {
   const { response, saved } = result;
 
   return (
@@ -61,15 +101,29 @@ function ResultBlock({ result, label }: { result: RunResult; label: string }) {
       {label && <div className="panel-label">{label}</div>}
       <Readout response={response} />
 
-      <div className="resp-section">
-        <button
-          type="button"
-          className="resp-toggle"
-          onClick={() => setHeadersOpen((v) => !v)}
-        >
-          {headersOpen ? "▾ Headers" : "▸ Headers"}
-        </button>
-        <Collapse expanded={headersOpen}>
+      {view === "body" && (
+        <>
+          <div className="resp-section">
+            <div className="body-block">
+              <pre>{decodeBody(response.body)}</pre>
+            </div>
+          </div>
+          {saved.map((file) => (
+            <div key={file.path} className="saved-line">
+              {file.written ? (
+                <>
+                  <span className="ok">saved</span> {file.path}
+                </>
+              ) : (
+                <>kept (exists) {file.path}</>
+              )}
+            </div>
+          ))}
+        </>
+      )}
+
+      {view === "headers" && (
+        <div className="resp-section">
           <div className="headers-list">
             {response.headers.map(([name, value]) => (
               <div key={name} className="header-line">
@@ -78,42 +132,63 @@ function ResultBlock({ result, label }: { result: RunResult; label: string }) {
               </div>
             ))}
           </div>
-        </Collapse>
-      </div>
+        </div>
+      )}
 
-      <div className="resp-section">
-        <div className="resp-toggle" style={{ cursor: "default" }}>
-          Body
+      {view === "cookies" && (
+        <div className="resp-section">
+          <CookiesList response={response} />
         </div>
-        <div className="body-block">
-          <pre>{decodeBody(response.body)}</pre>
-        </div>
-      </div>
-
-      {saved.map((file) => (
-        <div key={file.path} className="saved-line">
-          {file.written ? (
-            <>
-              <span className="ok">saved</span> {file.path}
-            </>
-          ) : (
-            <>
-              kept (exists) {file.path}
-            </>
-          )}
-        </div>
-      ))}
+      )}
     </>
   );
 }
 
 export function ResponsePanel() {
-  const results = useStore((s) => s.results);
+  const tab = useStore(activeTab);
   const running = useStore((s) => s.running);
+  const results = tab?.results ?? [];
+  const [view, setView] = useState<RespView>("body");
+
+  // A fresh batch of results returns to Response (probe/user habit:
+  // the status readout is what you want to see after a run).
+  const hadResults = useRef(false);
+  useEffect(() => {
+    if (results.length > 0 && !hadResults.current) setView("body");
+    hadResults.current = results.length > 0;
+  }, [results.length]);
 
   return (
     <aside className="response-rail">
-      <div className="panel-label">Response</div>
+      <div className="resp-tabs" role="tablist" aria-label="Response views">
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "body"}
+          className={view === "body" ? "resp-tab active" : "resp-tab"}
+          onClick={() => setView("body")}
+        >
+          Response
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "headers"}
+          className={view === "headers" ? "resp-tab active" : "resp-tab"}
+          onClick={() => setView("headers")}
+        >
+          Headers
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "cookies"}
+          className={view === "cookies" ? "resp-tab active" : "resp-tab"}
+          onClick={() => setView("cookies")}
+        >
+          Cookies
+        </button>
+      </div>
       <div className="response-scroll">
         {running && (
           <div className="resp-empty">
@@ -122,7 +197,11 @@ export function ResponsePanel() {
         )}
 
         {!running && results.length === 0 && (
-          <div className="resp-empty">
+          <div className="resp-empty resp-empty-center">
+            <div className="resp-empty-art" aria-hidden="true">
+              <IconFileCode size={56} strokeWidth={1.25} />
+              <IconSparkles size={18} className="spark" />
+            </div>
             Run a request to see its <span className="k">status</span>, timing
             and body here.
           </div>
@@ -132,6 +211,7 @@ export function ResponsePanel() {
           <ResultBlock
             key={i}
             result={result}
+            view={view}
             label={results.length > 1 ? `Result ${i + 1}` : ""}
           />
         ))}

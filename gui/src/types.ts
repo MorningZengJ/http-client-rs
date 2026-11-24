@@ -37,6 +37,15 @@ export interface CompletionItem {
   insert_text: string;
 }
 
+/** Where Ctrl+click on a `{{variable}}` should navigate. */
+export interface VariableDefinition {
+  file: string;
+  /** 0-based line. */
+  line: number;
+  /** 0-based column (UTF-16 units, Monaco-style). */
+  column: number;
+}
+
 /** serde serializes std::time::Duration as { secs, nanos }. */
 export interface Duration {
   secs: number;
@@ -100,4 +109,52 @@ export interface WorkspaceNode {
   is_dir: boolean;
   /** Present on directories only. */
   children?: WorkspaceNode[];
+}
+
+/* ---- settings (mirrors of gui/src-tauri/src/settings.rs) ---- */
+
+/** Visual skin — see `src/skins/` (one file per skin). */
+export type SkinKind = "console" | "rack" | "ide";
+
+export type ProxyMode = "system" | "direct" | "manual";
+export type ProxyProtocol = "http" | "socks5";
+
+export interface ManualProxy {
+  protocol: ProxyProtocol;
+  host: string;
+  port: number;
+  username: string | null;
+  password: string | null;
+}
+
+export interface ProxySettings {
+  mode: ProxyMode;
+  manual: ManualProxy;
+  /** Last connection-test URL, echoed back on the next open. */
+  last_test_url: string | null;
+}
+
+/** The whole `settings.toml` tree (field names are serde snake_case). */
+export interface AppSettings {
+  request_timeout_secs: number;
+  auto_save_ms: number;
+  font_family: string;
+  font_size: number;
+  completion_ignore_case: boolean;
+  word_wrap: boolean;
+  trust_all_certs: boolean;
+  ignored_dirs: string[];
+  run_request_key: string;
+  run_all_key: string;
+  skin: SkinKind;
+  proxy: ProxySettings;
+}
+
+/** Result of `test_connection` (serde camelCase on the Rust side). */
+export interface ProbeResult {
+  success: boolean;
+  status_code?: number | null;
+  latency_ms: number;
+  error?: string | null;
+  error_kind?: string | null;
 }

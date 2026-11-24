@@ -1,0 +1,380 @@
+//! GUI settings: typed model + TOML persistence at the app config dir.
+//!
+//! The file is the single source of truth — `run` / `completions` /
+//! `scan_workspace` read the in-memory copy managed by [`SettingsStore`],
+//! and the frontend only mirrors it for live UI effects (font, editor,
+//! shortcuts, auto-save). Layout mirrors the proven `config.toml`
+//! pattern from the sibling ani-rs project: one serde struct tree with
+//! `#[serde(default)]` everywhere, so missing files and unknown/absent
+//! fields self-heal to factory defaults.
+
+use std::path::PathBuf;
+use std::sync::RwLock;
+
+use httpc_core::exec::{ExecOptions, ProxySetting};
+use serde::{Deserialize, Serialize};
+
+/// Visual skin — pure presentation data; the frontend applies it.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum SkinKind {
+    /// The stock "network operations console" (ink + lamp amber).
+    #[default]
+    Console,
+    /// Sheet-metal bevels, LED accents (warm orange).
+    Rack,
+    /// Flat, neutral, high density (steel blue).
+    Ide,
+}
+
+/// Proxy mode — the three user-facing choices.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyMode {
+    /// Follow the OS proxy (Windows registry; elsewhere env vars).
+    #[default]
+    System,
+    /// Never proxy.
+    Direct,
+    /// Use the manual entry below.
+    Manual,
+}
+
+/// Protocol of a manually configured proxy.
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ProxyProtocol {
+    #[default]
+    Http,
+    Socks5,
+}
+
+/// One manually configured proxy server.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct ManualProxy {
+    pub protocol: ProxyProtocol,
+    pub host: String,
+    pub port: u16,
+    pub username: Option<String>,
+    pub password: Option<String>,
+}
+
+impl Default for ManualProxy {
+    fn default() -> Self {
+        Self {
+            protocol: ProxyProtocol::Http,
+            host: "127.0.0.1".to_string(),
+            port: 7890,
+            username: None,
+            password: None,
+        }
+    }
+}
+
+impl ManualProxy {
+    /// Full proxy URL for reqwest, with percent-encoded credentials.
+    pub fn to_url(&self) -> String {
+        let scheme = match self.protocol {
+            ProxyProtocol::Http => "http",
+            ProxyProtocol::Socks5 => "socks5",
+        };
+        let host = self.host.trim();
+        let auth = match (&self.username, &self.password) {
+            (Some(user), Some(pass)) if !user.is_empty() => Some(format!(
+                "{}:{}@",
+                percent_encode(user),
+                percent_encode(pass)
+            )),
+            (Some(user), _) if !user.is_empty() => Some(format!("{}@", percent_encode(user))),
+            _ => None,
+        };
+        format!(
+            "{scheme}://{}{host}:{}",
+            auth.unwrap_or_default(),
+            self.port
+        )
+    }
+}
+
+/// Escape the characters that would break URL parsing of credentials.
+fn percent_encode(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            '@' => "%40".to_string(),
+            ':' => "%3A".to_string(),
+            '%' => "%25".to_string(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
+/// Proxy settings block (persisted as its own TOML table).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ProxySettings {
+    pub mode: ProxyMode,
+    pub manual: ManualProxy,
+    /// Last connection-test URL — persisted so the field echoes back
+    /// on the next open (empty/`None` by default, by design).
+    pub last_test_url: Option<String>,
+}
+
+/// The whole settings tree (one `settings.toml`).
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct AppSettings {
+    /// Request timeout in seconds (`run` transport).
+    pub request_timeout_secs: u64,
+    /// Editor auto-save debounce in milliseconds.
+    pub auto_save_ms: u64,
+    /// Monaco `fontFamily`.
+    pub font_family: String,
+    /// Monaco `fontSize`.
+    pub font_size: u32,
+    /// Completion prefix matching ignores case when `true`.
+    pub completion_ignore_case: bool,
+    /// Monaco word wrap.
+    pub word_wrap: bool,
+    /// Skip TLS certificate validation for outgoing requests
+    /// (dangerous; off by default).
+    pub trust_all_certs: bool,
+    /// Directory names skipped by workspace scans.
+    pub ignored_dirs: Vec<String>,
+    /// Editor shortcut: run the current request (`"ctrl+enter"` form).
+    pub run_request_key: String,
+    /// Editor shortcut: run the whole file.
+    pub run_all_key: String,
+    /// Visual skin (see `src/skins/` in the frontend).
+    pub skin: SkinKind,
+    pub proxy: ProxySettings,
+}
+
+impl Default for AppSettings {
+    fn default() -> Self {
+        Self {
+            request_timeout_secs: 30,
+            auto_save_ms: 800,
+            font_family:
+                "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace".to_string(),
+            font_size: 13,
+            completion_ignore_case: true,
+            word_wrap: true,
+            trust_all_certs: false,
+            ignored_dirs: [
+                "node_modules",
+                "target",
+                "dist",
+                "build",
+                "__pycache__",
+                ".idea",
+            ]
+            .iter()
+            .map(|name| name.to_string())
+            .collect(),
+            run_request_key: "ctrl+enter".to_string(),
+            run_all_key: "ctrl+alt+enter".to_string(),
+            skin: SkinKind::default(),
+            proxy: ProxySettings::default(),
+        }
+    }
+}
+
+impl AppSettings {
+    /// Transport options for `run` / connection probes, derived from
+    /// the current settings (timeout, TLS policy, proxy mode).
+    pub fn exec_options(&self) -> ExecOptions {
+        let proxy = match self.proxy.mode {
+            ProxyMode::Direct => ProxySetting::Direct,
+            ProxyMode::System => ProxySetting::System,
+            ProxyMode::Manual => {
+                let manual = &self.proxy.manual;
+                if manual.host.trim().is_empty() {
+                    // Misconfiguration: better to follow the system than
+                    // fail every request (mirrors ani-rs behavior).
+                    ProxySetting::System
+                } else {
+                    ProxySetting::Manual(manual.to_url())
+                }
+            }
+        };
+        ExecOptions {
+            timeout: Some(std::time::Duration::from_secs(
+                self.request_timeout_secs.max(1),
+            )),
+            insecure: self.trust_all_certs,
+            proxy,
+            ..ExecOptions::default()
+        }
+    }
+}
+
+/// In-memory settings cache backed by `settings.toml`.
+///
+/// Every mutation goes through [`SettingsStore::save`] so the file and
+/// the lock never diverge; reads are lock-only (completions fire per
+/// keystroke and must not touch the disk).
+pub struct SettingsStore {
+    path: PathBuf,
+    settings: RwLock<AppSettings>,
+}
+
+impl SettingsStore {
+    /// Load `path`, falling back to defaults when missing or corrupt
+    /// (a corrupt file is only replaced on the next explicit save).
+    pub fn open(path: PathBuf) -> Self {
+        let settings = std::fs::read_to_string(&path)
+            .ok()
+            .and_then(|text| toml::from_str::<AppSettings>(&text).ok())
+            .unwrap_or_default();
+        Self {
+            path,
+            settings: RwLock::new(settings),
+        }
+    }
+
+    pub fn get(&self) -> AppSettings {
+        self.settings
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone()
+    }
+
+    /// Persist `settings` to disk, then publish it to readers.
+    pub fn save(&self, settings: AppSettings) -> Result<(), String> {
+        let text = toml::to_string_pretty(&settings).map_err(|err| err.to_string())?;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        std::fs::write(&self.path, text).map_err(|err| err.to_string())?;
+        *self
+            .settings
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+        Ok(())
+    }
+
+    /// Remember the connection-test URL without touching other (maybe
+    /// unsaved) settings — used by `test_connection`.
+    pub fn set_last_test_url(&self, url: &str) -> Result<(), String> {
+        let mut guard = self
+            .settings
+            .write()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        guard.proxy.last_test_url = Some(url.to_string());
+        let snapshot = guard.clone();
+        drop(guard);
+        // Save file first: a failed write must not publish a value the
+        // disk doesn't have (next launch would lose the echo).
+        let text = toml::to_string_pretty(&snapshot).map_err(|err| err.to_string())?;
+        if let Some(parent) = self.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        std::fs::write(&self.path, text).map_err(|err| err.to_string())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn manual_url_builds_and_encodes_auth() {
+        let mut manual = ManualProxy {
+            port: 7897,
+            ..ManualProxy::default()
+        };
+        assert_eq!(manual.to_url(), "http://127.0.0.1:7897");
+
+        manual.protocol = ProxyProtocol::Socks5;
+        assert_eq!(manual.to_url(), "socks5://127.0.0.1:7897");
+
+        manual.protocol = ProxyProtocol::Http;
+        manual.username = Some("us:er".into());
+        manual.password = Some("p@ss".into());
+        assert_eq!(
+            manual.to_url(),
+            "http://us%3Aer:p%40ss@127.0.0.1:7897"
+        );
+    }
+
+    #[test]
+    fn settings_roundtrip_and_default_healing() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-settings-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+
+        // Missing file → factory defaults.
+        let store = SettingsStore::open(path.clone());
+        assert_eq!(store.get(), AppSettings::default());
+
+        // Save, reload, compare.
+        let settings = AppSettings {
+            font_size: 15,
+            proxy: ProxySettings {
+                mode: ProxyMode::Manual,
+                last_test_url: Some("https://example.com/ping".into()),
+                ..ProxySettings::default()
+            },
+            ..AppSettings::default()
+        };
+        store.save(settings.clone()).unwrap();
+        let reloaded = SettingsStore::open(path.clone()).get();
+        assert_eq!(reloaded, settings);
+
+        // Unknown field + missing fields → healed defaults, no error.
+        std::fs::write(&path, "request_timeout_secs = 5\nfuture_flag = true\n").unwrap();
+        let healed = SettingsStore::open(path.clone()).get();
+        assert_eq!(healed.request_timeout_secs, 5);
+        assert_eq!(healed.font_size, AppSettings::default().font_size);
+
+        // last_test_url persists independently.
+        store
+            .save(AppSettings::default())
+            .unwrap();
+        store.set_last_test_url("https://x.test/").unwrap();
+        let echoed = SettingsStore::open(path).get();
+        assert_eq!(
+            echoed.proxy.last_test_url.as_deref(),
+            Some("https://x.test/")
+        );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn exec_options_derive_from_settings() {
+        let settings = AppSettings {
+            request_timeout_secs: 7,
+            trust_all_certs: true,
+            ..AppSettings::default()
+        };
+        let exec = settings.exec_options();
+        assert_eq!(exec.timeout, Some(std::time::Duration::from_secs(7)));
+        assert!(exec.insecure);
+        assert_eq!(exec.proxy, ProxySetting::System);
+
+        let mut settings = settings;
+        settings.proxy.mode = ProxyMode::Direct;
+        assert_eq!(settings.exec_options().proxy, ProxySetting::Direct);
+
+        settings.proxy.mode = ProxyMode::Manual;
+        settings.proxy.manual.host = "10.0.0.2".into();
+        settings.proxy.manual.port = 8080;
+        assert_eq!(
+            settings.exec_options().proxy,
+            ProxySetting::Manual("http://10.0.0.2:8080".into())
+        );
+
+        // Empty manual host falls back to system rather than failing.
+        settings.proxy.manual.host = " ".into();
+        assert_eq!(settings.exec_options().proxy, ProxySetting::System);
+    }
+}

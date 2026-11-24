@@ -1,5 +1,5 @@
 import { api } from "../api";
-import { useStore } from "../store";
+import { activeTab, useStore } from "../store";
 import type { CompletionKind, Diagnostic } from "../types";
 import { LANGUAGE_ID } from "./httpLanguage";
 import { monaco } from "./setup";
@@ -53,17 +53,19 @@ export function registerCompletionProvider(): void {
   monaco.languages.registerCompletionItemProvider(LANGUAGE_ID, {
     triggerCharacters: ["{", " ", ":", "=", "(", "."],
     async provideCompletionItems(model, position) {
-      const { filePath, activeEnv } = useStore.getState();
-      if (!filePath) return { suggestions: [] };
+      const tab = activeTab(useStore.getState());
+      // .http completions only apply to request buffers; JSON tabs use
+      // Monaco's built-in JSON language service.
+      if (!tab || tab.kind !== "http") return { suggestions: [] };
 
       let items;
       try {
         items = await api.completions(
-          filePath,
+          tab.path,
           model.getValue(),
           position.lineNumber - 1,
           position.column - 1,
-          activeEnv,
+          tab.activeEnv,
         );
       } catch {
         return { suggestions: [] };

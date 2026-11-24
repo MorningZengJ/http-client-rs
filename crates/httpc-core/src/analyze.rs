@@ -114,6 +114,9 @@ fn undefined_variable_diagnostics(content: &str, vars: &VarMap) -> Vec<Diagnosti
         }
         let message = match resolve_dynamic(name) {
             Ok(_) => continue,
+            Err(SubstError::Undefined(_)) if name.starts_with('$') => {
+                format!("unsupported dynamic variable {{{{{name}}}}}")
+            }
             Err(SubstError::Undefined(_)) => format!("undefined variable {{{{{name}}}}}"),
             Err(SubstError::InvalidDynamic { message, .. }) => {
                 format!("invalid dynamic variable {{{{{name}}}}}: {message}")
@@ -142,7 +145,13 @@ fn undefined_variable_diagnostics(content: &str, vars: &VarMap) -> Vec<Diagnosti
 /// - first content line of a `###` block → HTTP methods
 /// - header region (no blank line yet) → common header names
 /// - otherwise (body, `###`, comments) → nothing
-pub fn completions(content: &str, line: usize, column: usize, vars: &VarMap) -> Vec<CompletionItem> {
+pub fn completions(
+    content: &str,
+    line: usize,
+    column: usize,
+    vars: &VarMap,
+    ignore_case: bool,
+) -> Vec<CompletionItem> {
     let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
     let lines: Vec<&str> = normalized.split('\n').collect();
     let Some(current) = lines.get(line) else {
@@ -155,7 +164,7 @@ pub fn completions(content: &str, line: usize, column: usize, vars: &VarMap) -> 
         && !before[open + 2..].contains("}}")
     {
         let partial = before[open + 2..].trim_start();
-        return variable_completions(partial, vars);
+        return variable_completions(partial, vars, ignore_case);
     }
 
     let trimmed = before.trim_start();
@@ -192,7 +201,7 @@ pub fn completions(content: &str, line: usize, column: usize, vars: &VarMap) -> 
                     ),
                 ]
                 .into_iter()
-                .filter(|candidate| candidate.label.starts_with(partial))
+                .filter(|candidate| prefix_matches(&candidate.label, partial, ignore_case))
                 .collect()
             }
         };
@@ -229,11 +238,11 @@ pub fn completions(content: &str, line: usize, column: usize, vars: &VarMap) -> 
 
     if content_before == 0 {
         // Request-line position: suggest methods (prefix-filtered).
-        return method_completions(trimmed);
+        return method_completions(trimmed, ignore_case);
     }
     if trimmed.is_empty() || !trimmed.contains(':') {
         // Header region: the request line exists, no blank line yet.
-        return header_completions(trimmed);
+        return header_completions(trimmed, ignore_case);
     }
     Vec::new()
 }
@@ -252,13 +261,13 @@ fn item(
     }
 }
 
-fn method_completions(prefix: &str) -> Vec<CompletionItem> {
+fn method_completions(prefix: &str, ignore_case: bool) -> Vec<CompletionItem> {
     const METHODS: &[&str] = &[
         "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "PURGE",
     ];
     METHODS
         .iter()
-        .filter(|method| method.starts_with(prefix))
+        .filter(|method| prefix_matches(method, prefix, ignore_case))
         .map(|method| {
             item(
                 method,
@@ -270,7 +279,7 @@ fn method_completions(prefix: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
-fn header_completions(prefix: &str) -> Vec<CompletionItem> {
+fn header_completions(prefix: &str, ignore_case: bool) -> Vec<CompletionItem> {
     const HEADERS: &[&str] = &[
         "Accept",
         "Accept-Encoding",
@@ -297,7 +306,7 @@ fn header_completions(prefix: &str) -> Vec<CompletionItem> {
     ];
     HEADERS
         .iter()
-        .filter(|header| header.starts_with(prefix))
+        .filter(|header| prefix_matches(header, prefix, ignore_case))
         .map(|header| {
             item(
                 header,
@@ -309,23 +318,51 @@ fn header_completions(prefix: &str) -> Vec<CompletionItem> {
         .collect()
 }
 
-fn variable_completions(partial: &str, vars: &VarMap) -> Vec<CompletionItem> {
+fn variable_completions(partial: &str, vars: &VarMap, ignore_case: bool) -> Vec<CompletionItem> {
     let mut out: Vec<CompletionItem> = vars
         .keys()
-        .filter(|name| name.starts_with(partial))
+        .filter(|name| prefix_matches(name, partial, ignore_case))
         .map(|name| item(name, CompletionKind::Variable, Some("variable"), name))
         .collect();
     out.extend(
         DYNAMIC_COMPLETIONS
             .iter()
-            .filter(|(label, _, _)| label.starts_with(partial))
+            .filter(|(label, _, _)| prefix_matches(label, partial, ignore_case))
             .map(|(label, insert, detail)| {
                 item(label, CompletionKind::Variable, Some(detail), insert)
+            }),
+    );
+    out.extend(
+        crate::faker::FAKER_METHODS
+            .iter()
+            .filter(|(path, _, _)| {
+                prefix_matches(&format!("$random.{path}"), partial, ignore_case)
+            })
+            .map(|(path, detail, _)| {
+                let label = format!("$random.{path}");
+                item(&label, CompletionKind::Variable, Some(detail), &label)
             }),
     );
     out.sort_by(|a, b| a.label.cmp(&b.label));
     out.dedup_by(|a, b| a.label == b.label);
     out
+}
+
+/// Completion prefix match honoring the `completion_ignore_case`
+/// setting (case-insensitive by default).
+fn prefix_matches(haystack: &str, prefix: &str, ignore_case: bool) -> bool {
+    if ignore_case {
+        starts_with_ci(haystack, prefix)
+    } else {
+        haystack.starts_with(prefix)
+    }
+}
+
+/// Case-insensitive prefix match.
+fn starts_with_ci(haystack: &str, prefix: &str) -> bool {
+    haystack
+        .to_lowercase()
+        .starts_with(&prefix.to_lowercase())
 }
 
 /// Byte offsets where each line starts, for offset → line/column lookup.
@@ -379,6 +416,12 @@ mod tests {
             .iter()
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect()
+    }
+
+    /// Test default: case-insensitive matching (the GUI setting's
+    /// default value); `completions(.., false)` covers the other mode.
+    fn comp(content: &str, line: usize, column: usize, vars: &VarMap) -> Vec<CompletionItem> {
+        completions(content, line, column, vars, true)
     }
 
     fn diag(content: &str, vars: &VarMap) -> Vec<Diagnostic> {
@@ -439,7 +482,7 @@ mod tests {
 
     #[test]
     fn method_completion_at_request_line() {
-        let out = completions("GE", 0, 2, &VarMap::new());
+        let out = comp("GE", 0, 2, &VarMap::new());
         assert!(out.iter().any(|c| c.label == "GET"), "{out:?}");
         assert!(out.iter().all(|c| c.kind == CompletionKind::Method));
     }
@@ -447,7 +490,7 @@ mod tests {
     #[test]
     fn header_completion_after_request_line() {
         let content = "GET http://a/\nAcc";
-        let out = completions(content, 1, 3, &VarMap::new());
+        let out = comp(content, 1, 3, &VarMap::new());
         assert!(out.iter().any(|c| c.label == "Accept"), "{out:?}");
         assert!(out.iter().all(|c| c.kind == CompletionKind::Header));
     }
@@ -455,7 +498,7 @@ mod tests {
     #[test]
     fn variable_completion_inside_braces() {
         let content = "GET http://a/\nX-Api: {{ho";
-        let out = completions(content, 1, 14, &vars(&[("host", "h"), ("other", "o")]));
+        let out = comp(content, 1, 14, &vars(&[("host", "h"), ("other", "o")]));
         assert!(out.iter().any(|c| c.label == "host"), "{out:?}");
         assert!(!out.iter().any(|c| c.label == "other"));
         assert!(out.iter().all(|c| c.kind == CompletionKind::Variable));
@@ -464,50 +507,50 @@ mod tests {
     #[test]
     fn dynamic_variable_completion_inside_braces() {
         let content = "GET http://a/?x={{$time";
-        let out = completions(content, 0, 22, &VarMap::new());
+        let out = comp(content, 0, 22, &VarMap::new());
         assert!(out.iter().any(|c| c.label == "$timestamp"), "{out:?}");
     }
 
     #[test]
     fn no_completions_in_body_or_on_separator() {
         let body = "GET http://a/\n\n{\"k\": ";
-        assert!(completions(body, 2, 5, &VarMap::new()).is_empty());
-        assert!(completions("### ", 0, 4, &VarMap::new()).is_empty());
-        assert!(completions("# comm", 0, 6, &VarMap::new()).is_empty());
+        assert!(comp(body, 2, 5, &VarMap::new()).is_empty());
+        assert!(comp("### ", 0, 4, &VarMap::new()).is_empty());
+        assert!(comp("# comm", 0, 6, &VarMap::new()).is_empty());
     }
 
     #[test]
     fn extraction_source_completion_after_equals() {
         let content = "GET http://a/\n> token = js";
-        let out = completions(content, 1, 20, &VarMap::new());
+        let out = comp(content, 1, 20, &VarMap::new());
         let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
         assert!(labels.contains(&"json."), "got: {labels:?}");
         assert!(!labels.contains(&"body"), "prefix filter must apply");
 
         let content = "GET http://a/\n> token = ";
-        let out = completions(content, 1, 21, &VarMap::new());
+        let out = comp(content, 1, 21, &VarMap::new());
         let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
         assert!(labels.contains(&"body") && labels.contains(&"header."));
 
         // Before `=` the user is typing the variable name: nothing to offer.
         let content = "GET http://a/\n> tok";
-        assert!(completions(content, 1, 4, &VarMap::new()).is_empty());
+        assert!(comp(content, 1, 4, &VarMap::new()).is_empty());
     }
 
     #[test]
     fn completions_tolerate_crlf_content() {
         let content = "GET http://a/\r\nAcc";
-        let out = completions(content, 1, 3, &VarMap::new());
+        let out = comp(content, 1, 3, &VarMap::new());
         assert!(out.iter().any(|c| c.label == "Accept"), "{out:?}");
     }
 
     #[test]
     fn completions_survive_missing_file_and_bad_utf8_cut() {
         // Cursor beyond the end of the file → empty, no panic.
-        assert!(completions("GET http://a/\n", 99, 0, &VarMap::new()).is_empty());
+        assert!(comp("GET http://a/\n", 99, 0, &VarMap::new()).is_empty());
         // Multi-byte char before the cursor must not panic.
         let content = "GET http://a/\nX-Ü: {{";
-        let _ = completions(content, 1, 20, &VarMap::new());
+        let _ = comp(content, 1, 20, &VarMap::new());
     }
 
     #[test]
@@ -527,5 +570,77 @@ mod tests {
         );
         let _ = std::fs::remove_dir_all(&dir);
         let _: PathBuf = http;
+    }
+
+    #[test]
+    fn unsupported_dynamic_variable_is_worded_as_unsupported() {
+        let out = diag("GET http://a/\nX: {{$random.beer.name}}\n", &VarMap::new());
+        assert_eq!(out.len(), 1);
+        assert!(
+            out[0].message.contains("unsupported dynamic variable"),
+            "got: {}",
+            out[0].message
+        );
+        // Plain miss keeps the "undefined" wording.
+        let out = diag("GET http://a/\nX: {{nope}}\n", &VarMap::new());
+        assert!(out[0].message.contains("undefined variable"), "got: {}", out[0].message);
+    }
+
+    #[test]
+    fn faker_paths_produce_no_warning() {
+        let content = "GET http://a/\nX: {{$random.name.lastName}}&e={{$random.email}}\n";
+        assert!(diag(content, &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn completions_ignore_input_case() {
+        // Lowercase input still suggests uppercase method/header.
+        let out = comp("ge", 0, 2, &VarMap::new());
+        assert!(out.iter().any(|c| c.label == "GET"), "{out:?}");
+        let content = "GET http://a/\nacc";
+        let out = comp(content, 1, 3, &VarMap::new());
+        assert!(out.iter().any(|c| c.label == "Accept"), "{out:?}");
+        // Mixed-case partial matches environment variables.
+        let content = "GET http://a/\nX: {{HO";
+        let out = comp(content, 1, 14, &vars(&[("host", "h")]));
+        assert!(out.iter().any(|c| c.label == "host"), "{out:?}");
+    }
+
+    #[test]
+    fn completion_case_sensitivity_can_be_switched_off() {
+        // ignore_case = false: cross-case input matches nothing …
+        let out = completions("ge", 0, 2, &VarMap::new(), false);
+        assert!(
+            !out.iter().any(|c| c.label == "GET"),
+            "case-sensitive mode must not match ge→GET: {out:?}"
+        );
+        // … while exact case still matches.
+        let out = completions("GE", 0, 2, &VarMap::new(), false);
+        assert!(out.iter().any(|c| c.label == "GET"), "{out:?}");
+        // Variables too.
+        let content = "GET http://a/\nX: {{HO";
+        let out = completions(content, 1, 14, &vars(&[("host", "h")]), false);
+        assert!(out.is_empty(), "cross-case variable must not match: {out:?}");
+        let content = "GET http://a/\nX: {{ho";
+        let out = completions(content, 1, 14, &vars(&[("host", "h")]), false);
+        assert!(out.iter().any(|c| c.label == "host"), "{out:?}");
+    }
+
+    #[test]
+    fn faker_paths_are_offered_as_completions() {
+        let content = "GET http://a/\nX: {{$random.name.";
+        let out = comp(content, 1, 26, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(
+            labels.contains(&"$random.name.lastName"),
+            "faker labels missing, got: {labels:?}"
+        );
+        // Case-insensitive too.
+        let content = "GET http://a/\nX: {{$RANDOM.NAME.LAST";
+        let out = comp(content, 1, 32, &VarMap::new());
+        assert!(
+            out.iter().any(|c| c.label == "$random.name.lastName"),
+            "case-insensitive faker match failed"
+        );
     }
 }

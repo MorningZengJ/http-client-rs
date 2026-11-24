@@ -150,6 +150,9 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
             timeout: Some(Duration::from_secs(args.timeout)),
             insecure: args.insecure,
             follow_redirects: !args.no_follow,
+            // CLI keeps reqwest's env-var detection (HTTP_PROXY etc.);
+            // the three-mode proxy setting belongs to the GUI config.
+            proxy: Default::default(),
         },
     })
 }

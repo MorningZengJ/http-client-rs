@@ -12,8 +12,13 @@ use httpc_core::analyze::{self, CompletionItem, Diagnostic};
 use httpc_core::vars::VarMap;
 use httpc_core::{RunOptions, RunResult, env, parser};
 
-fn to_string<E: std::fmt::Display>(error: E) -> String {
-    error.to_string()
+use crate::settings::{AppSettings, SettingsStore};
+
+/// Render an error together with its full cause chain (TLS, DNS, IO
+/// roots …) — the GUI banner shows this verbatim, so a bare
+/// `Display` ("error sending request for url") would hide the cause.
+fn to_string<E: std::error::Error + 'static>(error: E) -> String {
+    httpc_core::display_chain(&error)
 }
 
 /// One entry of the request list.
@@ -130,7 +135,8 @@ pub fn diagnostics(
 }
 
 /// Completions for the cursor. `line`/`column` are 0-based (the
-/// frontend subtracts 1 from Monaco's 1-based position).
+/// frontend subtracts 1 from Monaco's 1-based position). Prefix
+/// case-sensitivity comes from the `completion_ignore_case` setting.
 #[tauri::command]
 pub fn completions(
     path: String,
@@ -138,9 +144,25 @@ pub fn completions(
     line: usize,
     column: usize,
     environment: Option<String>,
+    settings: tauri::State<'_, SettingsStore>,
 ) -> Result<Vec<CompletionItem>, String> {
     let vars = analysis_vars(Path::new(&path), environment.as_deref());
-    Ok(analyze::completions(&content, line, column, &vars))
+    let ignore_case = settings.get().completion_ignore_case;
+    Ok(analyze::completions(&content, line, column, &vars, ignore_case))
+}
+
+/// Payload of a `run` invocation. Bundled so the command keeps a
+/// manageable signature as parameters grow (all field names are single
+/// words — identical in JS and Rust).
+#[derive(Debug, serde::Deserialize)]
+pub struct RunRequest {
+    pub path: String,
+    pub content: String,
+    pub name: Option<String>,
+    pub index: Option<usize>,
+    pub all: bool,
+    pub environment: Option<String>,
+    pub vars: Vec<String>,
 }
 
 /// Run one request (or every request when `all` is true) from the
@@ -148,19 +170,25 @@ pub fn completions(
 /// the first request. Returns one result per executed request.
 #[tauri::command]
 pub async fn run(
-    path: String,
-    content: String,
-    name: Option<String>,
-    index: Option<usize>,
-    all: bool,
-    environment: Option<String>,
-    vars: Vec<String>,
+    request: RunRequest,
+    settings: tauri::State<'_, SettingsStore>,
 ) -> Result<Vec<RunResult>, String> {
+    let RunRequest {
+        path,
+        content,
+        name,
+        index,
+        all,
+        environment,
+        vars,
+    } = request;
     let cli_vars = env::parse_var_assignments(&vars).map_err(to_string)?;
     let options = RunOptions {
         env_name: environment,
         cli_vars,
-        exec: httpc_core::exec::ExecOptions::default(),
+        // Timeout, TLS policy and proxy come from settings — a
+        // snapshot taken before any await, so later saves don't race.
+        exec: settings.get().exec_options(),
     };
     let file_path = PathBuf::from(&path);
 
@@ -183,6 +211,116 @@ pub fn save_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content).map_err(to_string)
 }
 
+/// Where a Ctrl+click on `{{name}}` should navigate: the defining file
+/// plus a 0-based cursor position (UTF-16 columns, Monaco-style).
+#[derive(serde::Serialize)]
+pub struct VariableDefinition {
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// Resolve the definition of `{{name}}` for the buffer at `path`:
+/// in-file `> name =` rule, then an environment file key, then the
+/// session file. `null` for dynamic (`$…`) or unknown names.
+#[tauri::command]
+pub fn jump_variable(
+    path: String,
+    content: String,
+    name: String,
+    environment: Option<String>,
+) -> Option<VariableDefinition> {
+    let target = httpc_core::navigate::variable_definition(
+        Path::new(&path),
+        &content,
+        &name,
+        environment.as_deref(),
+    )?;
+    Some(VariableDefinition {
+        file: target.file.to_string_lossy().into_owned(),
+        line: target.line,
+        column: target.column,
+    })
+}
+
+/// Resolve a file reference (`< ./body.json`, `>> out.json`) against
+/// the `.http` file's directory, substituting `{{…}}` variables.
+/// `null` when substitution fails or the file does not exist.
+#[tauri::command]
+pub fn jump_file_reference(
+    path: String,
+    reference: String,
+    environment: Option<String>,
+) -> Option<String> {
+    let vars = analysis_vars(Path::new(&path), environment.as_deref());
+    httpc_core::navigate::resolve_file_reference(Path::new(&path), &reference, &vars)
+        .map(|file| file.to_string_lossy().into_owned())
+}
+
+/// Current settings snapshot (settings dialog initial values + the
+/// frontend's live UI effects: font, editor, shortcuts, auto-save).
+#[tauri::command]
+pub fn get_settings(settings: tauri::State<'_, SettingsStore>) -> AppSettings {
+    settings.get()
+}
+
+/// The proxy URL the saved settings actually resolve to (status bar
+/// readout); `None` when traffic goes out directly or follows the
+/// shell environment.
+#[tauri::command]
+pub fn effective_proxy(settings: tauri::State<'_, SettingsStore>) -> Option<String> {
+    let options = settings.get().exec_options();
+    httpc_core::exec::effective_proxy_url(&options.proxy)
+}
+
+/// Persist the full settings tree to `settings.toml`.
+#[tauri::command]
+pub fn save_settings(settings: AppSettings, store: tauri::State<'_, SettingsStore>) -> Result<(), String> {
+    store.save(settings)
+}
+
+/// Probe `test_url` through the DRAFT settings from the dialog (so a
+/// test runs before/without saving), then persist only the test URL —
+/// it must echo back on the next open regardless of probe outcome or
+/// whether the user goes on to save.
+#[tauri::command]
+pub async fn test_connection(
+    test_url: String,
+    draft: AppSettings,
+    store: tauri::State<'_, SettingsStore>,
+) -> Result<httpc_core::exec::ProbeResult, String> {
+    let url = test_url.trim().to_string();
+    if url.is_empty() {
+        return Err("test URL is empty".to_string());
+    }
+    let options = draft.exec_options();
+    let result = httpc_core::exec::probe_connection(&url, &options).await;
+    store.set_last_test_url(&url)?;
+    Ok(result)
+}
+
+/// Create a new file with the given content. Fails when the path
+/// already exists — creation must never clobber an existing file
+/// (overwriting is `save_file`'s job, after an explicit save).
+#[tauri::command]
+pub fn create_file(path: String, content: String) -> Result<(), String> {
+    use std::fs::OpenOptions;
+    use std::io::Write;
+
+    let mut file = OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .open(&path)
+        .map_err(|err| {
+            if err.kind() == std::io::ErrorKind::AlreadyExists {
+                format!("file already exists: {path}")
+            } else {
+                err.to_string()
+            }
+        })?;
+    file.write_all(content.as_bytes()).map_err(to_string)
+}
+
 /// One node of the workspace tree returned by [`scan_workspace`].
 #[derive(serde::Serialize)]
 pub struct WorkspaceNode {
@@ -203,14 +341,14 @@ const MAX_NODES: usize = 5_000;
 /// configuration JSON. Directories without any relevant descendant are
 /// pruned; hidden directories are skipped.
 ///
-/// `ignored_dirs` is supplied by the caller — the backend carries no
-/// policy. Today the frontend passes a placeholder default; the future
-/// GUI settings page owns this configuration.
+/// Skipped directory names come from the settings store — the backend
+/// carries no hardcoded policy.
 #[tauri::command]
 pub async fn scan_workspace(
     folders: Vec<String>,
-    ignored_dirs: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
 ) -> Result<Vec<WorkspaceNode>, String> {
+    let ignored_dirs = settings.get().ignored_dirs;
     tokio::task::spawn_blocking(move || {
         let mut budget = MAX_NODES;
         let mut trees = Vec::with_capacity(folders.len());
@@ -374,6 +512,33 @@ mod tests {
         let mut budget = 3;
         let children = scan_dir(&root, 1, &mut budget, &[]).unwrap();
         assert!(children.len() <= 3, "budget caps nodes");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_file_writes_new_and_refuses_overwrite() {
+        let root = temp_workspace("create");
+        let target = root.join("new.http");
+
+        create_file(
+            target.to_string_lossy().into_owned(),
+            "GET http://a/\n".to_string(),
+        )
+        .expect("first create succeeds");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "GET http://a/\n");
+
+        let err = create_file(
+            target.to_string_lossy().into_owned(),
+            "GET http://b/\n".to_string(),
+        )
+        .expect_err("existing file must not be clobbered");
+        assert!(err.contains("already exists"), "clear message: {err}");
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "GET http://a/\n",
+            "original content untouched"
+        );
+
         let _ = fs::remove_dir_all(&root);
     }
 }

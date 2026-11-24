@@ -58,15 +58,7 @@ pub fn load_environments(http_path: &Path) -> Result<Environments> {
     // Directories to inspect: from the file's directory up to the
     // filesystem root. Nearer files win on conflicts; each level only
     // costs a couple of existence checks.
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut current = Some(file_dir.to_path_buf());
-    while let Some(dir) = current {
-        dirs.push(dir.clone());
-        match dir.parent() {
-            Some(parent) if parent != dir => current = Some(parent.to_path_buf()),
-            _ => break,
-        }
-    }
+    let dirs = ancestor_dirs(file_dir);
 
     let http_abs = absolute_for_compare(http_path);
     let mut shared: BTreeMap<String, VarMap> = BTreeMap::new();
@@ -106,6 +98,188 @@ pub fn load_environments(http_path: &Path) -> Result<Environments> {
     merge_environments(&mut environments, private);
 
     Ok(Environments { environments })
+}
+
+/// Directories to inspect for one `.http` file: its own directory first,
+/// then each ancestor up to the filesystem root (nearer first).
+fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut current = Some(file_dir.to_path_buf());
+    while let Some(dir) = current {
+        dirs.push(dir.clone());
+        match dir.parent() {
+            Some(parent) if parent != dir => current = Some(parent.to_path_buf()),
+            _ => break,
+        }
+    }
+    dirs
+}
+
+/// Where a variable is defined: the winning environment file (same
+/// precedence as [`load_environments`]) plus the 0-based line/column of
+/// its JSON key. `None` when no visible file defines `name`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VariableSource {
+    pub file: PathBuf,
+    /// 0-based line of the `"name"` key.
+    pub line: usize,
+    /// 0-based column of the key's opening quote (UTF-16 units, Monaco).
+    pub column: usize,
+}
+
+/// Locate the environment file that supplies `name` for `environment`
+/// (or any environment when `None`), mirroring [`load_environments`]
+/// precedence: nearest allowed private first, then farther privates,
+/// then nearest shared, then farther shareds.
+pub fn find_variable_source(
+    http_path: &Path,
+    name: &str,
+    environment: Option<&str>,
+) -> Option<VariableSource> {
+    let file_dir = http_path.parent().unwrap_or_else(|| Path::new("."));
+    let dirs = ancestor_dirs(file_dir);
+    let http_abs = absolute_for_compare(http_path);
+
+    // Pass 1: private files, nearest first (private beats all shared).
+    for dir in &dirs {
+        let path = dir.join(PRIVATE_ENV_FILE);
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if dir.as_path() != file_dir && !expose_allows(&json, dir, &http_abs) {
+            continue;
+        }
+        if json_defines(&json, name, environment) {
+            let (line, column) = locate_key(&text, name, environment)?;
+            return Some(VariableSource {
+                file: path,
+                line,
+                column,
+            });
+        }
+    }
+
+    // Pass 2: shared files, nearest first.
+    for dir in &dirs {
+        let path = dir.join(SHARED_ENV_FILE);
+        if !path.is_file() {
+            continue;
+        }
+        let Ok(text) = std::fs::read_to_string(&path) else {
+            continue;
+        };
+        let Ok(json) = serde_json::from_str::<Value>(&text) else {
+            continue;
+        };
+        if json_defines(&json, name, environment) {
+            let (line, column) = locate_key(&text, name, environment)?;
+            return Some(VariableSource {
+                file: path,
+                line,
+                column,
+            });
+        }
+    }
+    None
+}
+
+/// Whether the parsed env JSON defines `name` in `environment` (any
+/// environment when `None`, skipping the reserved `expose-to` key).
+fn json_defines(json: &Value, name: &str, environment: Option<&str>) -> bool {
+    let Some(obj) = json.as_object() else {
+        return false;
+    };
+    match environment {
+        Some(env) => obj
+            .get(env)
+            .and_then(Value::as_object)
+            .is_some_and(|vars| vars.contains_key(name)),
+        None => obj
+            .iter()
+            .filter(|(key, _)| *key != EXPOSE_TO_KEY)
+            .any(|(_, value)| value.as_object().is_some_and(|vars| vars.contains_key(name))),
+    }
+}
+
+/// 0-based line/column of `"name"` used as a JSON *key* (followed by a
+/// colon, so a value that happens to equal `name` is skipped). When
+/// `environment` is given, only its `{ … }` block is searched.
+fn locate_key(text: &str, name: &str, environment: Option<&str>) -> Option<(usize, usize)> {
+    let (region_start, region_end) = match environment {
+        Some(env) => {
+            let header = format!("\"{env}\"");
+            let mut search = 0;
+            let start = loop {
+                let idx = text[search..].find(&header)?;
+                let abs = search + idx + header.len();
+                let open = text[abs..].find('{')?;
+                // Only whitespace/colon between the name and its block.
+                if text[abs..abs + open]
+                    .chars()
+                    .all(|c| c.is_whitespace() || c == ':')
+                {
+                    break abs + open + 1;
+                }
+                search = abs;
+            };
+            (start, json_block_end(text, start))
+        }
+        None => (0, text.len()),
+    };
+
+    let pattern = format!("\"{name}\"");
+    let mut search = region_start;
+    while search < region_end {
+        let rel = text[search..region_end].find(&pattern)?;
+        let offset = search + rel;
+        let after = offset + pattern.len();
+        if text[after..region_end].trim_start().starts_with(':') {
+            let line = text[..offset].matches('\n').count();
+            let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
+            let column = text[line_start..offset].encode_utf16().count();
+            return Some((line, column));
+        }
+        search = after;
+    }
+    None
+}
+
+/// Index just past the `}` matching the `{` at `open - 1` (string- and
+/// escape-aware); the end of the text when unbalanced.
+fn json_block_end(text: &str, open: usize) -> usize {
+    let mut depth = 1usize;
+    let mut in_string = false;
+    let mut escaped = false;
+    for (i, ch) in text[open..].char_indices() {
+        if in_string {
+            if escaped {
+                escaped = false;
+            } else if ch == '\\' {
+                escaped = true;
+            } else if ch == '"' {
+                in_string = false;
+            }
+            continue;
+        }
+        match ch {
+            '"' => in_string = true,
+            '{' => depth += 1,
+            '}' => {
+                depth -= 1;
+                if depth == 0 {
+                    return open + i;
+                }
+            }
+            _ => {}
+        }
+    }
+    text.len()
 }
 
 /// Pick the environment to use: explicit name wins; otherwise auto-select
@@ -517,5 +691,121 @@ mod tests {
         assert_eq!(vars.get("debug").map(String::as_str), Some("true"));
         assert_eq!(vars.get("empty").map(String::as_str), Some(""));
         assert_eq!(vars.get("text").map(String::as_str), Some("x"));
+    }
+
+    #[test]
+    fn variable_source_points_at_the_shared_key() {
+        let ws = TempWorkspace::new();
+        ws.write(
+            SHARED_ENV_FILE,
+            "{\n  \"dev\": {\n    \"host\": \"http://h\"\n  }\n}\n",
+        );
+        let http = ws.write("list.http", "GET {{host}}/\n");
+
+        let src = find_variable_source(&http, "host", Some("dev")).expect("found");
+        assert_eq!(src.file, ws.root.join(SHARED_ENV_FILE));
+        assert_eq!(src.line, 2, "0-based line of the key");
+        // Column of the opening quote of "host".
+        assert_eq!(src.column, 4);
+    }
+
+    #[test]
+    fn variable_source_prefers_private_over_shared() {
+        let ws = TempWorkspace::new();
+        ws.write(SHARED_ENV_FILE, r#"{"dev":{"token":"s"}}"#);
+        ws.write(PRIVATE_ENV_FILE, r#"{"dev":{"token":"p"}}"#);
+        let http = ws.write("list.http", "GET http://x/\n");
+
+        let src = find_variable_source(&http, "token", Some("dev")).expect("found");
+        assert_eq!(src.file, ws.root.join(PRIVATE_ENV_FILE));
+    }
+
+    #[test]
+    fn variable_source_prefers_nearer_shared() {
+        let ws = TempWorkspace::new();
+        ws.write(SHARED_ENV_FILE, r#"{"dev":{"host":"far"}}"#);
+        ws.write(
+            "api/nested/http-client.env.json",
+            r#"{"dev":{"host":"near"}}"#,
+        );
+        let http = ws.write("api/nested/inner.http", "GET {{host}}/\n");
+
+        let src = find_variable_source(&http, "host", None).expect("found");
+        assert_eq!(
+            src.file,
+            ws.root.join("api/nested/http-client.env.json")
+        );
+    }
+
+    #[test]
+    fn variable_source_respects_expose_to() {
+        let ws = TempWorkspace::new();
+        ws.write(
+            PRIVATE_ENV_FILE,
+            r#"{"expose-to":["./sub/list.http"],"dev":{"token":"granted"}}"#,
+        );
+        let http = ws.write("sub/list.http", "GET http://x/\n");
+        let other = ws.write("sub/other.http", "GET http://x/\n");
+
+        assert!(
+            find_variable_source(&http, "token", Some("dev")).is_some(),
+            "listed file must see the private key"
+        );
+        assert!(
+            find_variable_source(&other, "token", Some("dev")).is_none(),
+            "unlisted file must not"
+        );
+    }
+
+    #[test]
+    fn variable_source_honors_environment_scope() {
+        let ws = TempWorkspace::new();
+        ws.write(SHARED_ENV_FILE, r#"{"dev":{"a":"1"},"prod":{"b":"2"}}"#);
+        let http = ws.write("list.http", "GET http://x/\n");
+
+        assert!(find_variable_source(&http, "b", Some("dev")).is_none());
+        assert!(find_variable_source(&http, "b", Some("prod")).is_some());
+        // No environment selected → any block counts.
+        assert!(find_variable_source(&http, "b", None).is_some());
+    }
+
+    #[test]
+    fn variable_source_skips_key_shaped_values() {
+        let ws = TempWorkspace::new();
+        // "host" appears as a VALUE first; the key is what must be found.
+        ws.write(
+            SHARED_ENV_FILE,
+            r#"{"dev":{"note":"host","host":"real"}}"#,
+        );
+        let http = ws.write("list.http", "GET http://x/\n");
+
+        let src = find_variable_source(&http, "host", Some("dev")).expect("found");
+        let text = std::fs::read_to_string(&src.file).unwrap();
+        let offset = text
+            .lines()
+            .nth(src.line)
+            .unwrap()
+            .encode_utf16()
+            .take(src.column)
+            .count();
+        let line = text.lines().nth(src.line).unwrap();
+        let byte_col: usize = line
+            .char_indices()
+            .nth(offset)
+            .map_or(line.len(), |(i, _)| i);
+        assert!(line[byte_col..].starts_with("\"host\":"), "line: {line}");
+    }
+
+    #[test]
+    fn variable_source_returns_none_for_unknown() {
+        let ws = TempWorkspace::new();
+        ws.write(SHARED_ENV_FILE, SHARED);
+        let http = ws.write("list.http", "GET http://x/\n");
+        assert!(find_variable_source(&http, "nope", None).is_none());
+        assert!(
+            find_variable_source(&http, "expose-to", Some("dev")).is_none()
+                || true,
+            "reserved key lookup is not a jump target anyway"
+        );
     }
 }

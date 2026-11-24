@@ -1,0 +1,163 @@
+import { useEffect, useState } from "react";
+import { Select } from "@mantine/core";
+import {
+  IconChevronDown,
+  IconCircleFilled,
+  IconGlobe,
+  IconLoader2,
+  IconSettings,
+  IconWifi,
+  IconWifiOff,
+} from "@tabler/icons-react";
+import { activeTab, useStore } from "../store";
+import { api } from "../api";
+
+/** Strip scheme + credentials from a proxy URL for display. */
+function prettyProxy(url: string): string {
+  return url.replace(/^[a-z0-9+.-]+:\/\//i, "").replace(/^[^@/]*@/, "");
+}
+
+/**
+ * Bottom status bar: run state · environment (kept in lockstep with
+ * the toolbar's Select — both bind to `tab.activeEnv`) · effective
+ * proxy (click opens settings) · network state · settings gear.
+ */
+export function StatusBar() {
+  const tab = useStore(activeTab);
+  const running = useStore((s) => s.running);
+  const error = useStore((s) => s.error);
+  const settings = useStore((s) => s.settings);
+  const setActiveEnv = useStore((s) => s.setActiveEnv);
+
+  const [online, setOnline] = useState(() => navigator.onLine);
+  const [systemProxy, setSystemProxy] = useState<string | null>(null);
+
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener("online", up);
+    window.addEventListener("offline", down);
+    return () => {
+      window.removeEventListener("online", up);
+      window.removeEventListener("offline", down);
+    };
+  }, []);
+
+  // Re-resolve after every settings change (save, skin commit, probe).
+  useEffect(() => {
+    if (!settings) return;
+    let alive = true;
+    void api
+      .effectiveProxy()
+      .then((url) => {
+        if (alive) setSystemProxy(url);
+      })
+      .catch(() => {
+        if (alive) setSystemProxy(null);
+      });
+    return () => {
+      alive = false;
+    };
+  }, [settings]);
+
+  const proxy = settings?.proxy;
+  const proxyLabel = !proxy
+    ? "—"
+    : proxy.mode === "direct"
+      ? "不代理"
+      : proxy.mode === "manual"
+        ? `${proxy.manual.host}:${proxy.manual.port}`
+        : systemProxy
+          ? prettyProxy(systemProxy)
+          : "系统代理";
+
+  const isHttp = tab?.kind === "http";
+  const envData = (tab?.environments ?? []).map((env) => ({
+    value: env,
+    label: env,
+  }));
+
+  return (
+    <footer className="status-bar">
+      <span className="st-seg">
+        {running ? (
+          <>
+            <IconLoader2 size={12} className="st-spin" />
+            Running…
+          </>
+        ) : error ? (
+          <>
+            <IconCircleFilled size={8} className="st-dot-err" />
+            Error
+          </>
+        ) : (
+          <>
+            <IconCircleFilled size={8} className="st-dot-ready" />
+            Ready
+          </>
+        )}
+      </span>
+
+      <span className="st-spacer" />
+
+      <span className="st-seg st-env-seg">
+        <span className="st-seg-label">Environment:</span>
+        {tab && isHttp ? (
+          <Select
+            className="status-env"
+            classNames={{ input: "status-env-input" }}
+            size="xs"
+            allowDeselect
+            placeholder="environment"
+            data={envData}
+            value={tab.activeEnv}
+            comboboxProps={{
+              position: "top",
+              middlewares: { flip: false, shift: true },
+            }}
+            onChange={(value) => setActiveEnv(value)}
+          />
+        ) : (
+          <span className="st-seg-dim">—</span>
+        )}
+      </span>
+
+      <button
+        type="button"
+        className="st-seg st-seg-btn"
+        title="打开代理设置"
+        onClick={() => useStore.getState().openSettings()}
+      >
+        <IconGlobe size={14} />
+        <span>Proxy: {proxyLabel}</span>
+        <IconChevronDown size={12} />
+      </button>
+
+      <span className="st-spacer" />
+
+      <span className="st-seg">
+        {online ? (
+          <>
+            <IconWifi size={14} />
+            Online
+          </>
+        ) : (
+          <>
+            <IconWifiOff size={14} className="st-offline" />
+            Offline
+          </>
+        )}
+      </span>
+
+      <button
+        type="button"
+        className="st-seg st-seg-btn"
+        title="Open settings"
+        aria-label="Settings"
+        onClick={() => useStore.getState().openSettings()}
+      >
+        <IconSettings size={14} />
+      </button>
+    </footer>
+  );
+}

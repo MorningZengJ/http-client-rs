@@ -5,7 +5,7 @@ use std::path::PathBuf;
 /// Errors produced while parsing, resolving, or executing `.http` files.
 #[derive(Debug, thiserror::Error)]
 pub enum HttpcError {
-    #[error("failed to read {path}: {source}")]
+    #[error("failed to read {path}")]
     Io {
         path: PathBuf,
         source: std::io::Error,
@@ -33,7 +33,7 @@ pub enum HttpcError {
     #[error("environment not found: {0}")]
     EnvironmentNotFound(String),
 
-    #[error("invalid environment file {path}: {source}")]
+    #[error("invalid environment file {path}")]
     EnvParse {
         path: PathBuf,
         source: serde_json::Error,
@@ -59,7 +59,7 @@ pub enum HttpcError {
         reason: String,
     },
 
-    #[error("invalid session file {path}: {source}")]
+    #[error("invalid session file {path}")]
     SessionParse {
         path: PathBuf,
         source: serde_json::Error,
@@ -91,9 +91,69 @@ pub enum HttpcError {
     #[error("invalid header value for {0:?}: {1}")]
     InvalidHeaderValue(String, String),
 
-    #[error("request failed: {0}")]
+    /// Kept intentionally terse: the transport cause (TLS, DNS,
+    /// timeout, …) lives on `source()` and is surfaced by
+    /// [`display_chain`], not duplicated here.
+    #[error("request failed")]
     Request(#[from] reqwest::Error),
+}
+
+/// One-line rendering of `error` plus its full cause chain
+/// (`"top: …: root"`), for surfaces that cannot rely on anyhow's
+/// `{:#}` (the GUI's error banner). Causes already embedded in a
+/// parent's `Display` are skipped so libraries that inline their
+/// source never print it twice.
+pub fn display_chain(error: &(dyn std::error::Error + 'static)) -> String {
+    let mut message = error.to_string();
+    let mut current = error.source();
+    while let Some(cause) = current {
+        let text = cause.to_string();
+        if !text.is_empty() && !message.contains(&text) {
+            message.push_str(": ");
+            message.push_str(&text);
+        }
+        current = cause.source();
+    }
+    message
 }
 
 /// Convenience result alias.
 pub type Result<T> = std::result::Result<T, HttpcError>;
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn variant_display_is_terse_and_chain_adds_the_cause() {
+        let err = HttpcError::Io {
+            path: "x.http".into(),
+            source: std::io::Error::other("no such file"),
+        };
+        // Display no longer inlines the source (that duplicated it in
+        // chain renderers); the chain carries the full story.
+        assert_eq!(err.to_string(), "failed to read x.http");
+        assert_eq!(display_chain(&err), "failed to read x.http: no such file");
+    }
+
+    #[test]
+    fn causes_embedded_by_parent_display_are_not_printed_twice() {
+        #[derive(Debug)]
+        struct Wrap(std::io::Error);
+
+        impl std::fmt::Display for Wrap {
+            fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                write!(f, "wrapped: {}", self.0)
+            }
+        }
+
+        impl std::error::Error for Wrap {
+            fn source(&self) -> Option<&(dyn std::error::Error + 'static)> {
+                Some(&self.0)
+            }
+        }
+
+        let chain = display_chain(&Wrap(std::io::Error::other("boom")));
+        assert_eq!(chain, "wrapped: boom");
+    }
+}
