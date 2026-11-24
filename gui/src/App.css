@@ -221,8 +221,16 @@ body,
 
 .app-body {
   position: relative;
-  display: grid;
-  grid-template-columns: var(--rail-left) minmax(0, 1fr) var(--rail-right);
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Main row: left edge | editor | right edge (split handles are absolute). */
+.main-row {
+  position: relative;
+  display: flex;
   flex: 1;
   min-height: 0;
 }
@@ -268,6 +276,349 @@ body,
   background: var(--lamp);
 }
 
+/* Vertical splitter for bottom-edge tool stacks (side-by-side windows). */
+.split-v.stack-inline {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto !important;
+  right: auto !important;
+  flex: 0 0 7px;
+  width: 7px;
+  height: auto;
+  cursor: col-resize;
+}
+
+.split-v.stack-inline::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--line);
+  transition: background-color 120ms ease;
+}
+
+.split-v.stack-inline:hover::before,
+.split-v.stack-inline:active::before {
+  background: var(--lamp);
+}
+
+.split-v.stack-inline:hover,
+.split-v.stack-inline:active {
+  background: transparent;
+}
+
+/* ================= tool-window edges (IDEA-style docks) ================= */
+
+.edge {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.edge-left,
+.edge-right {
+  flex-direction: row;
+}
+
+.edge-bottom {
+  flex-direction: column;
+}
+
+/* Stack of tool windows + chrome; sits between the editor and the stripe. */
+.edge-stack {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+
+.edge-right {
+  /* 1px editor|edge divider drawn outside the layout so the stack
+     keeps its exact --rail-right content width (probes measure children). */
+  position: relative;
+}
+
+.edge-right::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.edge-right .edge-stack {
+  flex: 0 0 auto;
+  width: var(--rail-right);
+}
+
+.edge-bottom .edge-stack {
+  flex-direction: row;
+}
+
+/* One zone of an edge: holds a stack of tool windows + splitters.
+   Sizing comes from inline flex (zoneStyle in App.tsx). */
+.tool-zone {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.edge-bottom .tool-zone {
+  flex-direction: row;
+}
+
+/* ---- icon stripe (26px, outside --rail-left/--rail-right) ---- */
+
+.stripe {
+  display: flex;
+  flex: 0 0 auto;
+  background: var(--ink);
+  gap: 4px;
+  padding: 6px 0;
+  align-items: center;
+  flex-direction: column;
+}
+
+/* Zone-grouped buttons: first zone at the stripe's start, second at the
+   far end, empty space between (IDEA: icons follow their dock area). */
+.stripe-group {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: inherit;
+  gap: inherit;
+  align-items: center;
+}
+
+.stripe-spacer {
+  flex: 1 1 auto;
+}
+
+.stripe-left {
+  width: 26px;
+  border-right: 1px solid var(--line);
+}
+
+.stripe-right {
+  width: 26px;
+  border-left: 1px solid var(--line);
+}
+
+.stripe-bottom {
+  height: 26px;
+  flex-direction: row;
+  padding: 0 6px;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+}
+
+.stripe-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.stripe-btn:hover {
+  color: var(--muted);
+  background: var(--raised);
+}
+
+.stripe-btn.active {
+  color: var(--lamp);
+  background: var(--raised);
+}
+
+.stripe-btn.active::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  background: var(--lamp);
+}
+
+.stripe-bottom .stripe-btn.active::after {
+  bottom: 2px;
+}
+
+/* ---- tool window: draggable header + content slot ---- */
+
+.tool-window {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tool-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 26px;
+  padding: 0 4px 0 8px;
+  cursor: grab;
+  user-select: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tool-header:active {
+  cursor: grabbing;
+}
+
+.tool-grip {
+  display: inline-flex;
+  color: var(--faint);
+  flex: 0 0 auto;
+}
+
+.tool-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  user-select: none;
+}
+
+.tool-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.tool-menu-btn:hover {
+  color: var(--lamp);
+  background: var(--raised);
+}
+
+.tool-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Mantine Menu overrides via classNames API (never .mantine-* here). */
+.tool-menu {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px;
+  min-width: 160px;
+}
+
+.tool-menu-item {
+  font-size: 12px;
+  color: var(--text);
+  border-radius: 4px;
+}
+
+.tool-menu-item[data-hovered],
+.tool-menu-item:hover {
+  background: color-mix(in srgb, var(--lamp) 14%, transparent);
+  color: var(--text);
+}
+
+.tool-menu-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 4px 8px 2px;
+}
+
+.tool-menu-divider {
+  border-color: var(--line);
+  margin: 4px 0;
+}
+
+/* ---- header drag: drop zones + ghost chip ---- */
+
+.move-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.drop-zone {
+  position: absolute;
+  background: color-mix(in srgb, var(--lamp) 6%, transparent);
+  outline: 1px dashed color-mix(in srgb, var(--lamp) 45%, transparent);
+  outline-offset: -4px;
+}
+
+.drop-zone.hot {
+  background: color-mix(in srgb, var(--lamp) 18%, transparent);
+  outline-style: solid;
+}
+
+.move-ghost {
+  position: fixed;
+  z-index: 70;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  color: var(--text);
+  font-size: 11px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
+  transform: translate(12px, 12px);
+}
+
+body.moving-tool {
+  user-select: none;
+}
+
+body.moving-tool,
+body.moving-tool * {
+  cursor: grabbing !important;
+}
+
 /* Cursor + selection lock while a drag is in flight. */
 body.splitting {
   user-select: none;
@@ -301,6 +652,8 @@ body.splitting-row * {
   border-right: 1px solid var(--line);
   display: flex;
   flex-direction: column;
+  flex: 0 0 auto;
+  width: var(--rail-left);
   min-height: 0;
   min-width: 0;
 }
@@ -315,12 +668,8 @@ body.splitting-row * {
 .panel-label-row {
   display: flex;
   align-items: center;
-  justify-content: space-between;
+  justify-content: flex-end;
   padding-right: 8px;
-}
-
-.panel-label-row .panel-label {
-  padding-bottom: 4px;
 }
 
 .panel-actions {
@@ -487,11 +836,10 @@ body.splitting-row * {
 
 .request-rail {
   /* Bottom section of the left rail: requests of the open file.
-     Natural height (content-capped) until the split handle drags an
-     explicit `--bottom-h` onto `.left-rail`. */
-  flex: 0 0 auto;
-  height: var(--bottom-h, auto);
-  max-height: var(--bottom-max, 42%);
+     Height comes from the ToolWindow stack flex (explicit share or
+     natural content cap) — no own sizing here. */
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
   background: transparent;
 }
@@ -628,6 +976,7 @@ body.splitting-row * {
 }
 
 .editor-pane {
+  flex: 1 1 0;
   min-width: 0;
   min-height: 0;
   display: flex;
@@ -1375,24 +1724,6 @@ body.splitting-row * {
   color: var(--text);
 }
 
-.tab-add {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 34px;
-  border: none;
-  border-right: 1px solid var(--line);
-  background: transparent;
-  color: var(--muted);
-  font-size: 14px;
-  cursor: pointer;
-}
-
-.tab-add:hover {
-  background: var(--raised-2);
-  color: var(--lamp);
-}
-
 .editor-pane .monaco-root {
   flex: 1;
   min-height: 0;
@@ -1490,10 +1821,10 @@ body.splitting-row * {
 /* ================= response rail ================= */
 
 .response-rail {
-  background: var(--panel);
-  border-left: 1px solid var(--line);
+  background: transparent;
   display: flex;
   flex-direction: column;
+  flex: 1 1 auto;
   min-height: 0;
   min-width: 0;
 }

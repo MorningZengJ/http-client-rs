@@ -1,6 +1,7 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import { IconFileCode, IconSparkles } from "@tabler/icons-react";
 import { activeTab, useStore } from "../store";
+import { useLayout } from "../layout";
 import { formatBytes } from "../format";
 import type { ExecResponse, RunResult } from "../types";
 
@@ -148,15 +149,20 @@ export function ResponsePanel() {
   const tab = useStore(activeTab);
   const running = useStore((s) => s.running);
   const results = tab?.results ?? [];
-  const [view, setView] = useState<RespView>("body");
+  // Tab choice lives in the layout store so an edge move (remount)
+  // doesn't reset the view.
+  const view = useLayout((s) => s.respView);
+  const setView = useLayout((s) => s.setRespView);
 
   // A fresh batch of results returns to Response (probe/user habit:
-  // the status readout is what you want to see after a run).
-  const hadResults = useRef(false);
+  // the status readout is what you want to see after a run). Seeded
+  // with the current count so mounting over existing results is not
+  // mistaken for a fresh batch.
+  const hadResults = useRef(results.length > 0);
   useEffect(() => {
     if (results.length > 0 && !hadResults.current) setView("body");
     hadResults.current = results.length > 0;
-  }, [results.length]);
+  }, [results.length, setView]);
 
   return (
     <aside className="response-rail">

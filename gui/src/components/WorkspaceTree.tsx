@@ -15,6 +15,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { useStore } from "../store";
+import { useLayout } from "../layout";
 import { NewFileDialog } from "./NewFileDialog";
 import type { WorkspaceNode } from "../types";
 
@@ -138,24 +139,18 @@ export function WorkspaceTree() {
   const openFilePicker = useStore((s) => s.openFilePicker);
   const rescan = useStore((s) => s.rescanWorkspace);
 
-  const [expanded, setExpanded] = useState<Set<string>>(() => new Set(roots));
+  // Expansion lives in the layout store so moving the window between
+  // edges (remount) doesn't collapse the tree.
+  const expanded = useLayout((s) => s.treeExpanded);
+  const toggleTreeExpanded = useLayout((s) => s.toggleTreeExpanded);
+  const expandRoots = useLayout((s) => s.expandRoots);
 
   // Mount roots expanded whenever the root set changes.
   useEffect(() => {
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      for (const root of roots) next.add(root);
-      return next;
-    });
-  }, [roots]);
+    expandRoots(roots);
+  }, [roots, expandRoots]);
 
-  const toggle = (path: string) =>
-    setExpanded((prev) => {
-      const next = new Set(prev);
-      if (next.has(path)) next.delete(path);
-      else next.add(path);
-      return next;
-    });
+  const toggle = toggleTreeExpanded;
 
   const hasRoots = roots.length > 0;
   const fileCount = useMemo(() => countFiles(workspace), [workspace]);
@@ -163,7 +158,6 @@ export function WorkspaceTree() {
   return (
     <section className="workspace-panel">
       <div className="panel-label-row">
-        <span className="panel-label">Workspace</span>
         <div className="panel-actions">
           <button
             type="button"

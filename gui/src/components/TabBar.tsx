@@ -1,15 +1,11 @@
-import { useState } from "react";
 import { ScrollArea, Tooltip } from "@mantine/core";
-import { IconPlus, IconX } from "@tabler/icons-react";
+import { IconX } from "@tabler/icons-react";
 import { useStore } from "../store";
-import { parentDir } from "../path";
-import { NewFileDialog } from "./NewFileDialog";
 
 /**
  * IDEA-style editor tab strip: click to activate, × to close (with an
  * unsaved-changes prompt handled by the store), middle-click to close.
- * The trailing + creates a file next to the active tab (or in the
- * first mounted root when no tab is open).
+ * File creation lives in the workspace tree (hover a folder → ＋).
  */
 export function TabBar() {
   const tabs = useStore((s) => s.tabs);
@@ -17,14 +13,8 @@ export function TabBar() {
   const workspaceRoots = useStore((s) => s.workspaceRoots);
   const activateTab = useStore((s) => s.activateTab);
   const closeTab = useStore((s) => s.closeTab);
-  const [newOpen, setNewOpen] = useState(false);
 
   if (tabs.length === 0 && workspaceRoots.length === 0) return null;
-
-  // Default folder for the + dialog: beside the active file, else the
-  // first mounted root (so the button works even with no tab open).
-  const dir = (activePath ? parentDir(activePath) : "") || workspaceRoots[0] || "";
-  const dirName = dir ? (dir.split(/[\\/]/).pop() ?? dir) : "";
 
   return (
     <div className="tab-bar" role="tablist" aria-label="Open files">
@@ -89,26 +79,6 @@ export function TabBar() {
           })}
         </div>
       </ScrollArea.Autosize>
-      {dir && (
-        <>
-          <button
-            type="button"
-            className="tab-add"
-            title="New file"
-            aria-label="New file"
-            onClick={() => setNewOpen(true)}
-          >
-            <IconPlus size={16} />
-          </button>
-          <NewFileDialog
-            dir={dir}
-            dirName={dirName}
-            kind="http"
-            opened={newOpen}
-            onClose={() => setNewOpen(false)}
-          />
-        </>
-      )}
     </div>
   );
 }

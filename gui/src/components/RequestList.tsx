@@ -9,8 +9,6 @@ export function RequestList() {
 
   return (
     <aside className="request-rail">
-      <div className="panel-label">Requests</div>
-
       {!tab && (
         <div className="rail-empty">
           Open a <strong>.http</strong> file to see its requests here.

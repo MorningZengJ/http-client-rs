@@ -1,4 +1,9 @@
-import { useEffect, useRef, useState, type CSSProperties, type PointerEvent as ReactPointerEvent } from "react";
+import {
+  Fragment,
+  useEffect,
+  type CSSProperties,
+  type ReactElement,
+} from "react";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
@@ -6,49 +11,142 @@ import { ResponsePanel } from "./components/ResponsePanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
+import { ToolStripe } from "./components/ToolStripe";
+import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
 import { isMockRequested, mockState } from "./mock";
+import {
+  BOTTOM_DEFAULT,
+  EDGE_ZONES,
+  STRIPE_W,
+  TOOLS,
+  ZONES,
+  ZONE_EDGE,
+  edgeTools,
+  useLayout,
+  type EdgeId,
+  type ToolId,
+  type ZoneId,
+} from "./layout";
+import { startResize } from "./layoutDrag";
 import "./App.css";
 
-/** Pane split sizes: persisted per user, defaults mirror App.css. */
-const SPLIT_KEYS = {
-  left: "httpc.splitLeft",
-  right: "httpc.splitRight",
-  bottom: "httpc.splitBottom",
-} as const;
-const SPLIT_DEFAULTS = { left: 248, right: 416 };
-/** Keep the editor usable no matter how hard the rails are dragged. */
-const EDITOR_MIN = 360;
-const clamp = (v: number, min: number, max: number) =>
-  Math.min(Math.max(v, min), Math.max(min, max));
+const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
+  workspace: () => <WorkspaceTree />,
+  requests: () => <RequestList />,
+  response: () => <ResponsePanel />,
+};
 
-interface Splits {
-  left: number;
-  right: number;
-  /** Requests-section height; `null` = natural (content-driven) sizing. */
-  bottom: number | null;
+/** Visible tools on a zone, in stack order. */
+function visibleIn(
+  zones: Record<ZoneId, ToolId[]>,
+  visible: Record<ToolId, boolean>,
+  zone: ZoneId,
+): ToolId[] {
+  return zones[zone].filter((id) => visible[id]);
 }
 
-function readSplits(): Splits {
-  const read = (key: string): number | null => {
-    const value = Number(localStorage.getItem(key));
-    return Number.isFinite(value) && value > 0 ? value : null;
-  };
-  const vw = window.innerWidth;
-  let right = read(SPLIT_KEYS.right) ?? SPLIT_DEFAULTS.right;
-  let left = read(SPLIT_KEYS.left) ?? SPLIT_DEFAULTS.left;
-  // Stored sizes come from older window dimensions — re-clamp so the
-  // editor always keeps its minimum width on restore.
-  right = clamp(right, 260, vw - SPLIT_DEFAULTS.left - EDITOR_MIN);
-  left = clamp(left, 200, vw - right - EDITOR_MIN);
-  return { left, right, bottom: read(SPLIT_KEYS.bottom) };
+/** Does any zone of this edge have a visible tool? */
+function edgeHasVisible(
+  zones: Record<ZoneId, ToolId[]>,
+  visible: Record<ToolId, boolean>,
+  edge: EdgeId,
+): boolean {
+  return EDGE_ZONES[edge].some((z) => visibleIn(zones, visible, z).length > 0);
+}
+
+/** Inline flex share for one tool window inside its zone stack. */
+function toolStyle(
+  horizontal: boolean,
+  index: number,
+  id: ToolId,
+  stackSize: Partial<Record<ToolId, number>>,
+): CSSProperties {
+  if (horizontal) {
+    if (index === 0) return { flex: "1 1 auto", minWidth: 0 };
+    const explicit = stackSize[id];
+    if (explicit != null) return { flex: `0 0 ${explicit}px`, minWidth: 0 };
+    return { flex: "1 1 0", minWidth: 0 };
+  }
+  if (index === 0) return { flex: "1 1 auto", minHeight: 0 };
+  const explicit = stackSize[id];
+  if (explicit != null) return { flex: `0 0 ${explicit}px`, minHeight: 0 };
+  return { flex: "0 1 auto", minHeight: 0 };
+}
+
+/** Inline flex share for one zone inside its edge. */
+function zoneStyle(
+  edge: EdgeId,
+  zone: ZoneId,
+  bothVisible: boolean,
+  zoneSize: { left: number | null; right: number | null; bottom: number | null },
+): CSSProperties {
+  const horizontal = edge === "bottom";
+  if (!bothVisible) {
+    return horizontal
+      ? { flex: "1 1 auto", minWidth: 0 }
+      : { flex: "1 1 auto", minHeight: 0 };
+  }
+  const second = EDGE_ZONES[edge][1];
+  if (zone === second) {
+    const explicit = zoneSize[edge];
+    if (explicit != null) {
+      return horizontal
+        ? { flex: `0 0 ${explicit}px`, minWidth: 0 }
+        : { flex: `0 0 ${explicit}px`, minHeight: 0 };
+    }
+    // Natural: vertical edges cap the lower zone at 42% (legacy request
+    // rail); the bottom edge splits evenly.
+    return horizontal
+      ? { flex: "1 1 0", minWidth: 0 }
+      : { flex: "0 1 auto", maxHeight: "42%", minHeight: 0 };
+  }
+  // First zone: absorb slack (vertical) or share equally (bottom natural).
+  if (horizontal && zoneSize[edge] == null) {
+    return { flex: "1 1 0", minWidth: 0 };
+  }
+  return horizontal
+    ? { flex: "1 1 auto", minWidth: 0 }
+    : { flex: "1 1 auto", minHeight: 0 };
+}
+
+/** Highlighted dock blocks + ghost chip while a header/icon drag is live. */
+function MoveOverlay() {
+  const drag = useLayout((s) => s.drag);
+  if (!drag) return null;
+  const meta = TOOLS[drag.id];
+  const Icon = meta.icon;
+  return (
+    <>
+      <div className="move-overlay" aria-hidden>
+        {drag.rects &&
+          ZONES.map((zone) => {
+            const r = drag.rects![zone];
+            return (
+              <div
+                key={zone}
+                data-zone={zone}
+                className={drag.zone === zone ? "drop-zone hot" : "drop-zone"}
+                style={{ left: r.x, top: r.y, width: r.w, height: r.h }}
+              />
+            );
+          })}
+      </div>
+      <div className="move-ghost" style={{ left: drag.x, top: drag.y }}>
+        <Icon size={14} />
+        {meta.title}
+      </div>
+    </>
+  );
 }
 
 function App() {
   const settingsOpen = useStore((s) => s.settingsOpen);
-  const [splits, setSplits] = useState<Splits>(readSplits);
-  const appRef = useRef<HTMLDivElement>(null);
-  const railRef = useRef<HTMLDivElement>(null);
+  const zones = useLayout((s) => s.zones);
+  const visible = useLayout((s) => s.visible);
+  const edgeSize = useLayout((s) => s.edgeSize);
+  const zoneSize = useLayout((s) => s.zoneSize);
+  const stackSize = useLayout((s) => s.stackSize);
 
   useEffect(() => {
     if (isMockRequested()) {
@@ -58,136 +156,206 @@ function App() {
     }
   }, []);
 
-  /**
-   * Pointer-captured drag on a split handle: the handle keeps the
-   * pointer even over the editor, values update live through CSS vars,
-   * and the result is persisted on release (double-click resets).
-   */
-  const startDrag = (
-    kind: "left" | "right" | "bottom",
-    event: ReactPointerEvent<HTMLDivElement>,
-  ) => {
-    if (event.button !== 0) return;
-    event.preventDefault();
-    const handle = event.currentTarget;
-    handle.setPointerCapture(event.pointerId);
-
-    const body = appRef.current;
-    const rail = railRef.current;
-    if (!body || !rail) return;
-    const bodyWidth = body.clientWidth;
-    const railHeight = rail.clientHeight;
-    const x0 = event.clientX;
-    const y0 = event.clientY;
-
-    const naturalBottom =
-      rail.querySelector<HTMLElement>(".request-rail")?.getBoundingClientRect()
-        .height ?? 160;
-    // Value at pointer-down: every move is measured from this, not
-    // from the previous frame (avoids accumulating the delta twice).
-    const startValue =
-      kind === "left"
-        ? splits.left
-        : kind === "right"
-          ? splits.right
-          : (splits.bottom ?? naturalBottom);
-    let latest = startValue;
-    let moved = false;
-
-    const onMove = (ev: PointerEvent) => {
-      moved = true;
-      if (kind === "left") {
-        latest = clamp(
-          startValue + (ev.clientX - x0),
-          200,
-          bodyWidth - splits.right - EDITOR_MIN,
-        );
-        setSplits((s) => ({ ...s, left: latest }));
-      } else if (kind === "right") {
-        latest = clamp(
-          startValue - (ev.clientX - x0),
-          260,
-          bodyWidth - splits.left - EDITOR_MIN,
-        );
-        setSplits((s) => ({ ...s, right: latest }));
-      } else {
-        latest = clamp(startValue + (ev.clientY - y0), 100, railHeight - 140);
-        setSplits((s) => ({ ...s, bottom: latest }));
-      }
+  // Alt+1/2/3 toggle Workspace/Requests/Response (IDEA convention).
+  // Capture phase so it wins over Monaco; skipped while settings are
+  // open so the shortcut recorder can claim the keystroke instead.
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
+      const idx = (
+        { Digit1: "workspace", Digit2: "requests", Digit3: "response" } as const
+      )[e.code as "Digit1" | "Digit2" | "Digit3"];
+      if (!idx) return;
+      if (useStore.getState().settingsOpen) return;
+      e.preventDefault();
+      useLayout.getState().toggleTool(idx);
     };
-    const finish = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", finish);
-      document.body.classList.remove("splitting", "splitting-col", "splitting-row");
-      if (moved) {
-        localStorage.setItem(SPLIT_KEYS[kind], String(Math.round(latest)));
-      }
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", finish);
-    document.body.classList.add(
-      "splitting",
-      kind === "bottom" ? "splitting-row" : "splitting-col",
-    );
-  };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
+  }, []);
 
-  const resetSplit = (kind: "left" | "right" | "bottom") => {
-    localStorage.removeItem(SPLIT_KEYS[kind]);
-    setSplits((s) =>
-      kind === "bottom"
-        ? { ...s, bottom: null }
-        : { ...s, [kind]: SPLIT_DEFAULTS[kind] },
-    );
-  };
+  // Window resizes re-negotiate edge widths so the editor keeps its min.
+  useEffect(() => {
+    const onResize = () => useLayout.getState().reclamp();
+    window.addEventListener("resize", onResize);
+    return () => window.removeEventListener("resize", onResize);
+  }, []);
 
   const appStyle = {
-    "--rail-left": `${splits.left}px`,
-    "--rail-right": `${splits.right}px`,
+    "--rail-left": `${edgeSize.left}px`,
+    "--rail-right": `${edgeSize.right}px`,
   } as CSSProperties;
-  const railStyle = (
-    splits.bottom == null ? {} : {
-      "--bottom-h": `${splits.bottom}px`,
-      "--bottom-max": "none",
-    }
-  ) as CSSProperties;
+
+  /** One zone: wrapper + tool windows + intra-zone stack splitters. */
+  const renderZone = (zone: ZoneId) => {
+    const tools = visibleIn(zones, visible, zone);
+    if (tools.length === 0) return null;
+    const edge = ZONE_EDGE[zone];
+    const horizontal = edge === "bottom";
+    const bothVisible = edgeHasVisible(zones, visible, edge);
+    const Panel = (id: ToolId) => {
+      const Render = PANEL_BY_TOOL[id];
+      return <Render />;
+    };
+    return (
+      <div
+        className="tool-zone"
+        data-zone={zone}
+        style={zoneStyle(edge, zone, bothVisible, zoneSize)}
+      >
+        {tools.map((id, i) => (
+          <Fragment key={id}>
+            {i > 0 && (
+              <div
+                className={horizontal ? "split-v stack-inline" : "split-h"}
+                data-split="stack"
+                role="separator"
+                aria-orientation={horizontal ? "vertical" : "horizontal"}
+                title={
+                  horizontal
+                    ? "拖动调整面板宽度（双击复位）"
+                    : "拖动调整面板高度（双击复位）"
+                }
+                onPointerDown={(e) =>
+                  startResize({ kind: "stack", zone, tool: id }, e)
+                }
+                onDoubleClick={() => useLayout.getState().clearStackSize(id)}
+              />
+            )}
+            <ToolWindow
+              id={id}
+              zone={zone}
+              style={toolStyle(horizontal, i, id, stackSize)}
+            >
+              {Panel(id)}
+            </ToolWindow>
+          </Fragment>
+        ))}
+      </div>
+    );
+  };
+
+  /** The zone splitter between an edge's two zones (both must be visible). */
+  const renderZoneSplit = (edge: EdgeId) => {
+    const [first, second] = EDGE_ZONES[edge];
+    const bothVisible =
+      visibleIn(zones, visible, first).length > 0 &&
+      visibleIn(zones, visible, second).length > 0;
+    if (!bothVisible) return null;
+    const horizontal = edge === "bottom";
+    return (
+      <div
+        className={horizontal ? "split-v stack-inline" : "split-h"}
+        data-split="zone"
+        role="separator"
+        aria-orientation={horizontal ? "vertical" : "horizontal"}
+        title={
+          horizontal
+            ? "拖动调整左右区间隔（双击复位）"
+            : "拖动调整上下区间隔（双击复位）"
+        }
+        onPointerDown={(e) => startResize({ kind: "zone", edge }, e)}
+        onDoubleClick={() => useLayout.getState().clearZoneSize(edge)}
+      />
+    );
+  };
+
+  const leftAssigned = edgeTools({ zones }, "left").length > 0;
+  const rightAssigned = edgeTools({ zones }, "right").length > 0;
+  const bottomAssigned = edgeTools({ zones }, "bottom").length > 0;
+  const leftVisible = edgeHasVisible(zones, visible, "left");
+  const rightVisible = edgeHasVisible(zones, visible, "right");
+  const bottomVisible = edgeHasVisible(zones, visible, "bottom");
 
   return (
     <div className="app">
-      <div className="app-body" ref={appRef} style={appStyle}>
-        <div className="left-rail" ref={railRef} style={railStyle}>
-          <WorkspaceTree />
+      <div className="app-body" style={appStyle}>
+        <div className="main-row">
+          {leftAssigned && (
+            <div className="edge edge-left">
+              <ToolStripe edge="left" />
+              {leftVisible && (
+                <div className="left-rail">
+                  {renderZone("leftTop")}
+                  {renderZoneSplit("left")}
+                  {renderZone("leftBottom")}
+                </div>
+              )}
+            </div>
+          )}
+          {leftVisible && (
+            <div
+              className="split-v"
+              data-split="left"
+              role="separator"
+              aria-orientation="vertical"
+              style={{ left: STRIPE_W + edgeSize.left - 3 }}
+              title="拖动调整左栏宽度（双击复位）"
+              onPointerDown={(e) => startResize("left", e)}
+              onDoubleClick={() => useLayout.getState().resetEdge("left")}
+            />
+          )}
+
+          <EditorPane />
+
+          {rightVisible && (
+            <div
+              className="split-v"
+              data-split="right"
+              role="separator"
+              aria-orientation="vertical"
+              style={{ right: STRIPE_W + edgeSize.right - 3 }}
+              title="拖动调整右栏宽度（双击复位）"
+              onPointerDown={(e) => startResize("right", e)}
+              onDoubleClick={() => useLayout.getState().resetEdge("right")}
+            />
+          )}
+          {rightAssigned && (
+            <div className="edge edge-right">
+              {rightVisible && (
+                <div className="edge-stack">
+                  {renderZone("rightTop")}
+                  {renderZoneSplit("right")}
+                  {renderZone("rightBottom")}
+                </div>
+              )}
+              <ToolStripe edge="right" />
+            </div>
+          )}
+        </div>
+
+        {bottomVisible && (
           <div
             className="split-h"
+            data-split="bottom"
             role="separator"
             aria-orientation="horizontal"
-            title="拖动调整工作区/请求列表高度（双击复位）"
-            onPointerDown={(e) => startDrag("bottom", e)}
-            onDoubleClick={() => resetSplit("bottom")}
+            title="拖动调整底部面板高度（双击复位）"
+            onPointerDown={(e) => startResize("bottom", e)}
+            onDoubleClick={() => useLayout.getState().resetEdge("bottom")}
           />
-          <RequestList />
-        </div>
-        <EditorPane />
-        <ResponsePanel />
-        <div
-          className="split-v"
-          role="separator"
-          aria-orientation="vertical"
-          style={{ left: splits.left - 3 }}
-          title="拖动调整左栏宽度（双击复位）"
-          onPointerDown={(e) => startDrag("left", e)}
-          onDoubleClick={() => resetSplit("left")}
-        />
-        <div
-          className="split-v"
-          role="separator"
-          aria-orientation="vertical"
-          style={{ right: splits.right - 3 }}
-          title="拖动调整右栏宽度（双击复位）"
-          onPointerDown={(e) => startDrag("right", e)}
-          onDoubleClick={() => resetSplit("right")}
-        />
+        )}
+        {bottomAssigned && (
+          <div
+            className="edge edge-bottom"
+            style={
+              bottomVisible
+                ? { height: edgeSize.bottom ?? BOTTOM_DEFAULT }
+                : undefined
+            }
+          >
+            {bottomVisible && (
+              <div className="edge-stack">
+                {renderZone("bottomLeft")}
+                {renderZoneSplit("bottom")}
+                {renderZone("bottomRight")}
+              </div>
+            )}
+            <ToolStripe edge="bottom" />
+          </div>
+        )}
+
+        <MoveOverlay />
       </div>
       <StatusBar />
       {/* Keyed by open-state: a crashed dialog resets on next open
