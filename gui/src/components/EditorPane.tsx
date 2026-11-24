@@ -1,10 +1,8 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useRef } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { Alert, Text } from "@mantine/core";
-import { IconCode } from "@tabler/icons-react";
 import { activeTab, useStore } from "../store";
 import { api } from "../api";
-import { formatBytes } from "../format";
 import { TabBar } from "./TabBar";
 import { EditorToolbar } from "./EditorToolbar";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
@@ -33,8 +31,6 @@ export function EditorPane() {
   const selectedIndex = tab?.selectedIndex ?? null;
   const requests = tab?.requests ?? [];
   const diagnostics = tab?.diagnostics ?? [];
-  // Status-row cursor readout (Ln/Col), fed by Monaco events.
-  const [cursor, setCursor] = useState({ line: 1, column: 1 });
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   // Decoration IDs keyed by model URI. A shared decorations collection
@@ -252,6 +248,18 @@ export function EditorPane() {
     editor.setPosition({ lineNumber: fromLine, column: 1 });
   };
 
+  // The status bar's 格式化 button drives `formatBuffer` above; the
+  // registered closure reads the latest render through a ref so it
+  // never goes stale (and unregisters with the pane).
+  const formatRef = useRef(formatBuffer);
+  useEffect(() => {
+    formatRef.current = formatBuffer;
+  });
+  useEffect(() => {
+    useStore.getState().registerFormatter(() => formatRef.current());
+    return () => useStore.getState().registerFormatter(null);
+  }, []);
+
   const onMount: OnMount = (editor) => {
     editorRef.current = editor;
     registerHttpLanguage();
@@ -293,11 +301,11 @@ export function EditorPane() {
       void useStore.getState().save();
     });
 
-    // Status-row Ln/Col: cursor moves plus model swaps (tab switches
+    // Status-bar Ln/Col: cursor moves plus model swaps (tab switches
     // don't reliably fire a cursor event on their own).
     const syncCursor = () => {
       const pos = editor.getPosition();
-      if (pos) setCursor({ line: pos.lineNumber, column: pos.column });
+      if (pos) useStore.getState().setCursor(pos.lineNumber, pos.column);
     };
     editor.onDidChangeCursorPosition(syncCursor);
     editor.onDidChangeModel(syncCursor);
@@ -433,19 +441,6 @@ export function EditorPane() {
           }}
           loading={<div className="editor-empty">Loading editor…</div>}
         />
-      </div>
-      <div className="editor-status">
-        <span className="lang-chip">{tab.kind === "http" ? "HTTP" : "JSON"}</span>
-        <span>
-          Ln {cursor.line}, Col {cursor.column}
-        </span>
-        <span>UTF-8</span>
-        <span>{formatBytes(new TextEncoder().encode(tab.content).length)}</span>
-        <span className="editor-status-spacer" />
-        <button type="button" className="editor-status-btn" onClick={formatBuffer}>
-          <IconCode size={14} />
-          格式化
-        </button>
       </div>
     </main>
   );

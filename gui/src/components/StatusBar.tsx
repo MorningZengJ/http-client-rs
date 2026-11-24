@@ -3,6 +3,7 @@ import { Select } from "@mantine/core";
 import {
   IconChevronDown,
   IconCircleFilled,
+  IconCode,
   IconGlobe,
   IconLoader2,
   IconSettings,
@@ -11,6 +12,7 @@ import {
 } from "@tabler/icons-react";
 import { activeTab, useStore } from "../store";
 import { api } from "../api";
+import { formatBytes } from "../format";
 
 /** Strip scheme + credentials from a proxy URL for display. */
 function prettyProxy(url: string): string {
@@ -20,7 +22,10 @@ function prettyProxy(url: string): string {
 /**
  * Bottom status bar: run state · environment (kept in lockstep with
  * the toolbar's Select — both bind to `tab.activeEnv`) · effective
- * proxy (click opens settings) · network state · settings gear.
+ * proxy (click opens settings on the 代理 page) · editor readout
+ * (language · Ln/Col · encoding · size · 格式化, left of Online) ·
+ * network state (click toggles simulated offline, which fails runs
+ * fast) · settings gear.
  */
 export function StatusBar() {
   const tab = useStore(activeTab);
@@ -28,6 +33,10 @@ export function StatusBar() {
   const error = useStore((s) => s.error);
   const settings = useStore((s) => s.settings);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
+  const offline = useStore((s) => s.offline);
+  const toggleOffline = useStore((s) => s.toggleOffline);
+  const cursor = useStore((s) => s.cursor);
+  const formatter = useStore((s) => s.formatter);
 
   const [online, setOnline] = useState(() => navigator.onLine);
   const [systemProxy, setSystemProxy] = useState<string | null>(null);
@@ -126,7 +135,7 @@ export function StatusBar() {
         type="button"
         className="st-seg st-seg-btn"
         title="打开代理设置"
-        onClick={() => useStore.getState().openSettings()}
+        onClick={() => useStore.getState().openSettings("proxy")}
       >
         <IconGlobe size={14} />
         <span>Proxy: {proxyLabel}</span>
@@ -135,8 +144,47 @@ export function StatusBar() {
 
       <span className="st-spacer" />
 
-      <span className="st-seg">
-        {online ? (
+      {/* Editor readout (was its own row under the buffer): language ·
+          cursor · encoding · size · 格式化, parked left of Online.
+          Hidden with no open tab. */}
+      {tab && (
+        <>
+          <span className="st-seg">
+            <span className="lang-chip">
+              {tab.kind === "http" ? "HTTP" : "JSON"}
+            </span>
+            <span>
+              Ln {cursor.line}, Col {cursor.column}
+            </span>
+            <span>UTF-8</span>
+            <span>{formatBytes(new TextEncoder().encode(tab.content).length)}</span>
+          </span>
+          <button
+            type="button"
+            className="st-seg st-seg-btn"
+            title="格式化当前请求体（JSON）"
+            onClick={() => formatter?.()}
+          >
+            <IconCode size={14} />
+            格式化
+          </button>
+        </>
+      )}
+
+      {/* Real network state OR the simulated offline toggle — either
+          one shows Offline; clicking flips the simulated flag. */}
+      <button
+        type="button"
+        className="st-seg st-seg-btn"
+        title={
+          offline
+            ? "已断网（点击恢复网络）"
+            : "点击断开网络（模拟离线，运行将失败）"
+        }
+        aria-label={offline ? "恢复网络" : "断开网络"}
+        onClick={toggleOffline}
+      >
+        {online && !offline ? (
           <>
             <IconWifi size={14} />
             Online
@@ -147,7 +195,7 @@ export function StatusBar() {
             Offline
           </>
         )}
-      </span>
+      </button>
 
       <button
         type="button"

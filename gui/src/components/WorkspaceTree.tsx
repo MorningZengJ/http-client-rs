@@ -119,6 +119,7 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
       style={{ paddingLeft: 8 + depth * 14 + 20 }}
       onClick={() => void openPath(node.path)}
       title={node.path}
+      data-path={node.path}
     >
       <span
         className={`tree-file-icon ${isJson ? "f-json" : isHttp ? "f-http" : "f-other"}`}
@@ -141,7 +142,7 @@ export function WorkspaceTree() {
 
   // Expansion lives in the layout store so moving the window between
   // edges (remount) doesn't collapse the tree.
-  const expanded = useLayout((s) => s.treeExpanded);
+  const layoutExpanded = useLayout((s) => s.treeExpanded);
   const toggleTreeExpanded = useLayout((s) => s.toggleTreeExpanded);
   const expandRoots = useLayout((s) => s.expandRoots);
 
@@ -149,6 +150,47 @@ export function WorkspaceTree() {
   useEffect(() => {
     expandRoots(roots);
   }, [roots, expandRoots]);
+
+  // The active tab's ancestor chain is ALWAYS expanded (derived, not
+  // written back), so switching tabs keeps the selected file visible
+  // even when the user collapsed that branch. Files outside the
+  // workspace roots contribute no ancestors → plain layout state.
+  const expanded = useMemo(() => {
+    if (!activePath) return layoutExpanded;
+    const target = activePath.replace(/\\/g, "/");
+    const forced = new Set<string>();
+    const walk = (nodes: WorkspaceNode[]) => {
+      for (const node of nodes) {
+        if (!node.is_dir) continue;
+        const dir = node.path.replace(/\\/g, "/");
+        if (target.startsWith(dir + "/")) {
+          forced.add(node.path);
+          walk(node.children ?? []);
+        }
+      }
+    };
+    walk(workspace);
+    if (forced.size === 0) return layoutExpanded;
+    const merged = new Set(layoutExpanded);
+    for (const path of forced) merged.add(path);
+    return merged;
+  }, [layoutExpanded, workspace, activePath]);
+
+  // Scroll the selected file into view after each open/tab switch —
+  // one frame later so the derived expansion above is already painted.
+  useEffect(() => {
+    if (!activePath) return;
+    const frame = requestAnimationFrame(() => {
+      const rows = document.querySelectorAll<HTMLElement>("[data-path]");
+      for (const row of rows) {
+        if (row.dataset.path === activePath) {
+          row.scrollIntoView({ block: "nearest" });
+          break;
+        }
+      }
+    });
+    return () => cancelAnimationFrame(frame);
+  }, [activePath, workspace]);
 
   const toggle = toggleTreeExpanded;
 

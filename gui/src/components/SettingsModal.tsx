@@ -79,7 +79,9 @@ export function SettingsModal() {
       });
       setSaveError(null);
       setSavedFlash(false);
-      setCategory("general");
+      // Entry point picks the page (status bar Proxy → 代理, gear → 通用);
+      // later sidebar clicks live in `category` until the next open.
+      setCategory(useStore.getState().settingsCategory);
     })();
   }, [opened]);
 

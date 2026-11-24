@@ -57,6 +57,19 @@ export interface AppState {
    * once applied.
    */
   pendingReveal: { path: string; line: number; column: number } | null;
+  /**
+   * Editor cursor (Ln/Col) for the status bar — fed by Monaco events
+   * in EditorPane; stale once no tab is open (the bar hides the
+   * segment then, so it is never displayed).
+   */
+  cursor: { line: number; column: number };
+  /**
+   * Formats the active buffer, registered by EditorPane for the
+   * status bar's 格式化 button; `null` while no pane is mounted.
+   */
+  formatter: (() => void) | null;
+  setCursor: (line: number, column: number) => void;
+  registerFormatter: (formatter: (() => void) | null) => void;
 
   /** Mounted workspace folders (absolute paths). */
   workspaceRoots: string[];
@@ -71,11 +84,24 @@ export interface AppState {
   settings: AppSettings | null;
   /** The settings dialog is open. */
   settingsOpen: boolean;
+  /**
+   * Category the settings dialog opens on — written by
+   * `openSettings(category)`, read once per open by SettingsModal
+   * (sidebar picks afterwards live in the dialog's local state).
+   */
+  settingsCategory: string;
+  /**
+   * Simulated offline (status bar toggle), session-only: runs fail
+   * fast until switched back; never persisted, restarts online.
+   */
+  offline: boolean;
   setSettings: (settings: AppSettings) => void;
   /** Persist + apply a skin immediately (appearance page, click-to-commit). */
   commitSkin: (skin: SkinKind) => Promise<void>;
-  openSettings: () => void;
+  openSettings: (category?: string) => void;
   closeSettings: () => void;
+  /** Flip the simulated offline flag that gates `runSelected`/`runAll`. */
+  toggleOffline: () => void;
 
   restoreSession: () => Promise<void>;
   /** Open `path` in a tab, or focus its tab when already open. */
@@ -268,9 +294,14 @@ export const useStore = create<AppState>((set, get) => {
     index?: number | null;
     all: boolean;
   }): Promise<void> {
-    const { running } = get();
+    const { running, offline } = get();
     const tab = activeTab(get());
     if (!tab || tab.kind !== "http" || running) return;
+    // Simulated offline (status bar): fail fast before any backend I/O.
+    if (offline) {
+      set({ error: "已断网：点击状态栏 Offline 可恢复网络", errorTitle: "Offline" });
+      return;
+    }
     const path = tab.path;
     set({ running: true, error: null, errorTitle: null });
     try {
@@ -315,10 +346,14 @@ export const useStore = create<AppState>((set, get) => {
     error: null,
     errorTitle: null,
     pendingReveal: null,
+    cursor: { line: 1, column: 1 },
+    formatter: null,
     workspaceRoots: [],
     workspace: [],
     settings: null,
     settingsOpen: false,
+    settingsCategory: "general",
+    offline: false,
 
     setSettings(settings) {
       set({ settings });
@@ -339,11 +374,14 @@ export const useStore = create<AppState>((set, get) => {
         set({ error: String(error), errorTitle: null });
       }
     },
-    openSettings() {
-      set({ settingsOpen: true });
+    openSettings(category = "general") {
+      set({ settingsOpen: true, settingsCategory: category });
     },
     closeSettings() {
       set({ settingsOpen: false });
+    },
+    toggleOffline() {
+      set({ offline: !get().offline });
     },
 
     async restoreSession() {
@@ -618,6 +656,14 @@ export const useStore = create<AppState>((set, get) => {
 
     setPendingReveal(target) {
       set({ pendingReveal: target });
+    },
+
+    setCursor(line, column) {
+      set({ cursor: { line, column } });
+    },
+
+    registerFormatter(formatter) {
+      set({ formatter });
     },
   };
 });
