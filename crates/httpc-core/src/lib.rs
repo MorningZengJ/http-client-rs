@@ -28,6 +28,7 @@ pub mod env;
 pub mod error;
 pub mod exec;
 pub mod faker;
+pub mod intercept;
 pub mod navigate;
 pub mod parser;
 pub mod session;
@@ -44,6 +45,12 @@ pub struct RunOptions {
     pub cli_vars: VarMap,
     /// Transport options.
     pub exec: ExecOptions,
+    /// Whether directory interceptors (`*.interceptor.js|ts`) run.
+    /// Defaults to [`intercept::InterceptorMode::Enabled`].
+    pub interceptors: intercept::InterceptorMode,
+    /// Disk cache root for interceptor online modules and TS output;
+    /// `None` keeps any caching in-memory only (CLI one-shots).
+    pub script_cache_dir: Option<PathBuf>,
 }
 
 /// A file written by a `>>` directive.
@@ -104,7 +111,8 @@ pub async fn run_str(
     let file = parser::parse_str(content, path)?;
     let request = file.select(name, index)?.clone();
     let mut chain = ChainState::load(&file.path, options)?;
-    let result = run_one(&file, &request, &chain, options).await?;
+    let interceptors = intercept::InterceptorSet::prepare(&file.path, options).await?;
+    let result = run_one(&file, &request, &chain, options, interceptors.as_ref()).await?;
     if !request.extract.is_empty() {
         chain.apply_extracts(&request, &result.response)?;
         chain.session.save(&file.path)?;
@@ -128,9 +136,11 @@ pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> Result<Vec
 pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> Result<Vec<RunResult>> {
     let file = parser::parse_str(content, path)?;
     let mut chain = ChainState::load(&file.path, options)?;
+    // One interceptor set (one QuickJS runtime) for the whole chain.
+    let interceptors = intercept::InterceptorSet::prepare(&file.path, options).await?;
     let mut results = Vec::with_capacity(file.requests.len());
     for request in &file.requests {
-        let result = run_one(&file, request, &chain, options).await?;
+        let result = run_one(&file, request, &chain, options, interceptors.as_ref()).await?;
         if !request.extract.is_empty() {
             chain.apply_extracts(request, &result.response)?;
             chain.session.save(&file.path)?;
@@ -218,10 +228,21 @@ async fn run_one(
     request: &HttpRequest,
     chain: &ChainState,
     options: &RunOptions,
+    interceptors: Option<&intercept::InterceptorSet>,
 ) -> Result<RunResult> {
     let vars = chain.vars_for(options);
-    let resolved = vars::substitute_request(request, &vars)?;
-    let response = exec::execute(&resolved, &options.exec).await?;
+    let mut resolved = vars::substitute_request(request, &vars)?;
+    // Interception: after variable substitution (hooks see the exact
+    // request that would go out) …
+    if let Some(interceptors) = interceptors {
+        resolved = interceptors.on_request(resolved).await?;
+    }
+    let mut response = exec::execute(&resolved, &options.exec).await?;
+    // … and after the response arrives, BEFORE `>>` saves and `>`
+    // extraction — script-shaped data feeds both.
+    if let Some(interceptors) = interceptors {
+        response = interceptors.on_response(&resolved, response).await?;
+    }
     let saved = save_targets(&resolved, &file.path, &response)?;
     Ok(RunResult {
         selected_environment: chain.environment.clone(),

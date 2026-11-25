@@ -73,6 +73,10 @@ struct RunArgs {
     /// Include response headers in the output
     #[arg(short = 'v', long)]
     verbose: bool,
+
+    /// Disable directory interceptors (*.interceptor.js/ts)
+    #[arg(long)]
+    no_interceptor: bool,
 }
 
 #[tokio::main]
@@ -154,6 +158,13 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
             // the three-mode proxy setting belongs to the GUI config.
             proxy: Default::default(),
         },
+        interceptors: if args.no_interceptor {
+            httpc_core::intercept::InterceptorMode::Disabled
+        } else {
+            httpc_core::intercept::InterceptorMode::Enabled
+        },
+        // One-shot CLI runs keep any module/TS cache in-memory only.
+        script_cache_dir: None,
     })
 }
 

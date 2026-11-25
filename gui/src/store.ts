@@ -18,8 +18,8 @@ const LS_ACTIVE = "httpc.activeTab";
 /** Pre-tabs key; read once as a migration fallback. */
 const LS_LAST_FILE = "httpc.lastFile";
 
-/** What kind of editor a tab gets: `.http` request buffers vs JSON config. */
-export type FileKind = "http" | "env";
+/** What kind of editor a tab gets: `.http` request buffers, JSON config, or directory interceptor scripts. */
+export type FileKind = "http" | "env" | "interceptor";
 
 /** One open editor tab with its own buffer and derived state. */
 export interface OpenTab {
@@ -109,13 +109,19 @@ export interface AppState {
   activateTab: (path: string) => void;
   /** Close a tab, prompting to save when it has unsaved changes. */
   closeTab: (path: string) => Promise<void>;
-  /** Create `dir/fileName` (IDEA-style name dialog) and open it in a tab.
-   *  Returns an error message for inline display, or null on success. */
+  /** Create `dir/fileName` and open it. The name may contain `/` (or
+   *  `\`) to create intermediate directories; the canonical extension
+   *  is appended to the final segment when missing. Returns an error
+   *  message for inline display, or null on success. */
   createNewFile: (
     kind: FileKind,
     dir: string,
     fileName: string,
   ) => Promise<string | null>;
+  /** Run-with's "New environment file…": create the default
+   *  `http-client.env.json` in `dir` and open it — no name prompt.
+   *  When the file already exists, just open it. */
+  newEnvironmentFile: (dir: string) => Promise<void>;
   /** System file picker for opening a `.http`/`.rest` file directly. */
   openFilePicker: () => Promise<void>;
   addFolder: () => Promise<void>;
@@ -163,8 +169,64 @@ function isHttpPath(path: string): boolean {
   return lower.endsWith(".http") || lower.endsWith(".rest");
 }
 
+/** `auth.interceptor.js|ts` — directory interceptor scripts. */
+function isInterceptorPath(path: string): boolean {
+  const lower = basename(path).toLowerCase();
+  return lower.endsWith(".interceptor.js") || lower.endsWith(".interceptor.ts");
+}
+
+/** Append the canonical extension for a kind; interceptors normalize
+ *  `auth` → `auth.interceptor.js`, `auth.ts` → `auth.interceptor.ts`,
+ *  and pass `auth.interceptor.ts` through untouched. */
+function normalizeNewFileName(kind: FileKind, name: string): string {
+  if (kind === "http") {
+    return /\.(http|rest)$/i.test(name) ? name : `${name}.http`;
+  }
+  if (kind === "env") {
+    return /\.json$/i.test(name) ? name : `${name}.json`;
+  }
+  if (/\.interceptor\.(js|ts)$/i.test(name)) return name;
+  const scripted = name.match(/^(.*)\.(js|ts)$/i);
+  if (scripted) {
+    return `${scripted[1]}.interceptor.${scripted[2].toLowerCase()}`;
+  }
+  return `${name}.interceptor.js`;
+}
+
 const HTTP_TEMPLATE = "### New request\nGET https://example.com\n\n";
 const ENV_TEMPLATE = '{\n  "dev": {\n    "host": "https://example.com"\n  }\n}\n';
+/**
+ * Interceptor stub: working pass-through hooks plus commented examples
+ * for every supported import style (Deno-style locals, https, npm:).
+ * Valid as both JS and TS.
+ */
+const INTERCEPTOR_TEMPLATE = `// 目录拦截器：本文件对同目录下所有 .http 生效（仅同目录，不向上查找）。
+// 执行顺序由 order() 返回值升序决定（缺省 0，平局按文件名）。
+// 任一钩子抛异常或超时（5s）会阻断本次请求，并显示文件名与 JS 堆栈。
+//
+// 导入（Deno 风格，按需取消注释）：
+// import { helper } from "./helper.ts";                 // 本地 TS/JS（自动剥离类型）
+// import { fmt } from "../lib/format.js";               // 上级目录的本地 JS
+// import * as remote from "https://example.com/mod.js"; // 在线 JS（磁盘缓存，每天自动清一次）
+// import { z } from "npm:zod";                          // 经 esm.sh CDN 解析；裸包名不支持
+// 钩子内可用全局异步 fetch(url, { method, headers, body })。
+
+/** 执行顺序：数值越小越先执行；缺省 0；可 async。 */
+// export function order() { return 10; }
+
+/** 发送前拦截：原地修改 request，或返回替换对象（name/method/url/headers/body）；可 async。 */
+export function onRequest(request) {
+  // request.headers.Authorization = "Bearer <token>";
+  // if (!request.url.startsWith("https://")) throw new Error("仅允许 https");
+  return request;
+}
+
+/** 收到响应后执行（先于 >> 保存与 > 提取）；可 async。 */
+export function onResponse(response, request) {
+  // if (response.status === 401) throw new Error("未授权：" + request.url);
+  // response.headers["X-Debug"] = request.url;
+}
+`;
 
 export const useStore = create<AppState>((set, get) => {
   function tabByPath(path: string): OpenTab | undefined {
@@ -319,7 +381,13 @@ export const useStore = create<AppState>((set, get) => {
       // `>>` files and session values may have changed; re-analyze.
       scheduleRefresh(path);
     } catch (error) {
-      set({ error: String(error), errorTitle: null });
+      // Interceptor failures carry `interceptor <file> failed: …` —
+      // name them in the banner so the cause is obvious at a glance.
+      const text = String(error);
+      set({
+        error: text,
+        errorTitle: text.startsWith("interceptor ") ? "拦截器错误" : null,
+      });
     } finally {
       set({ running: false });
     }
@@ -466,7 +534,11 @@ export const useStore = create<AppState>((set, get) => {
         // buffer from disk wins and undo cannot resurrect old content.
         monaco.editor.getModel(monaco.Uri.parse(opened.path))?.dispose();
 
-        const kind: FileKind = isHttpPath(opened.path) ? "http" : "env";
+        const kind: FileKind = isHttpPath(opened.path)
+          ? "http"
+          : isInterceptorPath(opened.path)
+            ? "interceptor"
+            : "env";
         const tab: OpenTab = {
           path: opened.path,
           fileName: basename(opened.path),
@@ -542,19 +614,30 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async createNewFile(kind, dir, fileName) {
-      const name = fileName.trim();
-      if (!name) return "File name is required";
-      const withExt =
-        kind === "http" && !/\.(http|rest)$/i.test(name)
-          ? `${name}.http`
-          : kind === "env" && !/\.json$/i.test(name)
-            ? `${name}.json`
-            : name;
-      const path = joinPath(dir, withExt);
+      const raw = fileName.trim();
+      if (!raw) return "File name is required";
+      // `a/b/name` creates intermediate directories; only the final
+      // segment gets the canonical extension. Split WITHOUT a `+`
+      // quantifier so doubled separators yield empty segments —
+      // leading/trailing separators, `a//b` and `a/ /b` are rejected,
+      // as are `.`/`..`, so the name cannot escape `dir`.
+      const segments = raw.split(/[\\/]/).map((s) => s.trim());
+      if (segments.some((s) => s === "" || s === "." || s === "..")) {
+        return "Invalid file name";
+      }
+      const lastRaw = segments.pop();
+      if (lastRaw === undefined) return "Invalid file name";
+      const last = normalizeNewFileName(kind, lastRaw);
+      const nestedDir = segments.reduce((acc, seg) => joinPath(acc, seg), dir);
+      const path = joinPath(nestedDir, last);
       try {
         await api.createFile(
           path,
-          kind === "http" ? HTTP_TEMPLATE : ENV_TEMPLATE,
+          kind === "http"
+            ? HTTP_TEMPLATE
+            : kind === "env"
+              ? ENV_TEMPLATE
+              : INTERCEPTOR_TEMPLATE,
         );
       } catch (error) {
         return String(error);
@@ -563,6 +646,23 @@ export const useStore = create<AppState>((set, get) => {
       await get().openPath(path);
       if (kind === "env") await refreshHttpEnvironments();
       return null;
+    },
+
+    async newEnvironmentFile(dir) {
+      const path = joinPath(dir, "http-client.env.json");
+      const failure = await get().createNewFile(
+        "env",
+        dir,
+        "http-client.env.json",
+      );
+      // Second click: the file is already there — opening it fulfills
+      // "create and open" instead of erroring. The message wording is
+      // anchored by the Rust test in commands.rs.
+      if (failure?.includes("file already exists")) {
+        await get().openPath(path);
+        return;
+      }
+      if (failure) set({ error: failure, errorTitle: null });
     },
 
     async openFilePicker() {

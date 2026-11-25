@@ -140,6 +140,9 @@ pub struct AppSettings {
     /// Skip TLS certificate validation for outgoing requests
     /// (dangerous; off by default).
     pub trust_all_certs: bool,
+    /// Run directory interceptors (`*.interceptor.js|ts`) for requests
+    /// (trusted local scripts with network access; on by default).
+    pub interceptors_enabled: bool,
     /// Directory names skipped by workspace scans.
     pub ignored_dirs: Vec<String>,
     /// Editor shortcut: run the current request (`"ctrl+enter"` form).
@@ -162,6 +165,7 @@ impl Default for AppSettings {
             completion_ignore_case: true,
             word_wrap: true,
             trust_all_certs: false,
+            interceptors_enabled: true,
             ignored_dirs: [
                 "node_modules",
                 "target",
@@ -319,6 +323,7 @@ mod tests {
         // Save, reload, compare.
         let settings = AppSettings {
             font_size: 15,
+            interceptors_enabled: false,
             proxy: ProxySettings {
                 mode: ProxyMode::Manual,
                 last_test_url: Some("https://example.com/ping".into()),
@@ -335,6 +340,10 @@ mod tests {
         let healed = SettingsStore::open(path.clone()).get();
         assert_eq!(healed.request_timeout_secs, 5);
         assert_eq!(healed.font_size, AppSettings::default().font_size);
+        assert!(
+            healed.interceptors_enabled,
+            "missing field heals to the default (enabled)"
+        );
 
         // last_test_url persists independently.
         store

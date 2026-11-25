@@ -1,4 +1,3 @@
-import { useState } from "react";
 import { Button, CheckIcon, Menu, Select } from "@mantine/core";
 import {
   IconBraces,
@@ -8,9 +7,8 @@ import {
 } from "@tabler/icons-react";
 import { activeTab, useStore } from "../store";
 import { parentDir } from "../path";
-import { NewFileDialog } from "./NewFileDialog";
 
-/** Sentinel option that opens the new-environment-file dialog. */
+/** Sentinel option that creates (or opens) the directory's env file. */
 const NEW_ENV = "__new_env__";
 
 /**
@@ -27,7 +25,7 @@ export function EditorToolbar({ runAtCursor }: { runAtCursor: () => void }) {
   const selectRequest = useStore((s) => s.selectRequest);
   const runSelected = useStore((s) => s.runSelected);
   const runAll = useStore((s) => s.runAll);
-  const [envDialogOpen, setEnvDialogOpen] = useState(false);
+  const newEnvironmentFile = useStore((s) => s.newEnvironmentFile);
 
   if (!tab) return null;
 
@@ -35,7 +33,6 @@ export function EditorToolbar({ runAtCursor }: { runAtCursor: () => void }) {
   const requestCount = tab.requests.length;
   const runDisabled = !isHttp || running || requestCount === 0;
   const dir = parentDir(tab.path);
-  const dirName = dir.split(/[\\/]/).pop() ?? dir;
 
   const envData = [
     ...tab.environments.map((env) => ({ value: env, label: env })),
@@ -65,7 +62,8 @@ export function EditorToolbar({ runAtCursor }: { runAtCursor: () => void }) {
         )}
         onChange={(value) => {
           if (value === NEW_ENV) {
-            setEnvDialogOpen(true);
+            // Direct create + open — no name prompt (IDEA-style).
+            void newEnvironmentFile(dir);
             return; // keep the current selection in the closed select
           }
           setActiveEnv(value);
@@ -75,15 +73,6 @@ export function EditorToolbar({ runAtCursor }: { runAtCursor: () => void }) {
         disabled={!isHttp}
         w={180}
       />
-      {isHttp && (
-        <NewFileDialog
-          dir={dir}
-          dirName={dirName}
-          kind="env"
-          opened={envDialogOpen}
-          onClose={() => setEnvDialogOpen(false)}
-        />
-      )}
       <span className="toolbar-spacer" />
       <div className="run-split">
         <Button

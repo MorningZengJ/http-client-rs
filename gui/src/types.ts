@@ -143,6 +143,7 @@ export interface AppSettings {
   completion_ignore_case: boolean;
   word_wrap: boolean;
   trust_all_certs: boolean;
+  interceptors_enabled: boolean;
   ignored_dirs: string[];
   run_request_key: string;
   run_all_key: string;

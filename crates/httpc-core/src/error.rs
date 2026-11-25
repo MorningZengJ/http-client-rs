@@ -91,6 +91,17 @@ pub enum HttpcError {
     #[error("invalid header value for {0:?}: {1}")]
     InvalidHeaderValue(String, String),
 
+    /// An interceptor script failed while loading, ordering, or running.
+    /// `message` embeds the phase (`load` / `order` / `onRequest` /
+    /// `onResponse` / `fetch`), the JS error, and its stack — the type
+    /// stripper preserves line layout, so stacks point at original
+    /// `.ts` lines.
+    #[error("interceptor {file} failed: {message}")]
+    Interceptor {
+        file: PathBuf,
+        message: String,
+    },
+
     /// Kept intentionally terse: the transport cause (TLS, DNS,
     /// timeout, …) lives on `source()` and is surfaced by
     /// [`display_chain`], not duplicated here.

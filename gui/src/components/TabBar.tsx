@@ -51,9 +51,21 @@ export function TabBar() {
                 }}
               >
                 <span
-                  className={`tab-suffix s-${tab.kind === "http" ? "http" : "json"}`}
+                  className={`tab-suffix s-${
+                    tab.kind === "http"
+                      ? "http"
+                      : tab.kind === "interceptor"
+                        ? "interceptor"
+                        : "json"
+                  }`}
                 >
-                  {tab.kind === "http" ? "http" : "json"}
+                  {tab.kind === "http"
+                    ? "http"
+                    : tab.kind === "interceptor"
+                      ? tab.path.toLowerCase().endsWith(".ts")
+                        ? "ts"
+                        : "js"
+                      : "json"}
                 </span>
                 <span className="tab-name">{tab.fileName}</span>
                 {tab.dirty && (

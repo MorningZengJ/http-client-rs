@@ -415,7 +415,17 @@ export function EditorPane() {
         <Editor
           // JSON tabs (env / session files) get Monaco's official JSON
           // language service: syntax validation + completions for free.
-          language={tab.kind === "http" ? LANGUAGE_ID : "json"}
+          // Interceptor tabs use Monaco's JS/TS services (the full
+          // monaco-editor bundle is loaded in editor/setup.ts).
+          language={
+            tab.kind === "http"
+              ? LANGUAGE_ID
+              : tab.kind === "interceptor"
+                ? tab.path.toLowerCase().endsWith(".ts")
+                  ? "typescript"
+                  : "javascript"
+                : "json"
+          }
           theme="httpc-dark"
           value={tab.content}
           path={tab.path}

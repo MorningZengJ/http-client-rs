@@ -91,7 +91,9 @@ impl ExecResponse {
 /// Build the HTTP client for one request. `follow_redirects` folds the
 /// global option together with the per-request `# @no-redirect`
 /// directive (either one disabling redirects is enough).
-fn build_client(options: &ExecOptions, follow_redirects: bool) -> Result<Client> {
+/// `pub(crate)` re-used by interceptor fetches (module downloads and
+/// in-script `fetch()` follow redirects regardless of request flags).
+pub(crate) fn build_client(options: &ExecOptions, follow_redirects: bool) -> Result<Client> {
     let mut builder = Client::builder();
     if let Some(timeout) = options.timeout {
         builder = builder.timeout(timeout);

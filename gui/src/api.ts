@@ -96,6 +96,11 @@ export const api = {
     return invoke<void>("save_settings", { settings });
   },
 
+  /** Wipe the interceptor script cache (online modules + stripped TS). */
+  clearScriptCache(): Promise<void> {
+    return invoke<void>("clear_script_cache");
+  },
+
   /**
    * Probe `testUrl` through the DRAFT settings (tested before saving);
    * the backend also persists the URL for the next echo.

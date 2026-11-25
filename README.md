@@ -14,7 +14,7 @@ httpc run requests.http --index 2 -e dev --var token=abc
 
 | Crate / 目录 | 说明 |
 |-------|------|
-| `crates/httpc-core` | 核心库：解析、环境变量、`{{}}` 替换、请求执行、会话/请求链、编辑器诊断与补全（`analyze`） |
+| `crates/httpc-core` | 核心库：解析、环境变量、`{{}}` 替换、请求执行、会话/请求链、目录拦截器（QuickJS 引擎）、编辑器诊断与补全（`analyze`） |
 | `crates/httpc-cli` | `httpc` 命令行，core 之上的薄壳 |
 | `gui/` | 桌面 GUI（Tauri 2 + React + Monaco），复用 core 的全部能力 |
 
@@ -31,17 +31,20 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 
 ## 桌面 GUI
 
-- **工作区**：左侧可挂载多个目录（Zed 式树），展示 `.http` / `.rest` 与环境配置 JSON；
-  忽略目录等扫描配置由 **GUI 设置页**提供（存 `settings.toml`，后端零硬编码）
+- **工作区**：左侧可挂载多个目录（Zed 式树），展示 `.http` / `.rest`、环境配置
+  JSON 与目录拦截器 `*.interceptor.js|ts`；忽略目录等扫描配置由 **GUI 设置页**提供
+  （存 `settings.toml`，后端零硬编码）
 - **标签页**：编辑器顶部 IDEA 式标签条——点击切换、× 关闭（关闭未保存标签时弹
   Save / Discard / Cancel，Save 为保存并关闭）、中键关闭；
   每个标签独立缓冲/撤销历史，切换零成本；挂载目录与打开的标签持久化，重启恢复
-- **新建 `.http` 文件**：统一走**工作区侧**——文件夹行 hover 出现 ＋ → IDEA 式
-  「New File」对话框（仅文件名输入）→ 创建于该文件夹并打开；后端 `create_new`，
-  已存在即报错
+- **新建文件**：统一走**工作区侧**——文件夹行 hover 出现 ＋ → IDEA 式
+  「New File」弹窗（名称输入在上、类型列表在下：请求 / 拦截器；回车创建，
+  Esc 或点弹窗外取消）→ 创建于该文件夹并打开；输入不带后缀、创建时自动
+  补全，名称含 `/` 则创建子目录；后端 `create_new`，已存在即报错
 - **新建环境文件**：编辑器工具行（标签下方）的 **Run with: 环境下拉**尾部
-  「＋ New environment file…」→ 同款对话框（默认 `http-client.env.json`）→
-  创建于当前 `.http` 文件所在目录并刷新各标签的环境列表
+  「＋ New environment file…」→ 无需输入，直接在当前 `.http` 文件所在目录
+  创建默认 `http-client.env.json` 并打开（已存在则打开现有文件），随后刷新
+  各标签的环境列表
 - **编辑器工具行**（替代原顶部 header）：`Run with:` 环境选择（带图标）+ 橙色
   **Run 分裂按钮**——Run 执行光标所在请求，▾ 列出文件内全部请求与 Run all；
   随活动标签联动；**单请求执行也可用行号旁 gutter ▶**；env 文件标签禁用运行
@@ -87,7 +90,7 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   （Tabler）+ 面板（mono 眉标/主标题/一句话目的/分组卡片）+ 固定底部操作栏，
   对话框独立色板 `--st-*`（强调色跟随当前皮肤）；持久化于 Tauri
   `app_config_dir()/settings.toml`（TOML + serde，缺失/损坏字段自动回默认）——
-  - 通用：请求超时秒数、自动保存延迟
+  - 通用：请求超时秒数、自动保存延迟、**目录拦截器开关 + 脚本缓存清除**
   - 外观：**三款皮肤**（控制台 / 机架 / 精密 IDE，点选即存即生效）、等宽字体、字号
     （实时生效）；皮肤为独立模块 `src/skins/`（一皮肤一 CSS 文件 + 注册表，
     `App.css` 零皮肤分支、只消费 token），全应用换肤（`html[data-skin]` +
@@ -132,7 +135,8 @@ Authorization: Bearer {{token}}
 - 注释：`#` 与 `//` 均可，出现在请求行/header 区及 body 起始处；body 首行内容确定后不再剥离
 - `< ./file.json` body 文件引用：路径相对 `.http` 文件；整个 body 只有一行 `< file` 时替换全部内容，否则按行替换（multipart 场景）。仅支持 UTF-8 文本文件
 - `x-www-form-urlencoded` body 按 IDEA 方式自动格式化：`key = value` 分段、去空格、百分号编码（**写原始可读文本，不要预先编码**）
-- 不支持（明确报错，不会静默发错请求）：`> {% … %}` JS 响应处理脚本
+- 不支持（明确报错，不会静默发错请求）：`> {% … %}` JS 响应处理脚本——同文件的
+  响应处理请改用下方「目录拦截器」的 `onResponse` 钩子
 
 ### 动态变量
 
@@ -180,6 +184,47 @@ Authorization: Bearer {{token}}
 发错请求；`{{…}}` 内输入时补全同样忽略大小写。
 
 [`fake`]: https://crates.io/crates/fake
+
+## 目录拦截器 `*.interceptor.js|ts`
+
+在 `.http` **同一目录**放入任意数量的 `auth.interceptor.js`、`trace.interceptor.ts` …，
+该目录下所有 `.http` 的每次执行都会先经过它们（仅同目录，不向上查找）。
+设置页「通用 → 拦截器」可全局停用（停用后脚本连解析都不发生）；CLI 对应 `--no-interceptor`。
+
+新建文件自带模板（工作区 ＋ → 类型选「拦截器」），钩子与导入示例开箱可用：
+
+```js
+export function order() { return 10; }                // 可选：执行顺序（升序，缺省 0，平局按文件名）
+
+export async function onRequest(request) {            // 可选：发送前（{{}} 变量替换之后）
+  request.headers.Authorization = "Bearer " + token;
+  // return { ...request, method: "POST" };           // 也可返回替换对象
+}
+
+export async function onResponse(response, request) { // 可选：收到响应后（先于 >> 保存与 > 提取）
+  if (response.status === 401) throw new Error("未授权");
+}
+```
+
+- **对象形状**：请求 `{ name, method, url, headers, body }`；响应
+  `{ status, reason, url, headers, body, elapsedMs }`（`elapsedMs` 只读）；
+  `headers` 为普通对象（重复名以 `, ` 连接，`set-cookie` 以换行连接、转回时按对拆开）；
+  `body` 为字符串——钩子未改动时保留原始字节，改写非 UTF-8 响应会按文本重编码（已知限制）
+- **改写语义**：原地修改入参，或返回普通对象（仅 `name/method/url/headers/body`
+  参与替换，其余字段保留）；返回其他值则使用修改后的入参；字段类型非法
+  （如 `method: 42`）阻断报错，不静默强转
+- **导入（Deno 风格）**：`./helper.ts` / `../lib/x.js`（本地，自动剥离类型——
+  只去掉类型、**不做类型检查**，`enum`/命名空间等不可擦除语法会明确报错）、
+  `https://…`（在线 JS，磁盘缓存）、`npm:包名`（经 esm.sh CDN 解析，需为纯 ESM 包）；
+  裸包名不支持（明确报错并提示三种写法）；钩子内可用全局
+  `await fetch(url, { method, headers, body })`（超时/代理/TLS 跟随本次运行设置）
+- **缓存**：在线模块与 TS 转译结果落磁盘缓存（`app_cache_dir/httpc-script-cache`），
+  **每天首次运行自动清一次**；设置页「清除缓存」按钮随时手动清
+- **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 横幅
+  与 CLI stderr 显示 `interceptor <文件> failed:` + 错误消息 + JS 堆栈
+  （`.ts` 报原始行号），绝不静默忽略
+- **安全提示**：拦截器是**受信任的本地代码**——可发起网络请求（`fetch`、在线导入），
+  只挂载并运行你信任的目录
 
 ## 请求链
 
@@ -241,19 +286,21 @@ private 文件通过保留键 `expose-to` 显式授权给其他 `.http`（路径
 httpc list <file>
 httpc run <file> [--name <请求名>] [--index <n>] [--all] [-e <env>]
                 [--var KEY=VALUE]... [--timeout <秒>]
-                [--insecure] [--no-follow] [-v]
+                [--insecure] [--no-follow] [-v] [--no-interceptor]
 ```
 
 - `--all`：按文件顺序执行全部请求（与 `--name`/`--index` 互斥）
 - `--insecure`：接受自签名证书（内网环境）
 - `--no-follow`：全局不跟随重定向（单请求级用 `# @no-redirect`）
 - `-v`：输出响应头
+- `--no-interceptor`：跳过目录拦截器（默认启用同目录 `*.interceptor.js|ts`）
 
 ## 计划延后
 
 - multipart/form-data 的 boundary 自动组装（当前按原文发送）
 - `$random.locale.*` 地域化变体、beer/shakespeare/superhero 等其余 faker 类
-- `> {% … %}` 脚本（如需要，评估轻量 JS 引擎）
+- `> {% … %}` 行内脚本本身仍不支持（有意保持：脚本统一走「目录拦截器」——
+  QuickJS 引擎已随该功能落地，行内写法会继续明确报错）
 - 设置页：主题深浅切换（当前皮肤均为深色）、完整命令级改键系统；代理对 PAC 脚本 /
   GNOME·macOS 桌面代理设置的解析（当前：Windows 注册表 + 环境变量）；
   机架皮肤的更重拟物细节（螺丝/拨杆等，当前为 token 级质感近似）

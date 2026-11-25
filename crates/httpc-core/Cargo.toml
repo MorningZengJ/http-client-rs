@@ -17,10 +17,11 @@ chrono = { workspace = true }
 regex = { workspace = true }
 form_urlencoded = { workspace = true }
 fake = { workspace = true }
+tokio = { workspace = true }
+rquickjs = { workspace = true }
+swc_next_type_strip = { workspace = true }
+url = { workspace = true }
 
 # Windows system proxy lookup (`Internet Settings` registry values).
 [target.'cfg(windows)'.dependencies]
 winreg = "0.56"
-
-[dev-dependencies]
-tokio = { workspace = true }

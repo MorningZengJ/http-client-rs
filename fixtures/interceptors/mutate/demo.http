@@ -1,0 +1,2 @@
+### 回显请求头（验证拦截器改写）
+GET https://httpbin.org/headers

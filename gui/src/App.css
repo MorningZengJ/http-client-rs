@@ -834,6 +834,49 @@ body.splitting-row * {
   box-shadow: inset 2px 0 0 var(--lamp);
 }
 
+/* ---- New File dialog: IDEA-style kind rows ---- */
+.newfile-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.newfile-kind {
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  width: 100%;
+  padding: 8px 10px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+
+.newfile-kind:hover {
+  background: var(--raised);
+}
+
+.newfile-kind.selected {
+  background: var(--raised-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.newfile-kind-icon {
+  flex: 0 0 auto;
+}
+
+.newfile-kind-icon.k-http {
+  color: var(--s3xx);
+}
+
+.newfile-kind-icon.k-interceptor {
+  color: var(--m-post);
+}
+
 .request-rail {
   /* Bottom section of the left rail: requests of the open file.
      Height comes from the ToolWindow stack flex (explicit share or
@@ -1685,6 +1728,10 @@ body.splitting-row * {
   color: var(--m-put);
 }
 
+.tab-suffix.s-interceptor {
+  color: var(--m-post);
+}
+
 .tab-name {
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1794,6 +1841,7 @@ body.splitting-row * {
 .response-scroll {
   flex: 1;
   min-height: 0;
+  overflow-y: auto;
   padding: 0 14px 24px;
 }
 

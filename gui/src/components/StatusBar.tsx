@@ -151,7 +151,11 @@ export function StatusBar() {
         <>
           <span className="st-seg">
             <span className="lang-chip">
-              {tab.kind === "http" ? "HTTP" : "JSON"}
+              {tab.kind === "http"
+                ? "HTTP"
+                : tab.kind === "interceptor"
+                  ? "拦截器"
+                  : "JSON"}
             </span>
             <span>
               Ln {cursor.line}, Col {cursor.column}

@@ -1,6 +1,7 @@
-import { type Dispatch, type SetStateAction } from "react";
+import { useState, type Dispatch, type SetStateAction } from "react";
 import {
   Alert,
+  Button,
   Group,
   NumberInput,
   SegmentedControl,
@@ -11,6 +12,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { IconPlugConnected } from "@tabler/icons-react";
+import { api } from "../../api";
 import { useStore } from "../../store";
 import { SKINS } from "../../skins";
 import type { AppSettings, ProxyMode, ProxySettings } from "../../types";
@@ -42,36 +44,94 @@ function clampOnBlur(min: number, max: number, apply: (value: number) => void) {
   };
 }
 
+/** "clear cache" control with inline feedback (pure otherwise). */
+function ScriptCacheControl() {
+  const [busy, setBusy] = useState(false);
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
+  return (
+    <Group gap="xs" wrap="nowrap">
+      {message && (
+        <Text size="xs" c={message.error ? "red" : "green"}>
+          {message.text}
+        </Text>
+      )}
+      <Button
+        size="xs"
+        variant="light"
+        loading={busy}
+        onClick={async () => {
+          setBusy(true);
+          setMessage(null);
+          try {
+            await api.clearScriptCache();
+            setMessage({ text: "已清除", error: false });
+          } catch (error) {
+            setMessage({ text: String(error).slice(0, 80), error: true });
+          } finally {
+            setBusy(false);
+          }
+        }}
+      >
+        清除缓存
+      </Button>
+    </Group>
+  );
+}
+
 export function GeneralSection({ draft, patch }: SectionProps) {
   return (
-    <GroupCard title="时序">
-      <NumberInput
-        label="请求超时（秒）"
-        description="单次请求的整体超时时间"
-        value={draft.request_timeout_secs}
-        min={1}
-        max={600}
-        {...stField}
-        onBlur={clampOnBlur(1, 600, (value) => patch({ request_timeout_secs: value }))}
-        onChange={(value) =>
-          typeof value === "number" && patch({ request_timeout_secs: value })
-        }
-      />
-      <SettingsDivider />
-      <NumberInput
-        label="自动保存延迟（毫秒）"
-        description="输入停顿多久后自动写盘"
-        value={draft.auto_save_ms}
-        min={100}
-        max={5000}
-        step={100}
-        {...stField}
-        onBlur={clampOnBlur(100, 5000, (value) => patch({ auto_save_ms: value }))}
-        onChange={(value) =>
-          typeof value === "number" && patch({ auto_save_ms: value })
-        }
-      />
-    </GroupCard>
+    <>
+      <GroupCard title="时序">
+        <NumberInput
+          label="请求超时（秒）"
+          description="单次请求的整体超时时间"
+          value={draft.request_timeout_secs}
+          min={1}
+          max={600}
+          {...stField}
+          onBlur={clampOnBlur(1, 600, (value) => patch({ request_timeout_secs: value }))}
+          onChange={(value) =>
+            typeof value === "number" && patch({ request_timeout_secs: value })
+          }
+        />
+        <SettingsDivider />
+        <NumberInput
+          label="自动保存延迟（毫秒）"
+          description="输入停顿多久后自动写盘"
+          value={draft.auto_save_ms}
+          min={100}
+          max={5000}
+          step={100}
+          {...stField}
+          onBlur={clampOnBlur(100, 5000, (value) => patch({ auto_save_ms: value }))}
+          onChange={(value) =>
+            typeof value === "number" && patch({ auto_save_ms: value })
+          }
+        />
+      </GroupCard>
+      <GroupCard
+        title="拦截器"
+        hint="目录内 *.interceptor.js/ts 在请求前后执行；关闭后完全不加载（连解析都不发生）。"
+      >
+        <Switch
+          classNames={{ label: "st-label" }}
+          label="启用目录拦截器"
+          description="受信任的本地脚本，可发起网络请求（fetch、在线模块导入）"
+          checked={draft.interceptors_enabled}
+          onChange={(event) => patch({ interceptors_enabled: event.currentTarget.checked })}
+        />
+        <SettingsDivider />
+        <Group justify="space-between" wrap="nowrap">
+          <div>
+            <Text size="sm">脚本缓存</Text>
+            <Text size="xs" c="dimmed">
+              在线模块与 TS 转译结果的磁盘缓存；每天首次运行也会自动清一次
+            </Text>
+          </div>
+          <ScriptCacheControl />
+        </Group>
+      </GroupCard>
+    </>
   );
 }
 

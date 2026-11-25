@@ -21,6 +21,18 @@ fn to_string<E: std::error::Error + 'static>(error: E) -> String {
     httpc_core::display_chain(&error)
 }
 
+/// `<app_cache_dir>/httpc-script-cache` — disk cache for interceptor
+/// online modules and stripped TS output (shared by `run` and
+/// `clear_script_cache` so both always target the same directory).
+fn script_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    Ok(app
+        .path()
+        .app_cache_dir()
+        .map_err(to_string)?
+        .join("httpc-script-cache"))
+}
+
 /// One entry of the request list.
 #[derive(serde::Serialize)]
 pub struct RequestSummary {
@@ -172,6 +184,7 @@ pub struct RunRequest {
 pub async fn run(
     request: RunRequest,
     settings: tauri::State<'_, SettingsStore>,
+    app: tauri::AppHandle,
 ) -> Result<Vec<RunResult>, String> {
     let RunRequest {
         path,
@@ -183,12 +196,20 @@ pub async fn run(
         vars,
     } = request;
     let cli_vars = env::parse_var_assignments(&vars).map_err(to_string)?;
+    let settings_snapshot = settings.get();
+    let interceptors = if settings_snapshot.interceptors_enabled {
+        httpc_core::intercept::InterceptorMode::Enabled
+    } else {
+        httpc_core::intercept::InterceptorMode::Disabled
+    };
     let options = RunOptions {
         env_name: environment,
         cli_vars,
         // Timeout, TLS policy and proxy come from settings — a
         // snapshot taken before any await, so later saves don't race.
-        exec: settings.get().exec_options(),
+        exec: settings_snapshot.exec_options(),
+        interceptors,
+        script_cache_dir: Some(script_cache_dir(&app)?),
     };
     let file_path = PathBuf::from(&path);
 
@@ -209,6 +230,15 @@ pub async fn run(
 #[tauri::command]
 pub fn save_file(path: String, content: String) -> Result<(), String> {
     std::fs::write(&path, content).map_err(to_string)
+}
+
+/// Wipe the interceptor script cache (downloaded online modules and
+/// stripped TS output) — the "clear cache" button in settings. The
+/// daily marker is reset too, so the next run starts a fresh day.
+#[tauri::command]
+pub fn clear_script_cache(app: tauri::AppHandle) -> Result<(), String> {
+    let dir = script_cache_dir(&app)?;
+    httpc_core::intercept::loader::clear_script_cache(&dir).map_err(to_string)
 }
 
 /// Where a Ctrl+click on `{{name}}` should navigate: the defining file
@@ -306,6 +336,14 @@ pub async fn test_connection(
 pub fn create_file(path: String, content: String) -> Result<(), String> {
     use std::fs::OpenOptions;
     use std::io::Write;
+
+    // The New File dialog accepts `a/b/name` — create missing parents so
+    // nested names land; `create_new` below still refuses to clobber.
+    if let Some(parent) = Path::new(&path).parent() {
+        if !parent.as_os_str().is_empty() {
+            std::fs::create_dir_all(parent).map_err(to_string)?;
+        }
+    }
 
     let mut file = OpenOptions::new()
         .write(true)
@@ -429,10 +467,15 @@ fn scan_dir(
     Some(children)
 }
 
-/// Files the workspace shows: request files and environment configs.
+/// Files the workspace shows: request files, environment configs, and
+/// directory interceptors.
 fn is_relevant_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".http") || lower.ends_with(".rest") {
+        return true;
+    }
+    // Directory interceptors (`auth.interceptor.js|ts`).
+    if lower.ends_with(".interceptor.js") || lower.ends_with(".interceptor.ts") {
         return true;
     }
     // Environment / session configuration JSON only (not every JSON blob).
@@ -467,8 +510,19 @@ mod tests {
         fs::write(root.join("api.http"), "GET http://a/\n").unwrap();
         fs::write(root.join("http-client.env.json"), "{}").unwrap();
         fs::write(root.join("readme.txt"), "irrelevant").unwrap();
+        // Interceptor files show up; a non-matching name does not.
+        fs::write(root.join("auth.interceptor.js"), "export {};").unwrap();
+        fs::write(root.join("interceptor.js"), "// bare name, not a match").unwrap();
         fs::create_dir_all(root.join("nested/deep")).unwrap();
         fs::write(root.join("nested/deep/inner.http"), "GET http://b/\n").unwrap();
+        // Directory holding ONLY an interceptor must not be pruned.
+        fs::create_dir_all(root.join("only-interceptor")).unwrap();
+        fs::write(root.join("only-interceptor/log.ts"), "").unwrap();
+        fs::write(
+            root.join("only-interceptor/trace.interceptor.ts"),
+            "export {};",
+        )
+        .unwrap();
         // Empty directory: must be pruned.
         fs::create_dir_all(root.join("empty-dir")).unwrap();
         // Ignored directory: never traversed even with relevant files.
@@ -482,7 +536,9 @@ mod tests {
         let names: Vec<&str> = children.iter().map(|n| n.name.as_str()).collect();
         assert!(names.contains(&"api.http"));
         assert!(names.contains(&"http-client.env.json"));
-        assert!(names.contains(&"nested"));
+        assert!(names.contains(&"auth.interceptor.js"));
+        assert!(names.contains(&"only-interceptor"));
+        assert!(!names.contains(&"interceptor.js"), "bare name is not a match");
         assert!(!names.contains(&"readme.txt"), "irrelevant files hidden");
         assert!(!names.contains(&"empty-dir"), "empty dirs pruned");
         assert!(!names.contains(&"node_modules"), "ignored dirs skipped");
@@ -532,6 +588,33 @@ mod tests {
             "GET http://b/\n".to_string(),
         )
         .expect_err("existing file must not be clobbered");
+        assert!(err.contains("already exists"), "clear message: {err}");
+        assert_eq!(
+            fs::read_to_string(&target).unwrap(),
+            "GET http://a/\n",
+            "original content untouched"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn create_file_creates_missing_parent_dirs() {
+        let root = temp_workspace("create-nested");
+        let target = root.join("a/b/c.http");
+
+        create_file(
+            target.to_string_lossy().into_owned(),
+            "GET http://a/\n".to_string(),
+        )
+        .expect("nested create succeeds");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "GET http://a/\n");
+
+        let err = create_file(
+            target.to_string_lossy().into_owned(),
+            "GET http://b/\n".to_string(),
+        )
+        .expect_err("existing nested file must not be clobbered");
         assert!(err.contains("already exists"), "clear message: {err}");
         assert_eq!(
             fs::read_to_string(&target).unwrap(),
