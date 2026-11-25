@@ -135,6 +135,15 @@ pub fn list_requests(path: String, content: String) -> Result<Vec<RequestSummary
     Ok(summarize(&file))
 }
 
+/// Requests of a `.http` file **on disk** — powers `runRequest("…")`
+/// name completions inside interceptor scripts, where the target file
+/// is usually not open in a tab (no buffer to re-parse).
+#[tauri::command]
+pub fn requests_in_file(path: String) -> Result<Vec<RequestSummary>, String> {
+    let file = parser::parse_file(Path::new(&path)).map_err(to_string)?;
+    Ok(summarize(&file))
+}
+
 /// Diagnostics for the editor buffer (0-based positions).
 #[tauri::command]
 pub fn diagnostics(

@@ -63,6 +63,20 @@ export function mockState(): Partial<AppState> {
       elapsed: { secs: 0, nanos: 124_500_000 },
     },
     saved: [],
+    logs: [
+      {
+        level: "log",
+        message: 'seen POST {"pageNumber":1}',
+        file: "C:/demo/auth.interceptor.js",
+        phase: "onRequest",
+      },
+      {
+        level: "warn",
+        message: "slow response: 1.2s",
+        file: "C:/demo/auth.interceptor.js",
+        phase: "onResponse",
+      },
+    ],
   };
 
   return {

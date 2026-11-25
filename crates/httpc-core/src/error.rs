@@ -93,9 +93,11 @@ pub enum HttpcError {
 
     /// An interceptor script failed while loading, ordering, or running.
     /// `message` embeds the phase (`load` / `order` / `onRequest` /
-    /// `onResponse` / `fetch`), the JS error, and its stack — the type
-    /// stripper preserves line layout, so stacks point at original
-    /// `.ts` lines.
+    /// `onResponse`), the JS error, and its stack — the type stripper
+    /// preserves line layout, so stacks point at original `.ts` lines.
+    /// A failed in-script `runRequest()` surfaces with a `runRequest:`
+    /// prefix followed by the target-file detail (missing file,
+    /// unknown request, unresolved variable, transport failure, …).
     #[error("interceptor {file} failed: {message}")]
     Interceptor {
         file: PathBuf,

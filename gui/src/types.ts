@@ -94,11 +94,20 @@ export interface HttpRequest {
   extract: ExtractRule[];
 }
 
+/** One `console.*` line emitted by an interceptor script. */
+export interface ScriptLog {
+  level: string;
+  message: string;
+  file: string | null;
+  phase: string | null;
+}
+
 export interface RunResult {
   selected_environment: string | null;
   request: HttpRequest;
   response: ExecResponse;
   saved: SavedFile[];
+  logs: ScriptLog[];
 }
 
 /** Node of the workspace tree returned by the `scan_workspace` command. */

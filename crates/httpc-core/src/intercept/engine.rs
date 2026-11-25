@@ -24,13 +24,13 @@ use rquickjs::prelude::*;
 use rquickjs::{AsyncContext, AsyncRuntime, Ctx, Error as JsError, Function};
 use serde_json::Value as JsonValue;
 
-use crate::error::{HttpcError, Result};
-use crate::exec::ExecResponse;
+use crate::error::{HttpcError, Result, display_chain};
+use crate::exec::{ExecOptions, ExecResponse};
 use crate::intercept::api;
 use crate::intercept::discover;
 use crate::intercept::fetcher::{FetchRequest, SharedFetcher, fetcher_for};
 use crate::intercept::loader::{DiskCache, InterceptorLoader, InterceptorResolver};
-use crate::intercept::InterceptorMode;
+use crate::intercept::{InterceptorMode, ScriptLog, VarsProvider, nested};
 use crate::parser::HttpRequest;
 use crate::RunOptions;
 
@@ -171,6 +171,25 @@ fn interrupt_handler(
 const HELPERS_JS: &str = r#"
 globalThis.__httpcMods = [];
 globalThis.__httpcFailedEntry = null;
+// Interceptor file + phase currently executing (set by the dispatch
+// helpers below); console lines carry it to the Rust log buffer.
+globalThis.__httpcCurrent = null;
+const __httpcFmt = (args) => args.map((a) => {
+  if (typeof a === "string") return a;
+  if (a instanceof Error) return a.name + ": " + a.message;
+  if (typeof a === "object" && a !== null) {
+    try { return JSON.stringify(a); } catch (e) { return String(a); }
+  }
+  return String(a);
+}).join(" ");
+const __httpcCtx = () => (__httpcCurrent ? JSON.stringify(__httpcCurrent) : null);
+globalThis.console = {
+  log: (...args) => __httpcLog("log", __httpcFmt(args), __httpcCtx()),
+  info: (...args) => __httpcLog("info", __httpcFmt(args), __httpcCtx()),
+  warn: (...args) => __httpcLog("warn", __httpcFmt(args), __httpcCtx()),
+  error: (...args) => __httpcLog("error", __httpcFmt(args), __httpcCtx()),
+  debug: (...args) => __httpcLog("debug", __httpcFmt(args), __httpcCtx()),
+};
 globalThis.fetch = async (url, init) => {
   const initJson = (init === undefined || init === null) ? null : JSON.stringify(init);
   const envelope = JSON.parse(await __httpcFetch(String(url), initJson));
@@ -186,7 +205,32 @@ globalThis.fetch = async (url, init) => {
     json: () => Promise.resolve(JSON.parse(body)),
   };
 };
+// Run one request from another .http file and get its response back.
+// `selector`: `### name` (string), 0-based index (number), or omitted
+// for the first request. Relative paths resolve against the current
+// .http file's directory. No target interceptors, no >> saves, no >
+// extraction; {{variables}} come from the current run's context.
+globalThis.runRequest = async (file, selector) => {
+  if (typeof file !== "string" || file === "") {
+    throw new Error("runRequest: file must be a non-empty string");
+  }
+  let sel = null;
+  if (selector !== undefined && selector !== null) {
+    if (typeof selector === "string") {
+      if (selector === "") throw new Error("runRequest: name must be a non-empty string");
+      sel = JSON.stringify(selector);
+    } else if (typeof selector === "number" && Number.isInteger(selector) && selector >= 0) {
+      sel = JSON.stringify(selector);
+    } else {
+      throw new Error("runRequest: second argument must be a string (### name) or a non-negative integer index");
+    }
+  }
+  const envelope = JSON.parse(await __httpcRunRequest(file, sel));
+  if (envelope.error) throw new Error(envelope.error);
+  return envelope.response;
+};
 globalThis.__httpcOrder = async (i) => {
+  __httpcCurrent = { file: __httpcMods[i].file, phase: "order" };
   const f = __httpcMods[i].mod.order;
   if (typeof f !== "function") return 0;
   const v = await f();
@@ -196,6 +240,7 @@ globalThis.__httpcOrder = async (i) => {
   return v;
 };
 globalThis.__httpcCall = async (i, phase, argJson, secondJson) => {
+  __httpcCurrent = { file: __httpcMods[i].file, phase };
   const f = __httpcMods[i].mod[phase];
   if (typeof f !== "function") return null;
   const arg = JSON.parse(argJson);
@@ -215,7 +260,12 @@ fn bootstrap_source(files: &[PathBuf]) -> String {
     for file in files {
         let literal = serde_json::to_string(&file.to_string_lossy()).expect("string serializes");
         source.push_str("try { ");
-        source.push_str(&format!("__httpcMods.push({{ mod: await import({literal}) }}); "));
+        source.push_str(&format!(
+            "__httpcCurrent = {{ file: {literal}, phase: \"load\" }}; "
+        ));
+        source.push_str(&format!(
+            "__httpcMods.push({{ file: {literal}, mod: await import({literal}) }}); "
+        ));
         source.push_str(&format!("}} catch (e) {{ __httpcFailedEntry = {literal}; throw e; }}\n"));
     }
     source
@@ -311,6 +361,71 @@ fn execute_fetch(fetcher: &SharedFetcher, url: &str, init: Option<&str>) -> Fetc
 }
 
 // ---------------------------------------------------------------------------
+// In-script runRequest
+// ---------------------------------------------------------------------------
+
+#[derive(serde::Serialize)]
+struct RunRequestEnvelope {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    response: Option<JsonValue>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    error: Option<String>,
+}
+
+fn run_request_error(message: impl Into<String>) -> RunRequestEnvelope {
+    RunRequestEnvelope {
+        response: None,
+        error: Some(message.into()),
+    }
+}
+
+/// Execute one in-script `runRequest()` call: select the target
+/// request, substitute `{{variables}}` from the live run context, and
+/// send it — no interceptors, no `>>`/`>` side effects. Serialized as
+/// a JSON envelope (errors become an `error` field; the JS wrapper
+/// turns that into a rejected promise).
+///
+/// Blocking (`block_in_place` + `Handle::block_on`, same as in-script
+/// `fetch()`): the nested request is bounded by `ExecOptions.timeout`
+/// instead of the hook wall clock — the wall clock only fires when
+/// the polled future yields, and blocking keeps it from yielding
+/// mid-request.
+fn execute_run_request(
+    vars: &VarsProvider,
+    exec: &ExecOptions,
+    http_path: &Path,
+    file: &str,
+    selector: Option<&str>,
+) -> RunRequestEnvelope {
+    let target = match selector {
+        None => nested::Target::First,
+        Some(json) => match serde_json::from_str::<JsonValue>(json) {
+            Ok(JsonValue::String(name)) if !name.is_empty() => nested::Target::Name(name),
+            Ok(JsonValue::Number(number)) if number.as_u64().is_some() => {
+                // Checked `as_u64` above; index positions are small.
+                nested::Target::Index(number.as_u64().expect("u64 checked") as usize)
+            }
+            Ok(_) => return run_request_error("runRequest: invalid selector"),
+            Err(err) => {
+                return run_request_error(format!("runRequest: invalid selector JSON: {err}"));
+            }
+        },
+    };
+    let vars = vars();
+    let outcome = tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current()
+            .block_on(nested::execute_nested(&vars, exec, http_path, file, target))
+    });
+    match outcome {
+        Ok(response) => RunRequestEnvelope {
+            response: Some(api::response_to_value(&response)),
+            error: None,
+        },
+        Err(err) => run_request_error(format!("runRequest: {}", display_chain(&err))),
+    }
+}
+
+// ---------------------------------------------------------------------------
 // InterceptorSet
 // ---------------------------------------------------------------------------
 
@@ -323,6 +438,9 @@ pub struct InterceptorSet {
     /// Indices into `files`, sorted by `order()` then file name.
     sorted: Vec<usize>,
     deadline: Arc<Mutex<Option<Instant>>>,
+    /// `console.*` lines drained by [`take_logs`](Self::take_logs)
+    /// after each request (shared with the `__httpcLog` host fn).
+    logs: Arc<Mutex<Vec<ScriptLog>>>,
     /// Held so the runtime visibly outlives the context (drop order:
     /// context first, then runtime).
     _runtime: AsyncRuntime,
@@ -334,9 +452,16 @@ impl InterceptorSet {
     /// `Ok(None)` when disabled or the directory has no
     /// `*.interceptor.js|ts` files. Any load/order failure is `Err` —
     /// it blocks the whole run (never silently ignored).
-    pub async fn prepare(http_path: &Path, options: &RunOptions) -> Result<Option<Self>> {
+    ///
+    /// `vars` is the live `{{variable}}` view of the current run that
+    /// in-script `runRequest()` calls resolve their target against.
+    pub async fn prepare(
+        http_path: &Path,
+        options: &RunOptions,
+        vars: VarsProvider,
+    ) -> Result<Option<Self>> {
         let fetcher = fetcher_for(&options.exec)?;
-        Self::prepare_with_fetcher(http_path, options, fetcher).await
+        Self::prepare_with_fetcher(http_path, options, fetcher, vars).await
     }
 
     /// Test seam: same as [`prepare`](Self::prepare) with an injected
@@ -346,16 +471,21 @@ impl InterceptorSet {
         http_path: &Path,
         options: &RunOptions,
         fetcher: SharedFetcher,
+        vars: VarsProvider,
     ) -> Result<Option<Self>> {
         if options.interceptors == InterceptorMode::Disabled {
             return Ok(None);
         }
-        let mut files = discover::find_interceptors(http_path);
+        // Absolute even when the .http path was relative to the CWD:
+        // imports resolve against these names, and relative
+        // `runRequest` targets resolve against this file's directory.
+        let http_path = std::path::absolute(http_path)
+            .unwrap_or_else(|_| http_path.to_path_buf());
+        let exec = options.exec.clone();
+        let mut files = discover::find_interceptors(&http_path);
         if files.is_empty() {
             return Ok(None);
         }
-        // Imports resolve against these names, so make them absolute
-        // even when the .http path was relative to the CWD.
         for file in &mut files {
             if let Ok(absolute) = std::path::absolute(file.as_path()) {
                 *file = absolute;
@@ -384,12 +514,20 @@ impl InterceptorSet {
             .await
             .map_err(|err| interceptor_error(&files[0], "load", format!("context init: {err}")))?;
 
-        // Install `__httpcFetch`, then import every entry file.
+        // Install `__httpcFetch` + `__httpcRunRequest` + `__httpcLog`,
+        // then import every entry file.
         let bootstrap = bootstrap_source(&files);
+        let logs = Arc::new(Mutex::new(Vec::new()));
         let outcome = run_guarded(&deadline, LOAD_TIMEOUT, {
             let fetcher = fetcher.clone();
+            let http_path = http_path.clone();
+            let exec = exec.clone();
+            let vars = vars.clone();
+            let logs = logs.clone();
             context.async_with(async move |ctx| {
                 install_fetch_host(&ctx, fetcher)?;
+                install_run_request_host(&ctx, http_path, exec, vars)?;
+                install_log_host(&ctx, logs)?;
                 let promise = ctx
                     .eval_promise(bootstrap.as_str())
                     .map_err(|err| JsFailure::from_js(&ctx, err))?;
@@ -456,8 +594,17 @@ impl InterceptorSet {
             files,
             sorted,
             deadline,
+            logs,
             _runtime: runtime,
         }))
+    }
+
+    /// Drain the `console.*` lines emitted since the last call —
+    /// called once per executed request so each [`RunResult`](crate::RunResult)
+    /// carries exactly the logs of its own hook phases (plus the
+    /// prepare/order phase, which lands on the first result).
+    pub fn take_logs(&self) -> Vec<ScriptLog> {
+        std::mem::take(&mut *self.logs.lock().unwrap_or_else(|poison| poison.into_inner()))
     }
 
     /// Run every `onRequest` hook in order. Returns the request the
@@ -599,6 +746,78 @@ fn install_fetch_host(ctx: &Ctx<'_>, fetcher: SharedFetcher) -> std::result::Res
     .map_err(|err| JsFailure::from_js(ctx, err))?;
     ctx.globals()
         .set("__httpcFetch", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Register `__httpcRunRequest(file, selectorJson) -> envelopeJson` —
+/// the async host function behind the `runRequest()` global.
+/// (`Async` wraps a plain closure that *returns* a future, not an
+/// async closure; the second argument is `null` when the script
+/// omitted the selector.)
+fn install_run_request_host(
+    ctx: &Ctx<'_>,
+    http_path: PathBuf,
+    exec: ExecOptions,
+    vars: VarsProvider,
+) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        Async(
+            move |file: std::string::String, selector: Option<std::string::String>| {
+                let (http_path, exec, vars) = (http_path.clone(), exec.clone(), vars.clone());
+                async move {
+                    let envelope =
+                        execute_run_request(&vars, &exec, &http_path, &file, selector.as_deref());
+                    serde_json::to_string(&envelope).unwrap_or_else(|_| {
+                        "{\"error\":\"runRequest envelope encode failed\"}".to_string()
+                    })
+                }
+            },
+        ),
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcRunRequest", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Register `__httpcLog(level, message, contextJson)` — the sync host
+/// function behind `console.*`. Lines buffer in `logs` until
+/// [`InterceptorSet::take_logs`] drains them after the request; the
+/// context (`{file, phase}` or null) comes from the JS dispatch
+/// helpers, which know which interceptor is executing.
+fn install_log_host(
+    ctx: &Ctx<'_>,
+    logs: Arc<Mutex<Vec<ScriptLog>>>,
+) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        move |level: std::string::String,
+              message: std::string::String,
+              context: Option<std::string::String>| {
+            let (file, phase) = context
+                .and_then(|json| {
+                    let value: JsonValue = serde_json::from_str(&json).ok()?;
+                    let object = value.as_object()?;
+                    Some((
+                        object.get("file")?.as_str()?.to_string(),
+                        object.get("phase")?.as_str()?.to_string(),
+                    ))
+                })
+                .map_or((None, None), |(file, phase)| (Some(file), Some(phase)));
+            logs.lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(ScriptLog {
+                    level,
+                    message,
+                    file,
+                    phase,
+                });
+        },
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcLog", host)
         .map_err(|err| JsFailure::from_js(ctx, err))
 }
 

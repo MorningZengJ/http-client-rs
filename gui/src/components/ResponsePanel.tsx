@@ -5,7 +5,12 @@ import { useLayout } from "../layout";
 import { formatBytes } from "../format";
 import type { ExecResponse, RunResult } from "../types";
 
-type RespView = "body" | "headers" | "cookies";
+type RespView = "body" | "headers" | "cookies" | "logs";
+
+/** Basename of an interceptor path for compact log origins. */
+function fileBase(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
 
 function statusClass(status: number): string {
   if (status >= 200 && status < 300) return "status-2xx";
@@ -141,6 +146,34 @@ function ResultBlock({
           <CookiesList response={response} />
         </div>
       )}
+
+      {view === "logs" && (
+        <div className="resp-section">
+          {result.logs.length === 0 ? (
+            <div className="resp-empty">
+              No console output from interceptors in this run.
+            </div>
+          ) : (
+            <div className="logs-list">
+              {result.logs.map((entry, index) => (
+                <div
+                  key={index}
+                  className={`log-line log-${entry.level}`}
+                >
+                  <span className="log-level">{entry.level}</span>
+                  {entry.file && (
+                    <span className="log-origin">
+                      {fileBase(entry.file)}
+                      {entry.phase ? ` · ${entry.phase}` : ""}
+                    </span>
+                  )}
+                  <span className="log-msg">{entry.message}</span>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
     </>
   );
 }
@@ -193,6 +226,15 @@ export function ResponsePanel() {
           onClick={() => setView("cookies")}
         >
           Cookies
+        </button>
+        <button
+          type="button"
+          role="tab"
+          aria-selected={view === "logs"}
+          className={view === "logs" ? "resp-tab active" : "resp-tab"}
+          onClick={() => setView("logs")}
+        >
+          Logs
         </button>
       </div>
       <div className="response-scroll">

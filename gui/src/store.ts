@@ -198,9 +198,15 @@ const ENV_TEMPLATE = '{\n  "dev": {\n    "host": "https://example.com"\n  }\n}\n
 /**
  * Interceptor stub: working pass-through hooks plus commented examples
  * for every supported import style (Deno-style locals, https, npm:).
- * Valid as both JS and TS.
+ *
+ * Split by extension because the editor's Monaco TS service reads
+ * types differently per language: the JS variant types hook params
+ * via JSDoc (`@param {HttpRequest}`), the TS variant annotates them
+ * (`request: HttpRequest`) — both resolve against the global API
+ * declarations from `editor/interceptorTypes.ts`. Keep the shared
+ * header in sync between the two.
  */
-const INTERCEPTOR_TEMPLATE = `// 目录拦截器：本文件对同目录下所有 .http 生效（仅同目录，不向上查找）。
+const INTERCEPTOR_TEMPLATE_COMMON = `// 目录拦截器：本文件对同目录下所有 .http 生效（仅同目录，不向上查找）。
 // 执行顺序由 order() 返回值升序决定（缺省 0，平局按文件名）。
 // 任一钩子抛异常或超时（5s）会阻断本次请求，并显示文件名与 JS 堆栈。
 //
@@ -210,19 +216,49 @@ const INTERCEPTOR_TEMPLATE = `// 目录拦截器：本文件对同目录下所�
 // import * as remote from "https://example.com/mod.js"; // 在线 JS（磁盘缓存，每天自动清一次）
 // import { z } from "npm:zod";                          // 经 esm.sh CDN 解析；裸包名不支持
 // 钩子内可用全局异步 fetch(url, { method, headers, body })。
+// 钩子内还可 await runRequest("auth.http", "login") 执行另一 .http 中的指定请求，
+// 返回 { status, reason, url, headers, body, elapsedMs }；目标文件的拦截器、>> 保存与 > 提取均不执行。
+// 编辑器提供代码提示：悬停 runRequest / fetch / 钩子参数可查看文档与类型。
+`;
 
+const INTERCEPTOR_TEMPLATE_JS = `${INTERCEPTOR_TEMPLATE_COMMON}
 /** 执行顺序：数值越小越先执行；缺省 0；可 async。 */
 // export function order() { return 10; }
 
-/** 发送前拦截：原地修改 request，或返回替换对象（name/method/url/headers/body）；可 async。 */
+/**
+ * 发送前拦截：原地修改 request，或返回替换对象（name/method/url/headers/body）；可 async。
+ * @param {HttpRequest} request - 即将发送的请求
+ */
 export function onRequest(request) {
   // request.headers.Authorization = "Bearer <token>";
   // if (!request.url.startsWith("https://")) throw new Error("仅允许 https");
   return request;
 }
 
-/** 收到响应后执行（先于 >> 保存与 > 提取）；可 async。 */
+/**
+ * 收到响应后执行（先于 >> 保存与 > 提取）；可 async。
+ * @param {HttpResponse} response - 收到的响应（elapsedMs 只读）
+ * @param {HttpRequest} request - 对应的请求
+ */
 export function onResponse(response, request) {
+  // if (response.status === 401) throw new Error("未授权：" + request.url);
+  // response.headers["X-Debug"] = request.url;
+}
+`;
+
+const INTERCEPTOR_TEMPLATE_TS = `${INTERCEPTOR_TEMPLATE_COMMON}
+/** 执行顺序：数值越小越先执行；缺省 0；可 async。 */
+// export function order(): number { return 10; }
+
+/** 发送前拦截：原地修改 request，或返回替换对象（name/method/url/headers/body）；可 async。 */
+export function onRequest(request: HttpRequest) {
+  // request.headers.Authorization = "Bearer <token>";
+  // if (!request.url.startsWith("https://")) throw new Error("仅允许 https");
+  return request;
+}
+
+/** 收到响应后执行（先于 >> 保存与 > 提取）；可 async。 */
+export function onResponse(response: HttpResponse, request: HttpRequest) {
   // if (response.status === 401) throw new Error("未授权：" + request.url);
   // response.headers["X-Debug"] = request.url;
 }
@@ -637,7 +673,10 @@ export const useStore = create<AppState>((set, get) => {
             ? HTTP_TEMPLATE
             : kind === "env"
               ? ENV_TEMPLATE
-              : INTERCEPTOR_TEMPLATE,
+              : // `last` is already normalized: *.interceptor.js|ts.
+                /\.ts$/i.test(last)
+                ? INTERCEPTOR_TEMPLATE_TS
+                : INTERCEPTOR_TEMPLATE_JS,
         );
       } catch (error) {
         return String(error);

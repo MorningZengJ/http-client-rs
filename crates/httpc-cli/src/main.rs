@@ -123,6 +123,7 @@ async fn run_single(args: RunArgs) -> Result<()> {
         .with_context(|| format!("request failed for {}", args.file.display()))?;
 
     print_request_line(&result);
+    print_logs(&result.logs);
     print_response(&result.response, args.verbose);
     print_saved(&result.saved);
     Ok(())
@@ -139,6 +140,7 @@ async fn run_all(args: RunArgs) -> Result<()> {
             println!();
         }
         print_request_line(result);
+        print_logs(&result.logs);
         print_response(&result.response, args.verbose);
         print_saved(&result.saved);
     }
@@ -210,6 +212,30 @@ fn print_response(response: &httpc_core::exec::ExecResponse, verbose: bool) {
         .pretty_body()
         .unwrap_or_else(|| response.body_text());
     println!("{text}");
+}
+
+/// Interceptor `console.*` output, one line per entry: `log: [file
+/// phase] level message` — printed between the request line and the
+/// response so script context reads top-down.
+fn print_logs(logs: &[httpc_core::intercept::ScriptLog]) {
+    for entry in logs {
+        let level = match entry.level.as_str() {
+            "error" => entry.level.red(),
+            "warn" => entry.level.yellow(),
+            other => other.dimmed(),
+        };
+        let origin = match (&entry.file, &entry.phase) {
+            (Some(file), Some(phase)) => {
+                let name = std::path::Path::new(file)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.clone());
+                format!("{} ", format!("[{name} {phase}]").dimmed())
+            }
+            _ => String::new(),
+        };
+        println!("{} {level} {origin}{}", "log:".dimmed(), entry.message);
+    }
 }
 
 fn print_saved(saved: &[httpc_core::SavedFile]) {

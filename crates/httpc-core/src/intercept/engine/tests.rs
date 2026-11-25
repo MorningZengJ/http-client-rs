@@ -3,7 +3,9 @@
 //! loader's blocking-fetch seam).
 
 use super::*;
+use crate::exec::{ExecOptions, ProxySetting};
 use crate::intercept::fetcher::{FetchResponse, HttpFetcher};
+use crate::vars::VarMap;
 use std::collections::HashMap;
 use std::sync::Mutex;
 
@@ -92,7 +94,10 @@ async fn prepare_mock(
     options: &RunOptions,
     mock: Arc<MockFetcher>,
 ) -> Result<Option<InterceptorSet>> {
-    InterceptorSet::prepare_with_fetcher(&http_path(dir), options, mock).await
+    // Default empty variable view; tests that exercise `runRequest`
+    // against a live chain go through `run_str` / `run_all_str`.
+    let vars: VarsProvider = Arc::new(VarMap::new);
+    InterceptorSet::prepare_with_fetcher(&http_path(dir), options, mock, vars).await
 }
 
 /// `expect_err` without the `Debug` bound (`InterceptorSet` holds a
@@ -436,4 +441,515 @@ fn fetch_init_parsing_routes_into_the_request() {
     assert!(bad.error.is_some(), "invalid JSON reported");
     let bad_type = execute_fetch(&fetcher, "http://x.test/write", Some(r#"{"method": 42}"#));
     assert!(bad_type.error.is_some(), "wrong types reported");
+}
+
+// ---------------------------------------------------------------------------
+// runRequest global
+// ---------------------------------------------------------------------------
+
+/// Minimal blocking HTTP server on a throwaway loopback port:
+/// `/login` answers with a token JSON, every other path echoes the
+/// request path. Dropping sends a `/__stop` sentinel and joins the
+/// thread (also runs during panic unwinding).
+struct TestServer {
+    port: u16,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl TestServer {
+    fn spawn() -> Self {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind test server");
+        let port = listener.local_addr().expect("local addr").port();
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 8192];
+                let mut read = Vec::new();
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            read.extend_from_slice(&buf[..n]);
+                            if read.windows(4).any(|window| window == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let text = String::from_utf8_lossy(&read);
+                let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+                if path == "/__stop" {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    break;
+                }
+                let body = if path.starts_with("/login") {
+                    r#"{"token":"t-42"}"#.to_string()
+                } else {
+                    path.clone()
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        Self {
+            port,
+            handle: Some(handle),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{}", self.port, path)
+    }
+}
+
+impl Drop for TestServer {
+    fn drop(&mut self) {
+        use std::io::{Read, Write};
+        if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.port)) {
+            let _ = stream.write_all(b"GET /__stop HTTP/1.1\r\nHost: test\r\n\r\n");
+            let mut buf = [0u8; 256];
+            let _ = stream.read(&mut buf);
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
+/// Options for tests that hit the local [`TestServer`]: interceptors
+/// on, proxy pinned to `Direct` so environment proxies can't hijack
+/// loopback traffic.
+fn local_options() -> RunOptions {
+    RunOptions {
+        interceptors: InterceptorMode::Enabled,
+        exec: ExecOptions {
+            proxy: ProxySetting::Direct,
+            ..Default::default()
+        },
+        ..Default::default()
+    }
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_request_by_name_index_and_default() {
+    let server = TestServer::spawn();
+    let dir = temp_dir("runreq");
+    write(
+        &dir,
+        "auth.http",
+        &format!(
+            "### login\nGET {}\n\n### other\nGET {}\n",
+            server.url("/login"),
+            server.url("/other")
+        ),
+    );
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest(request) {
+            const first = await runRequest("auth.http");
+            const byName = await runRequest("auth.http", "login");
+            const byIndex = await runRequest("auth.http", 1);
+            request.headers["X-First"] = String(first.status) + "|" + first.body;
+            request.headers["X-Name"] = String(byName.status) + "|" + byName.body;
+            request.headers["X-Index"] = byIndex.body;
+            request.headers["X-Shape"] =
+                typeof byName.elapsedMs + "," + Object.keys(byName.headers).length;
+        }"#,
+    );
+
+    let set = prepare_mock(&dir, &local_options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let out = set
+        .on_request(sample_request())
+        .await
+        .expect("runRequest succeeds");
+    assert_eq!(header(&out, "X-First"), Some(r#"200|{"token":"t-42"}"#));
+    assert_eq!(header(&out, "X-Name"), Some(r#"200|{"token":"t-42"}"#));
+    assert_eq!(header(&out, "X-Index"), Some("/other"));
+    // Same shape `onResponse` hooks receive: elapsedMs is a number,
+    // headers is a populated plain object.
+    let shape = header(&out, "X-Shape").expect("shape header");
+    let mut parts = shape.splitn(2, ',');
+    assert_eq!(parts.next(), Some("number"), "elapsedMs is a number");
+    assert_ne!(parts.next(), Some("0"), "headers populated: {shape}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_request_resolves_relative_and_absolute_paths() {
+    let server = TestServer::spawn();
+    let dir = temp_dir("runrel");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    write(
+        &dir.join("sub"),
+        "auth.http",
+        &format!("### login\nGET {}\n", server.url("/login")),
+    );
+    let absolute = dir.join("sub/auth.http");
+    let absolute_json = serde_json::to_string(&absolute.to_string_lossy()).unwrap();
+    let interceptor = format!(
+        "export async function onRequest(request) {{\n\
+           const rel = await runRequest(\"sub/auth.http\", \"login\");\n\
+           const abs = await runRequest({absolute_json}, \"login\");\n\
+           request.headers[\"X-Rel\"] = String(rel.status) + \"|\" + rel.body;\n\
+           request.headers[\"X-Abs\"] = String(abs.status);\n\
+         }}"
+    );
+    write(&dir, "rel.interceptor.js", &interceptor);
+
+    let set = prepare_mock(&dir, &local_options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let out = set
+        .on_request(sample_request())
+        .await
+        .expect("both paths resolve");
+    assert_eq!(
+        header(&out, "X-Rel"),
+        Some(r#"200|{"token":"t-42"}"#),
+        "relative path resolves against the current .http file's directory"
+    );
+    assert_eq!(header(&out, "X-Abs"), Some("200"), "absolute path passes through");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_request_missing_file_blocks() {
+    let dir = temp_dir("runmiss");
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest() {
+            await runRequest("nope.http");
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let err = set
+        .on_request(sample_request())
+        .await
+        .expect_err("missing target blocks");
+    let text = err.to_string();
+    assert!(text.contains("caller.interceptor.js"), "{text}");
+    assert!(text.contains("runRequest:"), "{text}");
+    assert!(text.contains("failed to read"), "{text}");
+    assert!(text.contains("nope.http"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_request_missing_request_blocks() {
+    let dir = temp_dir("runnoreq");
+    write(&dir, "auth.http", "GET http://target.test/\n");
+
+    // By name.
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest() {
+            await runRequest("auth.http", "nope");
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let text = set
+        .on_request(sample_request())
+        .await
+        .expect_err("unknown name blocks")
+        .to_string();
+    assert!(text.contains("runRequest:"), "{text}");
+    assert!(text.contains(r#"request not found: name "nope""#), "{text}");
+
+    // By index.
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest() {
+            await runRequest("auth.http", 99);
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let text = set
+        .on_request(sample_request())
+        .await
+        .expect_err("unknown index blocks")
+        .to_string();
+    assert!(text.contains("runRequest:"), "{text}");
+    assert!(text.contains("request not found: index 99"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_request_unresolvable_var_blocks() {
+    let dir = temp_dir("runvar");
+    write(&dir, "auth.http", "GET http://127.0.0.1:1/{{missing}}\n");
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest() {
+            await runRequest("auth.http");
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let text = set
+        .on_request(sample_request())
+        .await
+        .expect_err("undefined variable blocks before any network I/O")
+        .to_string();
+    assert!(text.contains("runRequest:"), "{text}");
+    assert!(text.contains("undefined variable"), "{text}");
+    assert!(text.contains("{{missing}}"), "{text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn run_request_bad_selector_type_blocks() {
+    let dir = temp_dir("runsel");
+    write(&dir, "auth.http", "GET http://target.test/\n");
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest() {
+            await runRequest("auth.http", {});
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let text = set
+        .on_request(sample_request())
+        .await
+        .expect_err("wrong selector type blocks in the JS wrapper")
+        .to_string();
+    assert!(text.contains("runRequest:"), "{text}");
+    assert!(
+        text.contains("second argument must be a string"),
+        "{text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_request_skips_target_interceptors_and_side_effects() {
+    let server = TestServer::spawn();
+    let dir = temp_dir("runevil");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    // Target request carries both side-effect directives; its own
+    // directory holds an interceptor that throws if ever loaded.
+    write(
+        &dir.join("sub"),
+        "target.http",
+        &format!(
+            "### go\nGET {}\n>> out.txt\n> tok = body\n",
+            server.url("/go")
+        ),
+    );
+    write(
+        &dir.join("sub"),
+        "evil.interceptor.js",
+        r#"export function onRequest() {
+            throw new Error("evil interceptor ran");
+        }"#,
+    );
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest(request) {
+            const r = await runRequest("sub/target.http", "go");
+            request.headers["X-Go"] = String(r.status) + "|" + r.body;
+        }"#,
+    );
+
+    // Success alone proves the target interceptor never loaded (it
+    // would throw and block the run through runRequest's envelope).
+    let set = prepare_mock(&dir, &local_options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let out = set
+        .on_request(sample_request())
+        .await
+        .expect("nested run ignores target interceptors");
+    assert_eq!(header(&out, "X-Go"), Some("200|/go"));
+    assert!(
+        !dir.join("sub/out.txt").exists(),
+        ">> save must not run for a nested request"
+    );
+    assert!(
+        !dir.join("sub/.httpc-session.json").exists(),
+        "> extraction must not persist for a nested request"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_request_sees_live_chain_vars_mid_run_all() {
+    let server = TestServer::spawn();
+    let dir = temp_dir("runchain");
+    write(
+        &dir,
+        "main.http",
+        &format!(
+            "### first\nGET {}\n> token = json.token\n\n### second\nGET {}\n",
+            server.url("/login"),
+            server.url("/ping")
+        ),
+    );
+    write(
+        &dir,
+        "target.http",
+        &format!("### whoami\nGET {}\n", server.url("/whoami/{{token}}")),
+    );
+    write(
+        &dir,
+        "chain.interceptor.js",
+        r#"export async function onRequest(request) {
+            if (request.name !== "second") return;
+            const r = await runRequest("target.http", "whoami");
+            request.headers["X-Seen"] = r.body;
+        }"#,
+    );
+
+    let path = dir.join("main.http");
+    // Request 1 extracts `token` into the chain; request 2's hook must
+    // see it through the live VarsProvider when resolving the target.
+    let results = crate::run_all(&path, &local_options())
+        .await
+        .expect("chain runs");
+    assert_eq!(results.len(), 2);
+    let seen = results[1]
+        .request
+        .headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("X-Seen"))
+        .map(|(_, value)| value.as_str());
+    assert_eq!(
+        seen,
+        Some("/whoami/t-42"),
+        "nested request resolved {{token}} extracted earlier in the same run"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn console_lines_buffer_with_file_phase_and_formatting() {
+    let dir = temp_dir("console");
+    write(
+        &dir,
+        "log.interceptor.js",
+        r#"export function order() {
+            console.log("ordering");
+            return 0;
+        }
+        export async function onRequest(request) {
+            console.log("hello", 42, { a: 1 });
+            console.warn("careful");
+            console.error(new Error("boom"));
+        }"#,
+    );
+
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+
+    // order() runs during prepare — its line is already buffered.
+    let order_logs = set.take_logs();
+    assert_eq!(order_logs.len(), 1, "{order_logs:?}");
+    assert_eq!(order_logs[0].level, "log");
+    assert_eq!(order_logs[0].message, "ordering");
+    assert_eq!(order_logs[0].phase.as_deref(), Some("order"));
+    assert!(
+        order_logs[0]
+            .file
+            .as_deref()
+            .unwrap_or("")
+            .ends_with("log.interceptor.js"),
+        "{order_logs:?}"
+    );
+
+    set.on_request(sample_request()).await.expect("hooks run");
+    let logs = set.take_logs();
+    assert_eq!(logs.len(), 3, "{logs:?}");
+    assert_eq!(logs[0].message, r#"hello 42 {"a":1}"#);
+    assert_eq!(logs[0].phase.as_deref(), Some("onRequest"));
+    assert_eq!(logs[1].level, "warn");
+    assert_eq!(logs[1].message, "careful");
+    assert_eq!(logs[2].level, "error");
+    assert_eq!(logs[2].message, "Error: boom");
+    // DRAIN semantics: nothing accumulates after take_logs.
+    assert!(set.take_logs().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_result_carries_console_logs() {
+    let server = TestServer::spawn();
+    let dir = temp_dir("runlog");
+    write(
+        &dir,
+        "demo.http",
+        &format!("### main\nGET {}\n", server.url("/ping")),
+    );
+    write(
+        &dir,
+        "log.interceptor.js",
+        r#"export async function onRequest(request) {
+            console.log("seen", request.method);
+        }"#,
+    );
+
+    let path = dir.join("demo.http");
+    let content = std::fs::read_to_string(&path).unwrap();
+    let result = crate::run_str(&content, &path, None, None, &local_options())
+        .await
+        .expect("run succeeds");
+    assert_eq!(result.logs.len(), 1, "{:?}", result.logs);
+    assert_eq!(result.logs[0].level, "log");
+    assert_eq!(result.logs[0].message, "seen GET");
+    assert_eq!(result.logs[0].phase.as_deref(), Some("onRequest"));
+    assert!(
+        result.logs[0]
+            .file
+            .as_deref()
+            .unwrap_or("")
+            .ends_with("log.interceptor.js"),
+        "{:?}",
+        result.logs
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

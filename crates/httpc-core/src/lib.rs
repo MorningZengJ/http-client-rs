@@ -15,6 +15,7 @@
 //! in a file sequentially, letting extracted variables flow forward.
 
 use std::path::{Path, PathBuf};
+use std::sync::{Arc, RwLock};
 
 use crate::env::Environments;
 use crate::error::Result;
@@ -73,6 +74,9 @@ pub struct RunResult {
     pub response: ExecResponse,
     /// Files written by `>>` / `>>!` directives.
     pub saved: Vec<SavedFile>,
+    /// `console.*` lines emitted by interceptors for this request
+    /// (the prepare/`order` phase lands on the first result).
+    pub logs: Vec<intercept::ScriptLog>,
 }
 
 /// Parse `path`, select a request, resolve variables, execute it, store
@@ -110,12 +114,18 @@ pub async fn run_str(
 ) -> Result<RunResult> {
     let file = parser::parse_str(content, path)?;
     let request = file.select(name, index)?.clone();
-    let mut chain = ChainState::load(&file.path, options)?;
-    let interceptors = intercept::InterceptorSet::prepare(&file.path, options).await?;
-    let result = run_one(&file, &request, &chain, options, interceptors.as_ref()).await?;
+    let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
+    let interceptors =
+        intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
+            .await?;
+    let mut result = run_one(&file, &request, &chain, options, interceptors.as_ref()).await?;
+    if let Some(interceptors) = interceptors {
+        result.logs = interceptors.take_logs();
+    }
     if !request.extract.is_empty() {
-        chain.apply_extracts(&request, &result.response)?;
-        chain.session.save(&file.path)?;
+        let mut guard = chain.write().unwrap_or_else(|poison| poison.into_inner());
+        guard.apply_extracts(&request, &result.response)?;
+        guard.session.save(&file.path)?;
     }
     Ok(result)
 }
@@ -135,15 +145,21 @@ pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> Result<Vec
 /// Buffer variant of [`run_all`] (see [`run_str`]).
 pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> Result<Vec<RunResult>> {
     let file = parser::parse_str(content, path)?;
-    let mut chain = ChainState::load(&file.path, options)?;
+    let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
     // One interceptor set (one QuickJS runtime) for the whole chain.
-    let interceptors = intercept::InterceptorSet::prepare(&file.path, options).await?;
+    let interceptors =
+        intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
+            .await?;
     let mut results = Vec::with_capacity(file.requests.len());
     for request in &file.requests {
-        let result = run_one(&file, request, &chain, options, interceptors.as_ref()).await?;
+        let mut result = run_one(&file, request, &chain, options, interceptors.as_ref()).await?;
+        if let Some(interceptors) = &interceptors {
+            result.logs = interceptors.take_logs();
+        }
         if !request.extract.is_empty() {
-            chain.apply_extracts(request, &result.response)?;
-            chain.session.save(&file.path)?;
+            let mut guard = chain.write().unwrap_or_else(|poison| poison.into_inner());
+            guard.apply_extracts(request, &result.response)?;
+            guard.session.save(&file.path)?;
         }
         results.push(result);
     }
@@ -223,14 +239,37 @@ impl ChainState {
     }
 }
 
+/// Live variable view handed to the interceptor engine. Invoked on
+/// every `runRequest` call, so variables extracted mid-`run_all` are
+/// visible to later hooks. The read guard is taken and released
+/// inside the closure — never held across an `.await` (std `RwLock`
+/// read locks are not recursively acquirable on Windows).
+fn vars_provider(
+    chain: &Arc<RwLock<ChainState>>,
+    options: &RunOptions,
+) -> intercept::VarsProvider {
+    let chain = Arc::clone(chain);
+    let options = options.clone();
+    Arc::new(move || {
+        chain
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .vars_for(&options)
+    })
+}
+
 async fn run_one(
     file: &HttpFile,
     request: &HttpRequest,
-    chain: &ChainState,
+    chain: &RwLock<ChainState>,
     options: &RunOptions,
     interceptors: Option<&intercept::InterceptorSet>,
 ) -> Result<RunResult> {
-    let vars = chain.vars_for(options);
+    // Statement-local read guard: dropped before any `.await` below.
+    let vars = chain
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .vars_for(options);
     let mut resolved = vars::substitute_request(request, &vars)?;
     // Interception: after variable substitution (hooks see the exact
     // request that would go out) …
@@ -244,11 +283,18 @@ async fn run_one(
         response = interceptors.on_response(&resolved, response).await?;
     }
     let saved = save_targets(&resolved, &file.path, &response)?;
+    // Statement-local read guard again (see above).
+    let selected_environment = chain
+        .read()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .environment
+        .clone();
     Ok(RunResult {
-        selected_environment: chain.environment.clone(),
+        selected_environment,
         request: resolved,
         response,
         saved,
+        logs: Vec::new(),
     })
 }
 
@@ -402,6 +448,29 @@ mod tests {
             json_scalar_to_string(&serde_json::json!({"a":1})),
             r#"{"a":1}"#
         );
+    }
+
+    #[test]
+    fn vars_provider_reads_live_chain_state() {
+        let chain = Arc::new(RwLock::new(ChainState {
+            environment: None,
+            env_vars: VarMap::from([("a".to_string(), "1".to_string())]),
+            session: Session::default(),
+        }));
+        let options = RunOptions::default();
+        let provider = vars_provider(&chain, &options);
+        assert_eq!(provider().get("a").map(String::as_str), Some("1"));
+
+        // Writes between hook calls (e.g. `run_all` extracts) are
+        // visible to the next provider invocation — no stale snapshot.
+        chain
+            .write()
+            .unwrap()
+            .env_vars
+            .insert("b".to_string(), "2".to_string());
+        let vars = provider();
+        assert_eq!(vars.get("b").map(String::as_str), Some("2"));
+        assert_eq!(vars.get("a").map(String::as_str), Some("1"));
     }
 
     #[test]

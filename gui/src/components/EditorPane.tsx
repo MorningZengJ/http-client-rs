@@ -6,6 +6,7 @@ import { api } from "../api";
 import { TabBar } from "./TabBar";
 import { EditorToolbar } from "./EditorToolbar";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
+import { registerRunRequestCompletions } from "../editor/interceptorHints";
 import { LANGUAGE_ID, registerHttpLanguage } from "../editor/httpLanguage";
 import { tokenAt, tokensInLine } from "../editor/jump";
 import { matchesBinding } from "../editor/shortcuts";
@@ -264,6 +265,7 @@ export function EditorPane() {
     editorRef.current = editor;
     registerHttpLanguage();
     registerCompletionProvider();
+    registerRunRequestCompletions();
     editor.updateOptions({ glyphMargin: true });
 
     // IDEA-style: click the glyph in the gutter to run that request.

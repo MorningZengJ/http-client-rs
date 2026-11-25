@@ -21,6 +21,11 @@ export const api = {
     return invoke<RequestSummary[]>("list_requests", { path, content });
   },
 
+  /** Requests of a `.http` file read from disk (runRequest completions). */
+  requestsInFile(path: string): Promise<RequestSummary[]> {
+    return invoke<RequestSummary[]>("requests_in_file", { path });
+  },
+
   diagnostics(
     path: string,
     content: string,

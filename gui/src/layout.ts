@@ -96,7 +96,7 @@ export interface LayoutState extends LayoutPersist {
   /** WorkspaceTree expansion — session-only, survives edge moves. */
   treeExpanded: Set<string>;
   /** ResponsePanel tab — session-only, survives edge moves. */
-  respView: "body" | "headers" | "cookies";
+  respView: "body" | "headers" | "cookies" | "logs";
   /** Live header/icon-drag state; null = not dragging. */
   drag: {
     id: ToolId;

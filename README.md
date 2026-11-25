@@ -218,6 +218,13 @@ export async function onResponse(response, request) { // 可选：收到响应�
   `https://…`（在线 JS，磁盘缓存）、`npm:包名`（经 esm.sh CDN 解析，需为纯 ESM 包）；
   裸包名不支持（明确报错并提示三种写法）；钩子内可用全局
   `await fetch(url, { method, headers, body })`（超时/代理/TLS 跟随本次运行设置）
+- **脚本执行指定请求**：钩子内可用全局 `await runRequest(file, nameOrIndex?)`
+  执行**另一个 `.http` 文件中的指定请求**并拿到响应（形状与 `onResponse` 入参一致：
+  `{ status, reason, url, headers, body, elapsedMs }`）。`file` 为绝对路径或相对当前
+  `.http` 所在目录的路径；第二参数为 `### 名称` 或 0 基索引（省略取文件第一个请求）。
+  目标文件**从磁盘读取**（编辑器里未保存的改动不可见）；目标文件的拦截器、`>>` 保存与
+  `>` 提取**均不执行**（天然无递归、无副作用），`{{变量}}` 用当前运行的上下文解析
+  （`run_all` 中前序请求提取的值可见）；超时/代理/TLS 同样跟随本次运行设置
 - **缓存**：在线模块与 TS 转译结果落磁盘缓存（`app_cache_dir/httpc-script-cache`），
   **每天首次运行自动清一次**；设置页「清除缓存」按钮随时手动清
 - **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 横幅

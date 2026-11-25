@@ -2,6 +2,7 @@
 
 use std::time::{Duration, Instant};
 
+use regex::Regex;
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{Client, Method, Proxy, redirect};
 use serde_json::Value;
@@ -112,10 +113,20 @@ pub(crate) fn build_client(options: &ExecOptions, follow_redirects: bool) -> Res
         ProxySetting::System => {
             // Unset system proxy leaves reqwest's env detection active —
             // "follow the system" includes shell-level configuration.
-            if let Some(url) = system_proxy_url() {
-                builder = builder.proxy(Proxy::all(url.as_str()).map_err(|err| {
-                    HttpcError::InvalidUrl(url.clone(), err.to_string())
-                })?);
+            if let Some(system) = system_proxy() {
+                let proxy_url = reqwest::Url::parse(&system.url).map_err(|err| {
+                    HttpcError::InvalidUrl(system.url.clone(), err.to_string())
+                })?;
+                let bypass = compile_bypass_rules(&system.bypass);
+                // ProxyOverride applies per request URL: listed hosts
+                // (and loopback, unconditionally) go out directly.
+                builder = builder.proxy(Proxy::custom(move |url| {
+                    if system_proxy_bypassed(url, &bypass) {
+                        None
+                    } else {
+                        Some(proxy_url.clone())
+                    }
+                }));
             }
         }
         ProxySetting::Manual(url) => {
@@ -127,10 +138,20 @@ pub(crate) fn build_client(options: &ExecOptions, follow_redirects: bool) -> Res
     Ok(builder.build()?)
 }
 
-/// The Windows system proxy as a full reqwest URL (`HKCU\...\Internet
-/// Settings`); `None` when disabled/unset.
+/// The resolved system proxy: URL plus `ProxyOverride` bypass rules.
+#[derive(Debug, Clone)]
+struct SystemProxy {
+    /// Full proxy URL (already normalized by [`normalize_proxy_server`]).
+    url: String,
+    /// Lowercased, scheme-free rules from `ProxyOverride`.
+    bypass: Vec<String>,
+}
+
+/// The Windows system proxy from `HKCU\...\Internet Settings` —
+/// `ProxyServer` (as a full reqwest URL) plus the `ProxyOverride`
+/// bypass list; `None` when disabled/unset.
 #[cfg(windows)]
-fn system_proxy_url() -> Option<String> {
+fn system_proxy() -> Option<SystemProxy> {
     use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     use winreg::RegKey;
 
@@ -145,12 +166,115 @@ fn system_proxy_url() -> Option<String> {
         return None;
     }
     let server: String = internet.get_value("ProxyServer").ok()?;
-    normalize_proxy_server(&server)
+    let url = normalize_proxy_server(&server)?;
+    let override_raw: String = internet.get_value("ProxyOverride").unwrap_or_default();
+    Some(SystemProxy {
+        url,
+        bypass: parse_proxy_override(&override_raw),
+    })
 }
 
 #[cfg(not(windows))]
-fn system_proxy_url() -> Option<String> {
+fn system_proxy() -> Option<SystemProxy> {
     None
+}
+
+/// Parse a `ProxyOverride` registry value (`;`-separated) into rules:
+/// surrounding whitespace trimmed, lowercased, scheme prefixes stripped
+/// (`http://proxy:8080` → `proxy:8080`). `<local>` and wildcard entries
+/// are kept verbatim for [`compile_bypass_rules`].
+fn parse_proxy_override(raw: &str) -> Vec<String> {
+    raw.split(';')
+        .map(str::trim)
+        .filter(|rule| !rule.is_empty())
+        .map(|rule| {
+            let lower = rule.to_ascii_lowercase();
+            ["http://", "https://"]
+                .into_iter()
+                .find_map(|prefix| lower.strip_prefix(prefix))
+                .unwrap_or(&lower)
+                .to_string()
+        })
+        .collect()
+}
+
+/// One `ProxyOverride` rule compiled for per-URL matching (built once
+/// per client, not per request).
+enum BypassRule {
+    /// `<local>` — hostnames without a dot or colon.
+    Local,
+    /// Exact host, optionally requiring a specific port.
+    Host { host: String, port: Option<u16> },
+    /// Wildcard pattern (`127.*`, `*.local`), optionally with a port.
+    Pattern { regex: Regex, port: Option<u16> },
+}
+
+fn compile_bypass_rules(rules: &[String]) -> Vec<BypassRule> {
+    rules
+        .iter()
+        .map(|rule| {
+            if rule == "<local>" {
+                return BypassRule::Local;
+            }
+            // A trailing `:digits` is a port requirement.
+            let (host, port) = match rule.rsplit_once(':') {
+                Some((head, tail))
+                    if !head.is_empty()
+                        && !tail.is_empty()
+                        && tail.chars().all(|c| c.is_ascii_digit()) =>
+                {
+                    (head, tail.parse::<u16>().ok())
+                }
+                _ => (rule.as_str(), None),
+            };
+            if host.contains('*') {
+                // Glob → anchored regex: split on `*`, escape the
+                // literal parts, rejoin with `.*`.
+                let pattern = host
+                    .split('*')
+                    .map(regex::escape)
+                    .collect::<Vec<_>>()
+                    .join(".*");
+                BypassRule::Pattern {
+                    regex: Regex::new(&format!("^(?:{pattern})$")).expect("glob is a valid regex"),
+                    port,
+                }
+            } else {
+                BypassRule::Host {
+                    host: host.to_string(),
+                    port,
+                }
+            }
+        })
+        .collect()
+}
+
+/// Whether a request URL bypasses the system proxy: the Windows
+/// `ProxyOverride` rules (`localhost;127.*;*.local;<local>;host:port`)
+/// plus loopback, which is always direct regardless of configuration —
+/// a proxy must never loop traffic back into the local machine.
+fn system_proxy_bypassed(url: &reqwest::Url, rules: &[BypassRule]) -> bool {
+    let Some(host) = url.host_str() else {
+        return true;
+    };
+    let host = host.to_ascii_lowercase();
+    // Loopback: IPv4 `127.0.0.0/8`, `localhost`, IPv6 `::1`
+    // (`host_str` may or may not include the brackets).
+    if host == "localhost" || host == "::1" || host == "[::1]" || host.starts_with("127.") {
+        return true;
+    }
+    let port = url.port_or_known_default();
+    rules.iter().any(|rule| {
+        let (matches, rule_port) = match rule {
+            BypassRule::Local => (!host.contains('.') && !host.contains(':'), None),
+            BypassRule::Host {
+                host: expected,
+                port,
+            } => (&host == expected, *port),
+            BypassRule::Pattern { regex, port } => (regex.is_match(&host), *port),
+        };
+        matches && rule_port.is_none_or(|rule_port| Some(rule_port) == port)
+    })
 }
 
 /// Normalize a `ProxyServer` registry value into a reqwest URL. The
@@ -199,7 +323,7 @@ fn normalize_proxy_server(raw: &str) -> Option<String> {
 pub fn effective_proxy_url(setting: &ProxySetting) -> Option<String> {
     match setting {
         ProxySetting::Env | ProxySetting::Direct => None,
-        ProxySetting::System => system_proxy_url(),
+        ProxySetting::System => system_proxy().map(|system| system.url),
         ProxySetting::Manual(url) => Some(url.clone()),
     }
 }
@@ -512,5 +636,58 @@ mod tests {
         // System delegates to the platform reader (registry on Windows,
         // None elsewhere) — must not panic either way.
         let _ = effective_proxy_url(&ProxySetting::System);
+    }
+
+    /// Compile `rules` and ask whether `url` would bypass the proxy.
+    fn bypassed(url: &str, rules: &[String]) -> bool {
+        let url = reqwest::Url::parse(url).expect("test url parses");
+        system_proxy_bypassed(&url, &compile_bypass_rules(rules))
+    }
+
+    #[test]
+    fn proxy_override_parses_windows_rule_forms() {
+        assert_eq!(
+            parse_proxy_override("localhost;127.*;192.168.*;10.*;<local>;*.Corp.com;Proxy.Fr:8080"),
+            vec![
+                "localhost",
+                "127.*",
+                "192.168.*",
+                "10.*",
+                "<local>",
+                "*.corp.com",
+                "proxy.fr:8080"
+            ]
+        );
+        // Scheme prefixes are stripped, whitespace trimmed.
+        assert_eq!(parse_proxy_override(" http://proxy:8080 "), vec!["proxy:8080"]);
+        assert!(parse_proxy_override("").is_empty());
+        assert!(parse_proxy_override(" ; ; ").is_empty());
+    }
+
+    #[test]
+    fn loopback_always_bypasses_even_with_empty_override() {
+        assert!(bypassed("http://127.0.0.1:5000/x", &[]));
+        assert!(bypassed("http://127.1.2.3/", &[]));
+        assert!(bypassed("http://localhost:8080/", &[]));
+        assert!(bypassed("http://[::1]:3000/", &[]));
+        assert!(!bypassed("http://example.com/", &[]));
+    }
+
+    #[test]
+    fn override_wildcards_local_and_ports_match_windows_semantics() {
+        let rules = parse_proxy_override("127.*;*.local;<local>;intranet.corp:8080");
+        // Wildcard prefix match.
+        assert!(bypassed("http://127.0.0.9/", &rules));
+        assert!(!bypassed("http://128.0.0.1/", &rules));
+        // Wildcard suffix match (case-insensitive host).
+        assert!(bypassed("http://NAS.Local/", &rules));
+        // `<local>` = hostname without dots (but not IPv6 literals).
+        assert!(bypassed("http://buildbox/", &rules));
+        assert!(!bypassed("http://buildbox.corp/", &rules));
+        // Port-qualified rule: same port bypasses, others don't.
+        assert!(bypassed("http://intranet.corp:8080/", &rules));
+        assert!(!bypassed("http://intranet.corp/", &rules));
+        // Nothing matches → proxied.
+        assert!(!bypassed("http://example.com/", &rules));
     }
 }
