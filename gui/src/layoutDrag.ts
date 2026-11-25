@@ -29,14 +29,16 @@ interface StackTarget {
   zone: ZoneId;
 }
 
-type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget;
+type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget | "section";
 
 /**
  * Resize drag for every split handle: edge widths/heights, the zone
- * splitter inside an edge, and stack splitters inside a zone. All follow
- * the original pointer-capture pattern from App.tsx — startValue-anchored
- * deltas, clamps negotiated against live layout, body.splitting cursor
- * lock, persist-on-release only when actually moved.
+ * splitter inside an edge, stack splitters inside a zone, and the section
+ * splitter inside the merged Exchange window. All follow the original
+ * pointer-capture pattern from App.tsx — startValue-anchored deltas,
+ * clamps negotiated against live layout, body.splitting cursor lock,
+ * persist-on-release only when actually moved (the session-only section
+ * size never persists).
  */
 export function startResize(
   spec: ResizeSpec,
@@ -65,7 +67,8 @@ export function startResize(
     );
   const finishCommon = () => {
     releaseBody();
-    if (moved) layout().persistLayout();
+    // The section splitter drives session-only state — never localStorage.
+    if (moved && spec !== "section") layout().persistLayout();
   };
 
   if (typeof spec === "object" && spec.kind === "zone") {
@@ -163,6 +166,44 @@ export function startResize(
       "splitting",
       horizontal ? "splitting-col" : "splitting-row",
     );
+    return;
+  }
+
+  if (spec === "section") {
+    // ---- ExchangePanel section splitter: Request section height ----
+    // Must run before the `spec === "bottom"` check below, otherwise the
+    // string falls through to the EdgeId branch.
+    const container = handle.parentElement;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    // Anchor on the Request section's live height at pointer-down (it
+    // sits ABOVE the splitter, so the delta is NOT negated).
+    const targetEl = container.querySelector<HTMLElement>(
+      '.exchange-sec[data-sec="request"]',
+    );
+    const measured = targetEl?.getBoundingClientRect();
+    const anchor = measured ? measured.height : containerRect.height / 2;
+    latest = anchor;
+
+    const onMove = (ev: PointerEvent) => {
+      moved = true;
+      // 72 ≈ section header + a sliver of content; the ceiling leaves
+      // room for the Response header and the splitter itself.
+      const min = 72;
+      const max = Math.max(min, containerRect.height - 72);
+      latest = clamp(anchor + (ev.clientY - y0), min, max);
+      layout().setSectionSize(latest);
+    };
+    const finish = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", finish);
+      handle.removeEventListener("pointercancel", finish);
+      finishCommon();
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", finish);
+    document.body.classList.add("splitting", "splitting-row");
     return;
   }
 

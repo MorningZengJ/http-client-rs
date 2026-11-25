@@ -106,6 +106,16 @@ export const api = {
     return invoke<void>("clear_script_cache");
   },
 
+  /** Raw `<config>/history.json` contents, or `"[]"` when missing. */
+  loadHistory(): Promise<string> {
+    return invoke<string>("load_history");
+  },
+
+  /** Overwrite `<config>/history.json` (frontend owns the schema). */
+  saveHistory(contents: string): Promise<void> {
+    return invoke<void>("save_history", { contents });
+  },
+
   /**
    * Probe `testUrl` through the DRAFT settings (tested before saving);
    * the backend also persists the URL for the next echo.

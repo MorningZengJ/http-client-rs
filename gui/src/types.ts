@@ -110,6 +110,20 @@ export interface RunResult {
   logs: ScriptLog[];
 }
 
+/** One recorded execution in the request-history panel. */
+export interface HistoryEntry {
+  /** Uniqueness key: source path + method + wire URL (see history.ts). */
+  id: string;
+  /** Absolute path of the `.http` file the run started from (group key). */
+  path: string;
+  /** Basename of `path`, shown as the group header. */
+  fileName: string;
+  /** Epoch ms of the run that last upserted this entry. */
+  ranAt: number;
+  /** The full result as it went out / came back at `ranAt`. */
+  result: RunResult;
+}
+
 /** Node of the workspace tree returned by the `scan_workspace` command. */
 export interface WorkspaceNode {
   /** Absolute path (files and directories alike). */

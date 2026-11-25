@@ -2,10 +2,12 @@ import { create } from "zustand";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { monaco } from "./editor/setup";
+import { sanitizeHistory, upsertHistory } from "./history";
 import { applySkin } from "./skins";
 import type {
   AppSettings,
   Diagnostic,
+  HistoryEntry,
   RequestSummary,
   RunResult,
   SkinKind,
@@ -95,6 +97,14 @@ export interface AppState {
    * fast until switched back; never persisted, restarts online.
    */
   offline: boolean;
+  /**
+   * Request-history rows, newest first — global, not per-tab. The
+   * Request/Response panels follow `selectedHistoryId`, never the
+   * active tab, so file/Requests-list navigation cannot disturb them.
+   */
+  history: HistoryEntry[];
+  /** Id of the entry the panels display; null = empty state. */
+  selectedHistoryId: string | null;
   setSettings: (settings: AppSettings) => void;
   /** Persist + apply a skin immediately (appearance page, click-to-commit). */
   commitSkin: (skin: SkinKind) => Promise<void>;
@@ -129,6 +139,10 @@ export interface AppState {
   rescanWorkspace: () => Promise<void>;
   setContent: (content: string) => void;
   selectRequest: (index: number) => void;
+  /** Show one history entry in the Request/Response panels. */
+  selectHistory: (id: string) => void;
+  /** Drop a history row (never touches the source .http file). */
+  deleteHistory: (id: string) => void;
   setActiveEnv: (env: string | null) => void;
   runSelected: () => Promise<void>;
   runAll: () => Promise<void>;
@@ -284,6 +298,23 @@ export const useStore = create<AppState>((set, get) => {
     else localStorage.removeItem(LS_ACTIVE);
   }
 
+  /**
+   * Write `history.json` fire-and-forget. The payload is stringified
+   * NOW (a later mutation must not mutate an in-flight write) and
+   * writes are chained on `saveChain` so they land in mutation order.
+   * Disk failures are non-fatal: the next mutation rewrites the full
+   * current state.
+   */
+  let saveChain: Promise<void> = Promise.resolve();
+  function persistHistory(entries: HistoryEntry[]): void {
+    const text = JSON.stringify(entries);
+    saveChain = saveChain
+      .then(() => api.saveHistory(text))
+      .catch(() => {
+        /* next mutation retries with the full current list */
+      });
+  }
+
   /** Queue a debounced re-analysis of `path` (request list + diagnostics). */
   function scheduleRefresh(path: string | null): void {
     if (!path) return;
@@ -414,6 +445,16 @@ export const useStore = create<AppState>((set, get) => {
       // Results belong to the tab that initiated the run, even when the
       // user switched tabs while the request was in flight.
       if (tabByPath(path)) patchTab(path, { results });
+      // Record into the global history (file+method+URL unique) and
+      // point the Request/Response panels at this batch.
+      const { next, selectedId } = upsertHistory(
+        get().history,
+        path,
+        basename(path),
+        results,
+      );
+      set({ history: next, selectedHistoryId: selectedId });
+      persistHistory(next);
       // `>>` files and session values may have changed; re-analyze.
       scheduleRefresh(path);
     } catch (error) {
@@ -458,6 +499,8 @@ export const useStore = create<AppState>((set, get) => {
     settingsOpen: false,
     settingsCategory: "general",
     offline: false,
+    history: [],
+    selectedHistoryId: null,
 
     setSettings(settings) {
       set({ settings });
@@ -498,6 +541,17 @@ export const useStore = create<AppState>((set, get) => {
         applySkin(settings.skin);
       } catch {
         // Leave null; UI fallbacks mirror the backend defaults.
+      }
+      // History is independent of tabs; load before them so no run can
+      // race this read (execute() needs a tab, and tabs open below).
+      // Failure → empty history; never blocks the rest of the restore,
+      // never raises the error banner (same policy as corrupt LS).
+      // Read-only: saves happen only on mutations (execute/delete).
+      try {
+        const entries = sanitizeHistory(await api.loadHistory());
+        set({ history: entries, selectedHistoryId: entries[0]?.id ?? null });
+      } catch {
+        set({ history: [], selectedHistoryId: null });
       }
       try {
         const rawRoots = localStorage.getItem(LS_ROOTS);
@@ -758,6 +812,21 @@ export const useStore = create<AppState>((set, get) => {
       const path = get().activePath;
       if (!path) return;
       patchTab(path, { selectedIndex: index });
+    },
+
+    selectHistory(id) {
+      if (!get().history.some((entry) => entry.id === id)) return;
+      set({ selectedHistoryId: id });
+    },
+
+    deleteHistory(id) {
+      const next = get().history.filter((entry) => entry.id !== id);
+      set({
+        history: next,
+        selectedHistoryId:
+          get().selectedHistoryId === id ? null : get().selectedHistoryId,
+      });
+      persistHistory(next);
     },
 
     setActiveEnv(env) {

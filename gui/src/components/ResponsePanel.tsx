@@ -1,6 +1,6 @@
 import { useEffect, useRef } from "react";
 import { IconFileCode, IconSparkles } from "@tabler/icons-react";
-import { activeTab, useStore } from "../store";
+import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { formatBytes } from "../format";
 import type { ExecResponse, RunResult } from "../types";
@@ -179,23 +179,33 @@ function ResultBlock({
 }
 
 export function ResponsePanel() {
-  const tab = useStore(activeTab);
+  // The panels follow the globally selected history entry — never the
+  // active tab — so file switches and Requests-list clicks cannot
+  // disturb what is displayed here.
+  const entry = useStore((s) =>
+    s.history.find((h) => h.id === s.selectedHistoryId),
+  );
   const running = useStore((s) => s.running);
-  const results = tab?.results ?? [];
+  const results = entry ? [entry.result] : [];
   // Tab choice lives in the layout store so an edge move (remount)
   // doesn't reset the view.
   const view = useLayout((s) => s.respView);
   const setView = useLayout((s) => s.setRespView);
 
-  // A fresh batch of results returns to Response (probe/user habit:
-  // the status readout is what you want to see after a run). Seeded
-  // with the current count so mounting over existing results is not
-  // mistaken for a fresh batch.
-  const hadResults = useRef(results.length > 0);
+  // Snap back to Response only when a re-run refreshed the entry the
+  // user is already looking at (same id, newer ranAt). Manually
+  // switching entries keeps the current tab — comparing headers across
+  // entries is a valid workflow. Seeded with the mounted values so
+  // mounting over an entry is not mistaken for a refresh.
+  const entryId = entry?.id ?? null;
+  const ranAt = entry?.ranAt ?? null;
+  const prev = useRef({ id: entryId, ranAt });
   useEffect(() => {
-    if (results.length > 0 && !hadResults.current) setView("body");
-    hadResults.current = results.length > 0;
-  }, [results.length, setView]);
+    if (entryId && entryId === prev.current.id && ranAt !== prev.current.ranAt) {
+      setView("body");
+    }
+    prev.current = { id: entryId, ranAt };
+  }, [entryId, ranAt, setView]);
 
   return (
     <aside className="response-rail">
@@ -250,8 +260,8 @@ export function ResponsePanel() {
               <IconFileCode size={56} strokeWidth={1.25} />
               <IconSparkles size={18} className="spark" />
             </div>
-            Run a request to see its <span className="k">status</span>, timing
-            and body here.
+            Select a <span className="k">history</span> entry to see its
+            status, timing and body here.
           </div>
         )}
 

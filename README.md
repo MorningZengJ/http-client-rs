@@ -58,8 +58,21 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 - **编辑器状态行**：语言 chip · Ln/Col（随光标）· UTF-8 · 内容大小 · **格式化**
   （env 标签走 Monaco JSON 格式化；`.http` 就地美化光标所在请求的 JSON body，
   无 body / 非 JSON 只弹 `Format failed` 横幅、不动缓冲）
-- **响应三页签**：Response / Headers / Cookies（Cookies 解析响应 `Set-Cookie`，
-  属性灰字附注），读出卡常驻各页签；空态带线性文档图形
+- **响应页签**：Response / Headers / Cookies / Logs（Cookies 解析响应
+  `Set-Cookie`，属性灰字附注；Logs 为拦截器 `console.*` 输出），读出卡常驻
+  各页签；空态带线性文档图形
+- **Exchange 合并窗口（Request/Response 同屏）**：上半区展示本次**实际发出**
+  的请求——变量替换与 `onRequest` 拦截之后的最终形态（方法色读出卡 +
+  环境/标志位 + 请求头 + JSON 美化的 body），下半区展示响应读出卡与
+  Response/Headers/Cookies/Logs 页签；两区各有一个整行可点的折叠区头
+  （▸/▾，折叠仅会话内生效，手风琴式——任一时刻至少展开一区），中间分隔条可拖动调高（双击复位），
+  `Alt+3` 切换整个窗口
+- **请求记录面板**：执行过的接口按**文件分组**持久记录（同文件内 方法+URL
+  唯一，重跑刷新不重复；上限 200 条），行悬停 × 可删（只删记录、不碰
+  `.http` 文件）；Request/Response 两面板**只跟随该面板的选中项**——切换
+  文件、点请求列表行不再改变它们；默认停靠底部（`Alt+5`），记录存
+  `%APPDATA%\com.httpc.app\history.json`（tmp+rename 原子写，损坏时静默
+  回空）
 - **底部状态栏**：Ready / Running… / Error · Environment（与工具行同一状态
   双向同步，下拉向上弹） · Proxy（manual 显示 `host:port`，system 经
   `effective_proxy` 命令读真实系统代理地址，点击打开设置） ·
@@ -69,7 +82,7 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   http/json 芯片、脏点）
 - **IDEA 式工具窗口（6 贴靠区）**：左上/左下、右上/右下、下左/下右六个停靠区，
   同一区同时只显示一个窗口；三条边各有图标停靠条，图标按所属区分两端分组、
-  随停靠位置摆位（点击显示/隐藏，`Alt+1/2/3` 切换工作区/请求/响应）；
+  随停靠位置摆位（点击显示/隐藏，`Alt+1/2/3/5` 切换工作区/请求/Exchange/记录）；
   拖窗口头或按住图标拖动均可换区（拖拽时六块投放区整块高亮、松手即落、
   Esc 取消），或 ⋮ 菜单「移动到 左上…下右/隐藏」；边内上下（或左右）两区
   之间有分隔线可拖调，悬停亮强调色、双击复位；编辑器恒居中、状态栏恒定；

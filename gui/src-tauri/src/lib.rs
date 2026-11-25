@@ -31,6 +31,8 @@ pub fn run() {
             commands::save_settings,
             commands::test_connection,
             commands::effective_proxy,
+            commands::load_history,
+            commands::save_history,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");

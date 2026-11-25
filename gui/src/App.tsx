@@ -7,7 +7,8 @@ import {
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
-import { ResponsePanel } from "./components/ResponsePanel";
+import { ExchangePanel } from "./components/ExchangePanel";
+import { HistoryPanel } from "./components/HistoryPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
@@ -34,7 +35,8 @@ import "./App.css";
 const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   workspace: () => <WorkspaceTree />,
   requests: () => <RequestList />,
-  response: () => <ResponsePanel />,
+  response: () => <ExchangePanel />,
+  history: () => <HistoryPanel />,
 };
 
 /** Visible tools on a zone, in stack order. */
@@ -156,15 +158,26 @@ function App() {
     }
   }, []);
 
-  // Alt+1/2/3 toggle Workspace/Requests/Response (IDEA convention).
-  // Capture phase so it wins over Monaco; skipped while settings are
-  // open so the shortcut recorder can claim the keystroke instead.
+  // Alt+1/2/3/5 toggle Workspace/Requests/Exchange/History
+  // (IDEA convention). Capture phase so it wins over Monaco; skipped
+  // while settings are open so the shortcut recorder can claim it.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
       const idx = (
-        { Digit1: "workspace", Digit2: "requests", Digit3: "response" } as const
-      )[e.code as "Digit1" | "Digit2" | "Digit3"];
+        {
+          Digit1: "workspace",
+          Digit2: "requests",
+          Digit3: "response",
+          Digit5: "history",
+        } as const
+      )[
+        e.code as
+          | "Digit1"
+          | "Digit2"
+          | "Digit3"
+          | "Digit5"
+      ];
       if (!idx) return;
       if (useStore.getState().settingsOpen) return;
       e.preventDefault();

@@ -1,5 +1,11 @@
 import { create } from "zustand";
-import { IconExchange, IconFolders, IconList, type TablerIcon } from "@tabler/icons-react";
+import {
+  IconExchange,
+  IconFolders,
+  IconHistory,
+  IconList,
+  type TablerIcon,
+} from "@tabler/icons-react";
 
 /**
  * IDEA-style tool-window layout: three dockable edges, each split into
@@ -8,7 +14,11 @@ import { IconExchange, IconFolders, IconList, type TablerIcon } from "@tabler/ic
  * The editor is always the center; the status bar is fixed chrome.
  */
 
-export type ToolId = "workspace" | "requests" | "response";
+export type ToolId =
+  | "workspace"
+  | "requests"
+  | "response"
+  | "history";
 export type EdgeId = "left" | "right" | "bottom";
 export type ZoneId =
   | "leftTop"
@@ -67,7 +77,10 @@ export const TOOLS: Record<
 > = {
   workspace: { title: "Workspace", icon: IconFolders, defaultZone: "leftTop", alt: "1" },
   requests: { title: "Requests", icon: IconList, defaultZone: "leftBottom", alt: "2" },
-  response: { title: "Response", icon: IconExchange, defaultZone: "rightTop", alt: "3" },
+  // `request` merged into `response` (ExchangePanel) — its default zone
+  // rightBottom is intentionally empty.
+  response: { title: "Exchange", icon: IconExchange, defaultZone: "rightTop", alt: "3" },
+  history: { title: "History", icon: IconHistory, defaultZone: "bottomLeft", alt: "5" },
 };
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
@@ -97,6 +110,11 @@ export interface LayoutState extends LayoutPersist {
   treeExpanded: Set<string>;
   /** ResponsePanel tab — session-only, survives edge moves. */
   respView: "body" | "headers" | "cookies" | "logs";
+  /** ExchangePanel section collapse — session-only, survives edge moves. */
+  reqCollapsed: boolean;
+  respCollapsed: boolean;
+  /** px height of the Request section while both are expanded; null = natural. */
+  sectionSize: number | null;
   /** Live header/icon-drag state; null = not dragging. */
   drag: {
     id: ToolId;
@@ -125,6 +143,10 @@ export interface LayoutState extends LayoutPersist {
   expandRoots: (paths: string[]) => void;
   toggleTreeExpanded: (path: string) => void;
   setRespView: (view: LayoutState["respView"]) => void;
+  /** Collapse/expand one ExchangePanel section (session-only). */
+  toggleSection: (which: "request" | "response") => void;
+  setSectionSize: (size: number) => void;
+  clearSectionSize: () => void;
 
   beginDrag: (id: ToolId, x: number, y: number) => void;
   updateDrag: (x: number, y: number) => void;
@@ -144,10 +166,15 @@ function defaultLayout(): LayoutPersist {
       leftBottom: ["requests"],
       rightTop: ["response"],
       rightBottom: [],
-      bottomLeft: [],
+      bottomLeft: ["history"],
       bottomRight: [],
     },
-    visible: { workspace: true, requests: true, response: true },
+    visible: {
+      workspace: true,
+      requests: true,
+      response: true,
+      history: true,
+    },
     edgeSize: { left: EDGE_DEFAULTS.left, right: EDGE_DEFAULTS.right, bottom: null },
     zoneSize: { left: null, right: null, bottom: null },
     stackSize: {},
@@ -279,14 +306,33 @@ function sanitize(parsed: unknown): LayoutPersist | null {
       zones[z].push(item);
     }
   }
-  // Tools that vanished entirely return to their default zone.
+  // Pre-merge payloads listed `request` as its own tool; it was folded
+  // into `response` (ExchangePanel), so its zone/stackSize entries are
+  // dropped by the filters above. Remember its visibility for the
+  // migration below — read from the raw payload, since `visible` is
+  // rebuilt fresh from TOOL_IDS (which no longer has `request`).
+  const legacyReqVisible =
+    (p.visible as Record<string, unknown> | undefined)?.request === true;
+  // (v1 never shipped, so fromV1's payload skips this OR — accepted.)
+  // Tools absent from the payload (vanished, or introduced by an app
+  // upgrade) return to their default zone.
+  const introduced: ToolId[] = [];
   for (const id of TOOL_IDS) {
-    if (!seen.has(id)) zones[TOOLS[id].defaultZone].push(id);
+    if (!seen.has(id)) {
+      zones[TOOLS[id].defaultZone].push(id);
+      introduced.push(id);
+    }
   }
 
   const visible = {} as Record<ToolId, boolean>;
   for (const id of TOOL_IDS) {
     visible[id] = typeof p.visible?.[id] === "boolean" ? p.visible[id] : true;
+  }
+  // An introduced tool never steals its zone from a tool the payload
+  // already shows there — it lands hidden until toggled (Alt+N / stripe).
+  for (const id of introduced) {
+    const zone = ZONES.find((z) => zones[z].includes(id));
+    if (zone && zones[zone].some((t) => t !== id && visible[t])) visible[id] = false;
   }
   // Enforce one visible tool per zone on load (legacy payloads could show
   // several): keep the most recently placed — last in the zone's order,
@@ -299,6 +345,16 @@ function sanitize(parsed: unknown): LayoutPersist | null {
       if (kept) visible[t] = false;
       else kept = true;
     }
+  }
+  // Migration: a user who showed only the old `request` window must still
+  // see the merged Exchange window. Runs after the one-per-zone
+  // enforcement so the guarantee holds even when `response` lost the fight
+  // in its zone; revealing it hides that zone's other visible tools —
+  // same semantics as toggleTool. Idempotent, so no write-back needed.
+  if (legacyReqVisible && !visible.response) {
+    visible.response = true;
+    const zone = ZONES.find((z) => zones[z].includes("response"));
+    if (zone) for (const t of zones[zone]) if (t !== "response") visible[t] = false;
   }
 
   const es = p.edgeSize;
@@ -441,6 +497,9 @@ export const useLayout = create<LayoutState>((set, get) => {
     ...initial,
     treeExpanded: new Set<string>(),
     respView: "body",
+    reqCollapsed: false,
+    respCollapsed: false,
+    sectionSize: null,
     drag: null,
 
     toggleTool: (id) => {
@@ -557,6 +616,22 @@ export const useLayout = create<LayoutState>((set, get) => {
     },
 
     setRespView: (view) => set({ respView: view }),
+
+    // Session-only: bare set() like setRespView — never reaches write().
+    toggleSection: (which) => {
+      const { reqCollapsed, respCollapsed } = get();
+      if (which === "request") {
+        const next = !reqCollapsed;
+        // Accordion rule: never both collapsed — collapsing one while the
+        // other is down expands the other (session-only state).
+        set({ reqCollapsed: next, respCollapsed: next ? false : respCollapsed });
+      } else {
+        const next = !respCollapsed;
+        set({ respCollapsed: next, reqCollapsed: next ? false : reqCollapsed });
+      }
+    },
+    setSectionSize: (size) => set({ sectionSize: Math.round(size) }),
+    clearSectionSize: () => set({ sectionSize: null }),
 
     beginDrag: (id, x, y) => {
       const rects = dropZoneRects(get().edgeSize);

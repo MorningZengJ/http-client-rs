@@ -250,6 +250,39 @@ pub fn clear_script_cache(app: tauri::AppHandle) -> Result<(), String> {
     httpc_core::intercept::loader::clear_script_cache(&dir).map_err(to_string)
 }
 
+/// `<app_config_dir>/history.json` — the request-history panel's store,
+/// as a raw JSON string. The schema is owned by the frontend (`RunResult`
+/// has no `Deserialize`), so Rust only moves bytes; a missing file is an
+/// empty history, not an error.
+#[tauri::command]
+pub fn load_history(app: tauri::AppHandle) -> Result<String, String> {
+    use tauri::Manager;
+    let path = app
+        .path()
+        .app_config_dir()
+        .map_err(to_string)?
+        .join("history.json");
+    match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(text),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+            Ok("[]".to_string())
+        }
+        Err(err) => Err(to_string(err)),
+    }
+}
+
+/// Persist the whole history via temp-file + rename: a crash mid-write
+/// leaves the previous `history.json` intact instead of a torn file.
+#[tauri::command]
+pub fn save_history(app: tauri::AppHandle, contents: String) -> Result<(), String> {
+    use tauri::Manager;
+    let dir = app.path().app_config_dir().map_err(to_string)?;
+    std::fs::create_dir_all(&dir).map_err(to_string)?;
+    let tmp = dir.join("history.json.tmp");
+    std::fs::write(&tmp, &contents).map_err(to_string)?;
+    std::fs::rename(&tmp, dir.join("history.json")).map_err(to_string)
+}
+
 /// Where a Ctrl+click on `{{name}}` should navigate: the defining file
 /// plus a 0-based cursor position (UTF-16 columns, Monaco-style).
 #[derive(serde::Serialize)]

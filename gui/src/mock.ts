@@ -5,7 +5,8 @@
  * builds.
  */
 import type { AppState } from "./store";
-import type { RunResult } from "./types";
+import { makeHistoryId } from "./history";
+import type { HistoryEntry, RunResult } from "./types";
 
 export function isMockRequested(): boolean {
   return import.meta.env.DEV && window.location.hash === "#mock";
@@ -79,6 +80,45 @@ export function mockState(): Partial<AppState> {
     ],
   };
 
+  // Three history rows across two files — exercises grouping, selection
+  // and the decoupled Request/Response panels in #mock.
+  const now = Date.now();
+  const entryOf = (
+    path: string,
+    fileName: string,
+    ranAt: number,
+    patch: Partial<RunResult["request"]>,
+    status = 200,
+  ): HistoryEntry => {
+    const request = { ...result.request, ...patch };
+    const response = {
+      ...result.response,
+      status,
+      reason: status === 200 ? "OK" : "Bad Request",
+    };
+    const full: RunResult = { ...result, request, response };
+    return {
+      id: makeHistoryId(path, request.method, request.url),
+      path,
+      fileName,
+      ranAt,
+      result: full,
+    };
+  };
+  const history: HistoryEntry[] = [
+    entryOf("C:/demo/alarms.http", "alarms.http", now - 5_000, {}),
+    entryOf("C:/demo/alarms.http", "alarms.http", now - 60_000, {
+      name: "告警统计卡",
+      method: "GET",
+      url: "https://api.internal.example.com/monitor-alarms/alarm/stats",
+    }),
+    entryOf("C:/demo/auth.http", "auth.http", now - 30_000, {
+      name: "登录",
+      method: "POST",
+      url: "https://api.internal.example.com/auth/login",
+    }),
+  ];
+
   return {
     tabs: [
       {
@@ -141,6 +181,8 @@ export function mockState(): Partial<AppState> {
     activePath: "C:/demo/alarms.http",
     running: false,
     error: null,
+    history,
+    selectedHistoryId: history[0].id,
     workspaceRoots: ["C:/demo"],
     workspace: [
       {

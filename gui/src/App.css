@@ -538,6 +538,85 @@ body,
   min-width: 0;
 }
 
+/* ---- merged Exchange window: Request top / Response bottom ---- */
+
+.exchange {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+.exchange-sec {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Full-row clickable collapse header (▸/▾ + title). */
+.sec-header {
+  flex: 0 0 24px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  padding: 0 8px;
+  border: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+  color: var(--faint);
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+}
+
+.sec-header:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.sec-header:hover .sec-chevron {
+  color: var(--lamp);
+}
+
+.sec-chevron {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.sec-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Passes flex/min-height down to the nested panel one level deeper —
+   reproduces what .tool-content did before the merge. */
+.sec-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Collapsed keeps the header, hides the panel — panel stays mounted. */
+.exchange-sec.collapsed > .sec-body {
+  display: none;
+}
+
 /* Mantine Menu overrides via classNames API (never .mantine-* here). */
 .tool-menu {
   background: var(--raised);
@@ -974,6 +1053,37 @@ body.splitting-row * {
 .rail-empty strong {
   color: var(--text);
   font-weight: 600;
+}
+
+/* ================= history panel ================= */
+
+/* Extra grid column for the hover-revealed delete control; otherwise
+   the row reuses .request-row (layout, method colors, selected). */
+.history-row {
+  grid-template-columns: 2px 44px minmax(0, 1fr) auto;
+}
+
+.history-group {
+  padding: 8px 12px 2px;
+}
+
+.hist-remove {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.history-row:hover .hist-remove {
+  display: flex;
+}
+
+.hist-remove:hover {
+  color: var(--s4xx);
 }
 
 /* ================= editor ================= */
@@ -1940,6 +2050,42 @@ body.splitting-row * {
 .status-4xx { --status: var(--s4xx); }
 .status-5xx { --status: var(--s5xx); }
 .status-net { --status: var(--faint); }
+
+/* ---- request readout (RequestPanel): method-colored, not status ---- */
+
+.req-readout .verb {
+  font-family: var(--font-mono);
+  font-size: 30px;
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: 0.04em;
+  color: var(--status, var(--text));
+  text-shadow: 0 0 18px
+    color-mix(in srgb, var(--status, transparent) 30%, transparent);
+}
+
+.req-readout .req-name {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--muted);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+}
+
+.req-readout .meta .flag {
+  color: var(--faint);
+  font-style: italic;
+}
+
+/* Method accent for the request strip/verb (mirrors request-row rules). */
+.req-readout.method-GET { --status: var(--m-get); }
+.req-readout.method-POST { --status: var(--m-post); }
+.req-readout.method-PUT { --status: var(--m-put); }
+.req-readout.method-PATCH { --status: var(--m-patch); }
+.req-readout.method-DELETE { --status: var(--m-delete); }
 
 /* ---- response body / headers ---- */
 
