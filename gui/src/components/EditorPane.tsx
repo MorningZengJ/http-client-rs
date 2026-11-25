@@ -145,7 +145,7 @@ export function EditorPane() {
     }
   };
 
-  // Run the request at the cursor (toolbar Run button): same
+  // Run the request at the cursor (Ctrl+Enter / run_request_key): same
   // line→request rule as the gutter, walking back to the nearest
   // request at/above the cursor instead of requiring an exact line.
   const runAtCursor = () => {
@@ -261,6 +261,14 @@ export function EditorPane() {
     return () => useStore.getState().registerFormatter(null);
   }, []);
 
+  // run_request_key (Ctrl+Enter, "运行当前请求") runs at the cursor;
+  // the editor key handler is registered once on mount, so it reads
+  // the latest render through this ref (same pattern as formatRef).
+  const runAtCursorRef = useRef(runAtCursor);
+  useEffect(() => {
+    runAtCursorRef.current = runAtCursor;
+  });
+
   const onMount: OnMount = (editor) => {
     editorRef.current = editor;
     registerHttpLanguage();
@@ -321,7 +329,7 @@ export function EditorPane() {
       const browserEvent = event.browserEvent;
       if (matchesBinding(browserEvent, current.run_request_key)) {
         browserEvent.preventDefault();
-        void useStore.getState().runSelected();
+        runAtCursorRef.current();
       } else if (matchesBinding(browserEvent, current.run_all_key)) {
         browserEvent.preventDefault();
         void useStore.getState().runAll();
@@ -411,7 +419,7 @@ export function EditorPane() {
   return (
     <main className="editor-pane">
       <TabBar />
-      <EditorToolbar runAtCursor={runAtCursor} />
+      <EditorToolbar />
       {banner}
       <div className="monaco-root">
         <Editor

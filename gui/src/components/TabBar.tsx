@@ -1,6 +1,14 @@
 import { ScrollArea, Tooltip } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
 import { useStore } from "../store";
+import { FileKindIcon } from "./FileKindIcon";
+
+/** Tab label without the file extension; falls back to the raw name if the
+ *  whole name is an extension (e.g. ".env"). Full path stays in the tooltip. */
+const displayName = (name: string) => {
+  const stripped = name.replace(/\.[^.]+$/, "");
+  return stripped || name;
+};
 
 /**
  * IDEA-style editor tab strip: click to activate, × to close (with an
@@ -21,7 +29,6 @@ export function TabBar() {
       <ScrollArea.Autosize
         className="tab-scroll"
         mah="100%"
-        offsetScrollbars
         type="never"
       >
         <div className="tab-strip">
@@ -50,28 +57,16 @@ export function TabBar() {
                   }
                 }}
               >
-                <span
-                  className={`tab-suffix s-${
-                    tab.kind === "http"
-                      ? "http"
-                      : tab.kind === "interceptor"
-                        ? "interceptor"
-                        : "json"
-                  }`}
-                >
-                  {tab.kind === "http"
-                    ? "http"
-                    : tab.kind === "interceptor"
-                      ? tab.path.toLowerCase().endsWith(".ts")
-                        ? "ts"
-                        : "js"
-                      : "json"}
+                <span className={`tab-icon f-${tab.kind}`}>
+                  <FileKindIcon kind={tab.kind} size={14} />
                 </span>
-                <span className="tab-name">{tab.fileName}</span>
+                <span className="tab-name">{displayName(tab.fileName)}</span>
                 {tab.dirty && (
-                  <span className="tab-dirty" title="Unsaved changes">
-                    •
-                  </span>
+                  <span
+                    className="tab-dirty"
+                    title="Unsaved changes"
+                    aria-hidden="true"
+                  />
                 )}
                 <Tooltip label="Close" withArrow openDelay={400}>
                   <button

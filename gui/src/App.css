@@ -163,12 +163,7 @@ body,
   border-color: #3a4254 !important;
 }
 
-/* ---- orange Run split button (primary + request-list caret) ---- */
-
-.run-split {
-  display: flex;
-  align-items: stretch;
-}
+/* ---- orange Run all button ---- */
 
 .btn-run {
   background: var(--lamp) !important;
@@ -176,7 +171,7 @@ body,
   color: var(--ink) !important;
   font-family: var(--font-mono) !important;
   font-weight: 600 !important;
-  border-radius: 6px 0 0 6px !important;
+  border-radius: 6px !important;
 }
 
 .btn-run:hover:not(:disabled) {
@@ -185,36 +180,6 @@ body,
 
 .btn-run:disabled {
   opacity: 0.45;
-}
-
-.btn-run-caret {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  width: 22px;
-  background: var(--lamp);
-  border: 1px solid var(--lamp);
-  border-left-color: color-mix(in srgb, var(--lamp) 55%, transparent);
-  border-radius: 0 6px 6px 0;
-  color: var(--ink);
-  cursor: pointer;
-}
-
-.btn-run-caret:hover:not(:disabled) {
-  filter: brightness(1.08);
-}
-
-.btn-run-caret:disabled {
-  opacity: 0.45;
-  cursor: default;
-}
-
-.menu-method {
-  font-family: var(--font-mono);
-  font-size: 10px;
-  font-weight: 700;
-  color: var(--muted);
-  min-width: 34px;
 }
 
 /* ================= body layout ================= */
@@ -1777,7 +1742,7 @@ body.splitting-row * {
   align-items: stretch;
   background: var(--raised);
   border-bottom: 1px solid var(--line);
-  min-height: 34px;
+  min-height: 30px;
 }
 
 .tab-scroll {
@@ -1788,28 +1753,35 @@ body.splitting-row * {
 .tab-strip {
   display: flex;
   align-items: stretch;
-  height: 34px;
+  height: 30px;
 }
 
 .editor-tab {
   display: flex;
   align-items: center;
-  gap: 7px;
-  padding: 0 6px 0 12px;
+  gap: 6px;
+  padding: 0 4px 0 12px;
   max-width: 220px;
   font-family: var(--font-mono);
   font-size: 12px;
   color: var(--muted);
   background: var(--raised);
-  border-right: 1px solid var(--line);
   cursor: pointer;
   user-select: none;
   white-space: nowrap;
+  transition:
+    background-color 80ms ease,
+    color 80ms ease;
 }
 
 .editor-tab:hover {
   color: var(--text);
   background: var(--raised-2);
+}
+
+.editor-tab:focus-visible {
+  outline: 1px solid var(--lamp);
+  outline-offset: -1px;
 }
 
 /* Active tab reads as the lit rack lamp: ink background, amber top edge. */
@@ -1819,27 +1791,22 @@ body.splitting-row * {
   box-shadow: inset 0 2px 0 var(--lamp);
 }
 
-.tab-suffix {
-  font-size: 9.5px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
-  padding: 1px 4px;
-  border-radius: 3px;
-  border: 1px solid currentColor;
-  opacity: 0.75;
+.tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
 }
 
-.tab-suffix.s-http {
-  color: var(--m-get);
+.tab-icon.f-http {
+  color: var(--s3xx);
 }
 
-.tab-suffix.s-json {
-  color: var(--m-put);
-}
-
-.tab-suffix.s-interceptor {
+.tab-icon.f-interceptor {
   color: var(--m-post);
+}
+
+.tab-icon.f-env {
+  color: var(--m-put);
 }
 
 .tab-name {
@@ -1848,9 +1815,11 @@ body.splitting-row * {
 }
 
 .tab-dirty {
-  color: var(--lamp);
-  font-size: 14px;
-  line-height: 1;
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lamp);
 }
 
 .tab-close {
@@ -2269,10 +2238,10 @@ body.splitting-row * {
 
 /* ================= error banner ================= */
 
-/* Floats below the tab strip (34px) + editor toolbar (34px). */
+/* Floats below the tab strip (30px) + editor toolbar (34px) + 10px gap. */
 .error-banner {
   position: fixed;
-  top: 78px;
+  top: 74px;
   right: 16px;
   left: auto;
   transform: none;

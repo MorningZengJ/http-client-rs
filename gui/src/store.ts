@@ -19,6 +19,33 @@ const LS_TABS = "httpc.openTabs";
 const LS_ACTIVE = "httpc.activeTab";
 /** Pre-tabs key; read once as a migration fallback. */
 const LS_LAST_FILE = "httpc.lastFile";
+/** Per-file "Run with" selection: absolute .http path → environment name. */
+const LS_ENV_BY_FILE = "httpc.activeEnvByFile";
+
+type EnvByFile = Record<string, string>;
+
+/** Loaded once at import, before any openPath/restoreSession runs. */
+function loadEnvByFile(): EnvByFile {
+  try {
+    const raw = localStorage.getItem(LS_ENV_BY_FILE);
+    return raw ? (JSON.parse(raw) as EnvByFile) : {};
+  } catch {
+    return {};
+  }
+}
+
+const envByFile: EnvByFile = loadEnvByFile();
+
+/** Persist the remembered environment for a file (null clears it). */
+function rememberActiveEnv(path: string, env: string | null): void {
+  if (env) envByFile[path] = env;
+  else delete envByFile[path];
+  try {
+    localStorage.setItem(LS_ENV_BY_FILE, JSON.stringify(envByFile));
+  } catch {
+    // Storage full/unavailable: in-memory map still serves this session.
+  }
+}
 
 /** What kind of editor a tab gets: `.http` request buffers, JSON config, or directory interceptor scripts. */
 export type FileKind = "http" | "env" | "interceptor";
@@ -396,6 +423,8 @@ export const useStore = create<AppState>((set, get) => {
             ? current.activeEnv
             : opened.active_environment;
         patchTab(tab.path, { environments, activeEnv });
+        // Self-heal the per-file map when the user edits env files.
+        rememberActiveEnv(tab.path, activeEnv);
         scheduleRefresh(tab.path);
       } catch {
         // Unreadable file: keep the tab's last known environment list.
@@ -639,7 +668,13 @@ export const useStore = create<AppState>((set, get) => {
           selectedIndex:
             kind === "http" && opened.requests.length > 0 ? 0 : null,
           environments: opened.environments,
-          activeEnv: opened.active_environment,
+          // Remembered per-file choice wins over the backend auto-select;
+          // a stale name (env removed from the file) falls back to it.
+          activeEnv:
+            envByFile[opened.path] &&
+            opened.environments.includes(envByFile[opened.path])
+              ? envByFile[opened.path]
+              : opened.active_environment,
           diagnostics: [],
           results: [],
         };
@@ -833,6 +868,7 @@ export const useStore = create<AppState>((set, get) => {
       const path = get().activePath;
       if (!path) return;
       patchTab(path, { activeEnv: env });
+      rememberActiveEnv(path, env);
       scheduleRefresh(path);
     },
 

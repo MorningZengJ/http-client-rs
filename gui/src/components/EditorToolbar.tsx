@@ -1,7 +1,6 @@
-import { Button, CheckIcon, Menu, Select } from "@mantine/core";
+import { Button, CheckIcon, Select } from "@mantine/core";
 import {
   IconBraces,
-  IconChevronDown,
   IconPlayerPlay,
   IconPlus,
 } from "@tabler/icons-react";
@@ -13,17 +12,14 @@ const NEW_ENV = "__new_env__";
 
 /**
  * Editor toolbar under the tab strip (IDEA's "Run with:" row): the
- * active tab's environment selector plus the orange Run split button —
- * Run fires the request at the cursor, the caret lists every request
- * in the file (plus Run all). Single requests also run from the
- * gutter ▶; saving is automatic (debounced), Ctrl+S flushes.
+ * active tab's environment selector plus the orange Run all button.
+ * Single requests run from the gutter ▶ or Ctrl+Enter (run at cursor);
+ * saving is automatic (debounced), Ctrl+S flushes.
  */
-export function EditorToolbar({ runAtCursor }: { runAtCursor: () => void }) {
+export function EditorToolbar() {
   const tab = useStore(activeTab);
   const running = useStore((s) => s.running);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
-  const selectRequest = useStore((s) => s.selectRequest);
-  const runSelected = useStore((s) => s.runSelected);
   const runAll = useStore((s) => s.runAll);
   const newEnvironmentFile = useStore((s) => s.newEnvironmentFile);
 
@@ -74,58 +70,15 @@ export function EditorToolbar({ runAtCursor }: { runAtCursor: () => void }) {
         w={180}
       />
       <span className="toolbar-spacer" />
-      <div className="run-split">
-        <Button
-          className="btn-run"
-          size="xs"
-          leftSection={<IconPlayerPlay size={13} />}
-          onClick={runAtCursor}
-          disabled={runDisabled}
-        >
-          Run
-        </Button>
-        <Menu position="bottom-end" width={260} withinPortal>
-          <Menu.Target>
-            <button
-              type="button"
-              className="btn-run-caret"
-              disabled={runDisabled}
-              aria-label="Run menu"
-            >
-              <IconChevronDown size={12} />
-            </button>
-          </Menu.Target>
-          <Menu.Dropdown>
-            {requestCount === 0 ? (
-              <Menu.Item disabled>No requests in this file</Menu.Item>
-            ) : (
-              tab.requests.map((request, i) => (
-                <Menu.Item
-                  key={request.index}
-                  leftSection={
-                    <span className="menu-method">{request.method}</span>
-                  }
-                  onClick={() => {
-                    selectRequest(i);
-                    void runSelected();
-                  }}
-                >
-                  {`${i + 1}. ${request.name ?? request.url}`}
-                </Menu.Item>
-              ))
-            )}
-            {requestCount > 0 && <Menu.Divider />}
-            {requestCount > 0 && (
-              <Menu.Item
-                leftSection={<IconPlayerPlay size={13} />}
-                onClick={() => void runAll()}
-              >
-                Run all
-              </Menu.Item>
-            )}
-          </Menu.Dropdown>
-        </Menu>
-      </div>
+      <Button
+        className="btn-run"
+        size="xs"
+        leftSection={<IconPlayerPlay size={13} />}
+        onClick={() => void runAll()}
+        disabled={runDisabled}
+      >
+        Run all
+      </Button>
     </div>
   );
 }
