@@ -71,7 +71,7 @@ export const CATEGORIES: CategoryMeta[] = [
     id: "shortcuts",
     label: "快捷键",
     eyebrow: "SHORTCUTS",
-    desc: "编辑器内触发运行的按键",
+    desc: "编辑器内运行与补全的按键",
     icon: IconKeyboard,
   },
 ];

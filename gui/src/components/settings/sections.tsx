@@ -394,7 +394,7 @@ export function WorkspaceSection({ ignoredText, setIgnoredText }: {
 
 export function ShortcutsSection({ draft, patch }: SectionProps) {
   return (
-    <GroupCard title="运行快捷键">
+    <GroupCard title="编辑器快捷键">
       <KeyBindingInput
         label="运行当前请求"
         value={draft.run_request_key}
@@ -404,6 +404,11 @@ export function ShortcutsSection({ draft, patch }: SectionProps) {
         label="运行全部请求"
         value={draft.run_all_key}
         onChange={(binding) => patch({ run_all_key: binding })}
+      />
+      <KeyBindingInput
+        label="触发代码提示"
+        value={draft.trigger_suggest_key}
+        onChange={(binding) => patch({ trigger_suggest_key: binding })}
       />
       <Text size="sm" c="dimmed">
         固定键位：Ctrl+S 保存 · Ctrl+点击 跳转定义 · 中键关闭标签 ·

@@ -173,6 +173,7 @@ export interface AppSettings {
   ignored_dirs: string[];
   run_request_key: string;
   run_all_key: string;
+  trigger_suggest_key: string;
   skin: SkinKind;
   proxy: ProxySettings;
 }

@@ -115,7 +115,8 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
     **荧光延迟大数**与错误分类（失败给 timeout/dns/tls…），地址持久化并下次回显
   - 安全：**信任所有证书（跳过 TLS 校验）**，默认关、带安全警告（对应 CLI `--insecure`）
   - 工作区：扫描忽略目录列表（保存后立即重扫）
-  - 快捷键：运行当前请求 / 运行全部（默认 Ctrl+Enter / Ctrl+Alt+Enter，可改键）
+  - 快捷键：运行当前请求 / 运行全部（默认 Ctrl+Enter / Ctrl+Alt+Enter，可改键）、
+    触发代码提示（默认 Alt+/，可改键）
 - **错误可读**：请求失败横幅展示**完整原因链**
   （如 `request failed: … : invalid peer certificate: NotValidForName`），
   不再只有 `error sending request for url`

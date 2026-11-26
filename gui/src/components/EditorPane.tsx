@@ -351,6 +351,9 @@ export function EditorPane() {
       } else if (matchesBinding(browserEvent, current.run_all_key)) {
         browserEvent.preventDefault();
         void useStore.getState().runAll();
+      } else if (matchesBinding(browserEvent, current.trigger_suggest_key)) {
+        browserEvent.preventDefault();
+        editor.trigger("httpc", "editor.action.triggerSuggest", {});
       }
     });
 

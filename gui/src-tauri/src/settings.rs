@@ -149,6 +149,8 @@ pub struct AppSettings {
     pub run_request_key: String,
     /// Editor shortcut: run the whole file.
     pub run_all_key: String,
+    /// Editor shortcut: trigger code completion.
+    pub trigger_suggest_key: String,
     /// Visual skin (see `src/skins/` in the frontend).
     pub skin: SkinKind,
     pub proxy: ProxySettings,
@@ -179,6 +181,7 @@ impl Default for AppSettings {
             .collect(),
             run_request_key: "ctrl+enter".to_string(),
             run_all_key: "ctrl+alt+enter".to_string(),
+            trigger_suggest_key: "alt+/".to_string(),
             skin: SkinKind::default(),
             proxy: ProxySettings::default(),
         }
