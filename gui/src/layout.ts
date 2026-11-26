@@ -1,5 +1,6 @@
 import { create } from "zustand";
 import {
+  IconBell,
   IconExchange,
   IconFolders,
   IconHistory,
@@ -18,6 +19,7 @@ export type ToolId =
   | "workspace"
   | "requests"
   | "response"
+  | "notifications"
   | "history";
 export type EdgeId = "left" | "right" | "bottom";
 export type ZoneId =
@@ -80,10 +82,24 @@ export const TOOLS: Record<
   // `request` merged into `response` (ExchangePanel) — its default zone
   // rightBottom is intentionally empty.
   response: { title: "Exchange", icon: IconExchange, defaultZone: "rightTop", alt: "3" },
+  // Event-log strip beside History on the bottom edge. Hidden until the
+  // first unread badge draws the user in (IDEA's Event Log convention).
+  notifications: {
+    title: "Notifications",
+    icon: IconBell,
+    defaultZone: "bottomRight",
+    alt: "4",
+  },
   history: { title: "History", icon: IconHistory, defaultZone: "bottomLeft", alt: "5" },
 };
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
+
+/** Tools that land hidden when a payload (or a fresh install) says nothing
+ *  about them — discovered via the stripe unread badge instead of eating
+ *  dock space up front. Explicit true/false in the payload still wins. */
+const HIDDEN_BY_DEFAULT: readonly ToolId[] = ["notifications"];
+const isDefaultVisible = (id: ToolId) => !HIDDEN_BY_DEFAULT.includes(id);
 
 const LS_LAYOUT = "httpc.layout";
 /** Pre-dock keys; folded into `httpc.layout` once, then removed. */
@@ -110,6 +126,8 @@ export interface LayoutState extends LayoutPersist {
   treeExpanded: Set<string>;
   /** ResponsePanel tab — session-only, survives edge moves. */
   respView: "body" | "headers" | "cookies" | "logs";
+  /** RequestPanel tab — session-only, same lifecycle as respView. */
+  reqView: "headers" | "body" | "cookies";
   /** ExchangePanel section collapse — session-only, survives edge moves. */
   reqCollapsed: boolean;
   respCollapsed: boolean;
@@ -143,6 +161,7 @@ export interface LayoutState extends LayoutPersist {
   expandRoots: (paths: string[]) => void;
   toggleTreeExpanded: (path: string) => void;
   setRespView: (view: LayoutState["respView"]) => void;
+  setReqView: (view: LayoutState["reqView"]) => void;
   /** Collapse/expand one ExchangePanel section (session-only). */
   toggleSection: (which: "request" | "response") => void;
   setSectionSize: (size: number) => void;
@@ -167,12 +186,13 @@ function defaultLayout(): LayoutPersist {
       rightTop: ["response"],
       rightBottom: [],
       bottomLeft: ["history"],
-      bottomRight: [],
+      bottomRight: ["notifications"],
     },
     visible: {
       workspace: true,
       requests: true,
       response: true,
+      notifications: false,
       history: true,
     },
     edgeSize: { left: EDGE_DEFAULTS.left, right: EDGE_DEFAULTS.right, bottom: null },
@@ -251,7 +271,7 @@ function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
   const visible = {} as Record<ToolId, boolean>;
   for (const id of TOOL_IDS) {
     const v = (parsed.visible as Record<string, unknown> | undefined)?.[id];
-    visible[id] = typeof v === "boolean" ? v : true;
+    visible[id] = typeof v === "boolean" ? v : isDefaultVisible(id);
   }
 
   const es = parsed.edgeSize as Record<string, unknown> | undefined;
@@ -326,7 +346,10 @@ function sanitize(parsed: unknown): LayoutPersist | null {
 
   const visible = {} as Record<ToolId, boolean>;
   for (const id of TOOL_IDS) {
-    visible[id] = typeof p.visible?.[id] === "boolean" ? p.visible[id] : true;
+    visible[id] =
+      typeof p.visible?.[id] === "boolean"
+        ? p.visible[id]
+        : isDefaultVisible(id);
   }
   // An introduced tool never steals its zone from a tool the payload
   // already shows there — it lands hidden until toggled (Alt+N / stripe).
@@ -497,6 +520,7 @@ export const useLayout = create<LayoutState>((set, get) => {
     ...initial,
     treeExpanded: new Set<string>(),
     respView: "body",
+    reqView: "headers",
     reqCollapsed: false,
     respCollapsed: false,
     sectionSize: null,
@@ -616,6 +640,7 @@ export const useLayout = create<LayoutState>((set, get) => {
     },
 
     setRespView: (view) => set({ respView: view }),
+    setReqView: (view) => set({ reqView: view }),
 
     // Session-only: bare set() like setRespView — never reaches write().
     toggleSection: (which) => {

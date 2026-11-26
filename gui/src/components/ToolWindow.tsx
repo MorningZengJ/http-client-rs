@@ -1,5 +1,5 @@
 import { Menu } from "@mantine/core";
-import { IconDotsVertical, IconGripVertical } from "@tabler/icons-react";
+import { IconDotsVertical, IconGripVertical, IconX } from "@tabler/icons-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
 import { TOOLS, ZONES, ZONE_LABELS, useLayout, type ToolId, type ZoneId } from "../layout";
 import { startToolMove } from "../layoutDrag";
@@ -12,16 +12,18 @@ interface Props {
 }
 
 /**
- * Draggable tool window: header (grip + title + ⋮ menu) over panel content.
- * Header drag re-docks the window to one of the six zones; the menu
- * offers the same moves without dragging. Buttons in the header never
- * start a drag.
+ * Draggable tool window: header (grip + icon + title + close + ⋮ menu)
+ * over panel content. Header drag re-docks the window to one of the
+ * six zones; the menu offers the same moves without dragging, close
+ * hides the window (Alt+N / stripe brings it back). Buttons in the
+ * header never start a drag.
  */
 export function ToolWindow({ id, zone, style, children }: Props) {
   const meta = TOOLS[id];
   const moveTool = useLayout((s) => s.moveTool);
   const hideTool = useLayout((s) => s.hideTool);
   const [menuOpen, setMenuOpen] = useState(false);
+  const Icon = meta.icon;
 
   return (
     <div className="tool-window" data-tool={id} style={style}>
@@ -37,7 +39,20 @@ export function ToolWindow({ id, zone, style, children }: Props) {
         <span className="tool-grip" aria-hidden>
           <IconGripVertical size={12} />
         </span>
+        <span className="tool-icon" aria-hidden>
+          <Icon size={14} />
+        </span>
         <span className="tool-title">{meta.title}</span>
+        <button
+          type="button"
+          className="tool-menu-btn"
+          aria-label={`关闭 ${meta.title}`}
+          title="关闭"
+          onPointerDown={(e) => e.stopPropagation()}
+          onClick={() => hideTool(id)}
+        >
+          <IconX size={14} />
+        </button>
         <Menu
           opened={menuOpen}
           onChange={setMenuOpen}

@@ -107,6 +107,9 @@ export interface RunResult {
   request: HttpRequest;
   response: ExecResponse;
   saved: SavedFile[];
+  /** Body auto-saved next to the .http file this run (GUI auto-save);
+   *  absent on history entries written before the feature. */
+  auto_saved?: SavedFile | null;
   logs: ScriptLog[];
 }
 

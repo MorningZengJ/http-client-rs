@@ -58,7 +58,7 @@ export function TabBar() {
                 }}
               >
                 <span className={`tab-icon f-${tab.kind}`}>
-                  <FileKindIcon kind={tab.kind} size={14} />
+                  <FileKindIcon kind={tab.kind} size={16} />
                 </span>
                 <span className="tab-name">{displayName(tab.fileName)}</span>
                 {tab.dirty && (

@@ -1,4 +1,5 @@
 import { monaco } from "./setup";
+import { foldingRangesFor } from "./httpFolding";
 
 const LANGUAGE_ID = "http";
 
@@ -38,6 +39,16 @@ export function registerHttpLanguage(): void {
     ],
   });
 
+  // Fold runs of `<>` response references as Imports-kind ranges so
+  // `foldingImportsByDefault` collapses them when the file opens.
+  monaco.languages.registerFoldingRangeProvider(LANGUAGE_ID, {
+    provideFoldingRanges: (model) =>
+      foldingRangesFor(model.getValue()).map((range) => ({
+        ...range,
+        kind: monaco.languages.FoldingRangeKind.Imports,
+      })),
+  });
+
   monaco.languages.setMonarchTokensProvider(LANGUAGE_ID, {
     defaultToken: "",
     tokenizer: {
@@ -48,6 +59,8 @@ export function registerHttpLanguage(): void {
         [/\/\/.*$/, "comment"],
         // Response-save directives: >> path / >>! path
         [/>>[!]?[^\n]*/, "annotation"],
+        // Response references: <> path (auto-saved body markers)
+        [/<>[ \t]+\S+[^\n]*/, "annotation"],
         // Variable placeholders
         [/\{\{[^{}]*\}\}/, "variable"],
         // HTTP methods (word-bounded so URLs never match)

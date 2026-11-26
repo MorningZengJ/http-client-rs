@@ -9,13 +9,14 @@ import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
 import { ExchangePanel } from "./components/ExchangePanel";
 import { HistoryPanel } from "./components/HistoryPanel";
+import { NotificationsPanel } from "./components/NotificationsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToolStripe } from "./components/ToolStripe";
 import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
-import { isMockRequested, mockState } from "./mock";
+import { isMockRequested, mockNotifications, mockState } from "./mock";
 import {
   BOTTOM_DEFAULT,
   EDGE_ZONES,
@@ -36,6 +37,7 @@ const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   workspace: () => <WorkspaceTree />,
   requests: () => <RequestList />,
   response: () => <ExchangePanel />,
+  notifications: () => <NotificationsPanel />,
   history: () => <HistoryPanel />,
 };
 
@@ -153,12 +155,13 @@ function App() {
   useEffect(() => {
     if (isMockRequested()) {
       useStore.setState(mockState());
+      mockNotifications();
     } else {
       void useStore.getState().restoreSession();
     }
   }, []);
 
-  // Alt+1/2/3/5 toggle Workspace/Requests/Exchange/History
+  // Alt+1/2/3/4/5 toggle Workspace/Requests/Exchange/Notifications/History
   // (IDEA convention). Capture phase so it wins over Monaco; skipped
   // while settings are open so the shortcut recorder can claim it.
   useEffect(() => {
@@ -169,6 +172,7 @@ function App() {
           Digit1: "workspace",
           Digit2: "requests",
           Digit3: "response",
+          Digit4: "notifications",
           Digit5: "history",
         } as const
       )[
@@ -176,6 +180,7 @@ function App() {
           | "Digit1"
           | "Digit2"
           | "Digit3"
+          | "Digit4"
           | "Digit5"
       ];
       if (!idx) return;

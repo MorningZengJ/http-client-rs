@@ -5,6 +5,7 @@ import {
   type EdgeId,
   type ZoneId,
 } from "../layout";
+import { useUnreadCount } from "../notifications";
 import { consumeDragSuppress, startToolMove } from "../layoutDrag";
 
 interface Props {
@@ -24,6 +25,7 @@ export function ToolStripe({ edge }: Props) {
   const zones = useLayout((s) => s.zones);
   const visible = useLayout((s) => s.visible);
   const toggleTool = useLayout((s) => s.toggleTool);
+  const unread = useUnreadCount();
 
   const [firstZone, secondZone] = EDGE_ZONES[edge];
   const group = (zone: ZoneId) =>
@@ -49,6 +51,9 @@ export function ToolStripe({ edge }: Props) {
           }}
         >
           <Icon size={16} strokeWidth={1.75} />
+          {id === "notifications" && unread > 0 && (
+            <span className="stripe-badge">{unread > 9 ? "9+" : unread}</span>
+          )}
         </button>
       );
     });

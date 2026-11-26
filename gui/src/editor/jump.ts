@@ -32,7 +32,7 @@ function variableTokens(line: string): JumpToken[] {
 /** File-reference spans on `line` (`>> path`, `<> path`, `< path`). */
 function fileRefTokens(line: string): JumpToken[] {
   const out: JumpToken[] = [];
-  // Response-save: `>> path` / `>>! path` / `<> path` (IDEA alias).
+  // Save directives `>> path` / `>>! path`, response reference `<> path`.
   const save = line.match(/^\s*(?:>>!?|<>)\s+(\S.*)$/);
   if (save) {
     const start = line.indexOf(save[1]);

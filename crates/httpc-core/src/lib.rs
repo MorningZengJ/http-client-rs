@@ -52,6 +52,11 @@ pub struct RunOptions {
     /// Disk cache root for interceptor online modules and TS output;
     /// `None` keeps any caching in-memory only (CLI one-shots).
     pub script_cache_dir: Option<PathBuf>,
+    /// Auto-save every response body beside the `.http` file as
+    /// `YYYY-MM-DDTHHMMSS.<status>.<ext>` (local wall clock) after a
+    /// successful run. GUI-only; the CLI keeps `>>` as its only save
+    /// channel (default `false`).
+    pub auto_save: bool,
 }
 
 /// A file written by a `>>` directive.
@@ -74,6 +79,9 @@ pub struct RunResult {
     pub response: ExecResponse,
     /// Files written by `>>` / `>>!` directives.
     pub saved: Vec<SavedFile>,
+    /// Body written by [`RunOptions::auto_save`] this run; `None` when
+    /// auto-save is off (CLI) or the option is disabled.
+    pub auto_saved: Option<SavedFile>,
     /// `console.*` lines emitted by interceptors for this request
     /// (the prepare/`order` phase lands on the first result).
     pub logs: Vec<intercept::ScriptLog>,
@@ -283,6 +291,11 @@ async fn run_one(
         response = interceptors.on_response(&resolved, response).await?;
     }
     let saved = save_targets(&resolved, &file.path, &response)?;
+    let auto_saved = if options.auto_save {
+        Some(auto_save_body(&file.path, &response)?)
+    } else {
+        None
+    };
     // Statement-local read guard again (see above).
     let selected_environment = chain
         .read()
@@ -294,6 +307,7 @@ async fn run_one(
         request: resolved,
         response,
         saved,
+        auto_saved,
         logs: Vec::new(),
     })
 }
@@ -331,6 +345,40 @@ fn save_targets(request: &HttpRequest, http_path: &Path, response: &ExecResponse
         saved.push(SavedFile { path, written: true });
     }
     Ok(saved)
+}
+
+/// Write the response body beside `http_path` as
+/// `YYYY-MM-DDTHHMMSS.<status>.<ext>` using the local wall clock. The
+/// extension comes from [`extension_for`]; a same-named file (same-second
+/// re-runs) is overwritten.
+fn auto_save_body(http_path: &Path, response: &ExecResponse) -> Result<SavedFile> {
+    let base = http_path.parent().unwrap_or_else(|| Path::new("."));
+    let stamp = chrono::Local::now().format("%Y-%m-%dT%H%M%S");
+    let ext = extension_for(response.header("Content-Type"));
+    let path = base.join(format!("{stamp}.{}.{}", response.status, ext));
+    std::fs::write(&path, &response.body).map_err(|source| HttpcError::Io {
+        path: path.clone(),
+        source,
+    })?;
+    Ok(SavedFile { path, written: true })
+}
+
+/// Extension for an auto-saved body from a `Content-Type` value:
+/// json / html / xml / txt. Parameters and case are ignored.
+fn extension_for(content_type: Option<&str>) -> &'static str {
+    let Some(raw) = content_type else {
+        return "txt";
+    };
+    let mime = raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    if mime == "application/json" || mime.ends_with("+json") {
+        "json"
+    } else if mime == "text/html" || mime == "application/xhtml+xml" {
+        "html"
+    } else if mime == "application/xml" || mime == "text/xml" || mime.ends_with("+xml") {
+        "xml"
+    } else {
+        "txt"
+    }
 }
 
 /// Evaluate an extraction source against a response. The error string is
@@ -552,6 +600,107 @@ mod tests {
         assert!(saved[2].written, ">>! must overwrite");
         let content = std::fs::read_to_string(dir.join("out/a.json")).unwrap();
         assert_eq!(content, "saved-body");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// `YYYY-MM-DDTHHMMSS.<status>.<ext>` with digits only before the
+    /// status segment (local wall clock, e.g. `2026-11-25T170253.200.json`).
+    fn assert_auto_name(name: &str, status: &str, ext: &str) {
+        let stem = name.strip_suffix(ext).unwrap_or_else(|| panic!("ext: {name}"));
+        let (stamp, got_status) = stem
+            .rsplit_once('.')
+            .unwrap_or_else(|| panic!("status dot: {name}"));
+        assert_eq!(got_status, status, "status in {name}");
+        assert_eq!(stamp.len(), 17, "timestamp shape: {name}");
+        let bytes = stamp.as_bytes();
+        assert!(
+            bytes[..4].iter().all(u8::is_ascii_digit)
+                && bytes[4] == b'-'
+                && bytes[5..7].iter().all(u8::is_ascii_digit)
+                && bytes[7] == b'-'
+                && bytes[8..10].iter().all(u8::is_ascii_digit)
+                && bytes[10] == b'T'
+                && bytes[11..].iter().all(u8::is_ascii_digit),
+            "timestamp shape: {name}"
+        );
+    }
+
+    #[test]
+    fn auto_save_body_writes_local_timestamped_file() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-auto-save-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let http_path = dir.join("t.http");
+        let response = response_with(
+            r#"{"ok":true}"#,
+            &[("Content-Type", "application/json; charset=utf-8")],
+        );
+
+        let saved = auto_save_body(&http_path, &response).unwrap();
+        assert!(saved.written);
+        assert_eq!(saved.path.parent(), Some(dir.as_path()));
+        assert_auto_name(
+            &saved.path.file_name().unwrap().to_string_lossy(),
+            "200",
+            ".json",
+        );
+        assert_eq!(std::fs::read(&saved.path).unwrap(), response.body);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extension_for_maps_content_types() {
+        for (value, want) in [
+            (Some("application/json"), "json"),
+            (Some("Application/JSON"), "json"),
+            (Some("application/json; charset=utf-8"), "json"),
+            (Some("application/problem+json"), "json"),
+            (Some("text/html; charset=utf-8"), "html"),
+            (Some("application/xhtml+xml"), "html"),
+            (Some("application/xml"), "xml"),
+            (Some("text/xml"), "xml"),
+            (Some("application/atom+xml"), "xml"),
+            (Some("image/png"), "txt"),
+            (Some("text/plain"), "txt"),
+            (None, "txt"),
+        ] {
+            assert_eq!(extension_for(value), want, "{value:?}");
+        }
+    }
+
+    #[test]
+    fn auto_save_body_overwrites_same_second() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-auto-overwrite-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let http_path = dir.join("t.http");
+        let first = response_with("first", &[("Content-Type", "application/json")]);
+        let second = response_with("second", &[("Content-Type", "application/json")]);
+
+        let a = auto_save_body(&http_path, &first).unwrap();
+        let b = auto_save_body(&http_path, &second).unwrap();
+        // Same-second runs collide on one path and overwrite; only a wall
+        // clock tick between the calls yields two files.
+        assert_eq!(std::fs::read_to_string(&b.path).unwrap(), "second");
+        if a.path == b.path {
+            assert_eq!(std::fs::read_to_string(&a.path).unwrap(), "second");
+        } else {
+            assert_eq!(std::fs::read_to_string(&a.path).unwrap(), "first");
+        }
 
         let _ = std::fs::remove_dir_all(&dir);
     }

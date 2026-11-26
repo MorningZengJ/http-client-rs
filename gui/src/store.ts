@@ -2,7 +2,10 @@ import { create } from "zustand";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { monaco } from "./editor/setup";
+import { formatElapsed } from "./format";
 import { sanitizeHistory, upsertHistory } from "./history";
+import { notify } from "./notifications";
+import { collectResponseRefs, insertResponseRefs } from "./responseRefs";
 import { applySkin } from "./skins";
 import type {
   AppSettings,
@@ -86,6 +89,17 @@ export interface AppState {
    * once applied.
    */
   pendingReveal: { path: string; line: number; column: number } | null;
+  /**
+   * `<>` groups to fold once the editor has applied `content` — set by
+   * execute() after an auto-insert, consumed (and cleared) by EditorPane.
+   * `seq` disambiguates repeated requests for the same lines.
+   */
+  pendingFold: {
+    path: string;
+    lines: number[];
+    seq: number;
+    content: string;
+  } | null;
   /**
    * Editor cursor (Ln/Col) for the status bar — fed by Monaco events
    * in EditorPane; stale once no tab is open (the bar hides the
@@ -176,6 +190,8 @@ export interface AppState {
   save: () => Promise<void>;
   clearError: () => void;
   setPendingReveal: (target: AppState["pendingReveal"]) => void;
+  /** Clear `pendingFold` if `seq` still owns it (newer runs win). */
+  clearPendingFold: (seq: number) => void;
 }
 
 /** Selector: the visible tab, or `null`. */
@@ -443,9 +459,18 @@ export const useStore = create<AppState>((set, get) => {
       return true;
     } catch (error) {
       set({ error: String(error), errorTitle: null });
+      notify({
+        level: "error",
+        title: "Save failed",
+        detail: `${basename(path)} — ${String(error)}`,
+        source: "Save",
+      });
       return false;
     }
   }
+
+  /** Monotonic id for `pendingFold` requests (see AppState). */
+  let foldSeq = 0;
 
   async function execute(options: {
     name?: string | null;
@@ -474,6 +499,44 @@ export const useStore = create<AppState>((set, get) => {
       // Results belong to the tab that initiated the run, even when the
       // user switched tabs while the request was in flight.
       if (tabByPath(path)) patchTab(path, { results });
+      // Record auto-saved bodies as `<>` references under their request
+      // blocks. The buffer is authoritative, so the edit goes through
+      // patchTab + auto-save — never straight to disk (an external write
+      // would be clobbered by the next scheduled save).
+      const refs = collectResponseRefs(results);
+      if (refs.length > 0) {
+        const current = tabByPath(path);
+        if (current && current.kind === "http" && current.content === tab.content) {
+          const { content: next, foldLines } = insertResponseRefs(current.content, refs);
+          if (next !== current.content) {
+            patchTab(path, { content: next, dirty: true });
+            scheduleAutoSave(path);
+            // Ask the editor to fold the touched `<>` groups once it
+            // has applied `next` (Monaco's own auto-fold only runs
+            // once per model, on open).
+            if (foldLines.length > 0) {
+              set({
+                pendingFold: {
+                  path,
+                  lines: foldLines,
+                  seq: ++foldSeq,
+                  content: next,
+                },
+              });
+            }
+          }
+        } else if (current) {
+          // Edited while the run was in flight: line numbers no longer
+          // match the buffer, so skip rather than insert at a wrong spot.
+          notify({
+            level: "info",
+            title: "已跳过 <> 引用插入",
+            detail: "请求运行期间编辑器内容有改动",
+            source: "Run",
+          });
+        }
+        // Tab closed mid-flight → silently skip.
+      }
       // Record into the global history (file+method+URL unique) and
       // point the Request/Response panels at this batch.
       const { next, selectedId } = upsertHistory(
@@ -486,13 +549,43 @@ export const useStore = create<AppState>((set, get) => {
       persistHistory(next);
       // `>>` files and session values may have changed; re-analyze.
       scheduleRefresh(path);
+      // One notification per execute() call — a run-all batch must not
+      // spam one row per result.
+      if (results.length === 1) {
+        const r = results[0];
+        notify({
+          level: "success",
+          title: r.request.name ?? r.request.url,
+          detail: `HTTP ${r.response.status} · ${formatElapsed(r.response.elapsed)}`,
+          source: "Run",
+        });
+      } else {
+        const failures = results.filter(
+          (r) => r.response.status >= 400,
+        ).length;
+        notify({
+          level: "success",
+          title: `Ran ${results.length} requests`,
+          detail: failures > 0 ? `${failures} non-2xx` : "all OK",
+          source: "Run",
+        });
+      }
     } catch (error) {
       // Interceptor failures carry `interceptor <file> failed: …` —
       // name them in the banner so the cause is obvious at a glance.
       const text = String(error);
+      const errorTitle = text.startsWith("interceptor ")
+        ? "拦截器错误"
+        : null;
       set({
         error: text,
-        errorTitle: text.startsWith("interceptor ") ? "拦截器错误" : null,
+        errorTitle,
+      });
+      notify({
+        level: "error",
+        title: errorTitle ?? "Request failed",
+        detail: text,
+        source: "Run",
       });
     } finally {
       set({ running: false });
@@ -520,6 +613,7 @@ export const useStore = create<AppState>((set, get) => {
     error: null,
     errorTitle: null,
     pendingReveal: null,
+    pendingFold: null,
     cursor: { line: 1, column: 1 },
     formatter: null,
     workspaceRoots: [],
@@ -900,6 +994,10 @@ export const useStore = create<AppState>((set, get) => {
 
     setPendingReveal(target) {
       set({ pendingReveal: target });
+    },
+
+    clearPendingFold(seq) {
+      if (get().pendingFold?.seq === seq) set({ pendingFold: null });
     },
 
     setCursor(line, column) {

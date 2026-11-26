@@ -1,135 +1,116 @@
+import { useEffect, useRef } from "react";
 import { IconSend, IconSparkles } from "@tabler/icons-react";
 import { useStore } from "../store";
-import { formatBytes } from "../format";
+import { useLayout } from "../layout";
+import {
+  BodyView,
+  HeaderTable,
+  Pane,
+  TabRow,
+  parseCookieHeader,
+} from "./ExchangeParts";
 import type { RunResult } from "../types";
 
-/**
- * The request exactly as it went out — `RunResult.request` is stored
- * after variable substitution and `onRequest` hooks, so what you read
- * here is the wire truth, not the editor text.
- */
-function decodeBody(body: string): string {
-  try {
-    return JSON.stringify(JSON.parse(body), null, 2);
-  } catch {
-    return body;
-  }
-}
-
-function bodySize(body: string | null): number {
-  if (body == null) return 0;
-  return new TextEncoder().encode(body).length;
-}
-
-function RequestBlock({
-  result,
-  label,
-}: {
+interface TabsProps {
   result: RunResult;
-  label: string;
-}) {
+  running: boolean;
+}
+
+function RequestTabs({ result, running }: TabsProps) {
+  const view = useLayout((s) => s.reqView);
+  const setView = useLayout((s) => s.setReqView);
   const { request } = result;
-  const flags = [
-    request.flags.no_redirect && "no-redirect",
-    request.flags.no_cookie_jar && "no-cookie-jar",
-    request.flags.no_auto_encoding && "no-auto-encoding",
-  ].filter((flag): flag is string => Boolean(flag));
 
   return (
     <>
-      {label && <div className="panel-label">{label}</div>}
-      <div className={`readout req-readout method-${request.method}`}>
-        <div className="status-line">
-          <span className="verb">{request.method}</span>
-          {request.name && <span className="req-name">{request.name}</span>}
-        </div>
-        <div className="meta">
-          <span>{formatBytes(bodySize(request.body))}</span>
-          <span className="sep">·</span>
-          <span>{request.headers.length} headers</span>
-          {flags.map((flag) => (
-            <span key={flag}>
-              <span className="sep">·</span>
-              <span className="flag">{flag}</span>
-            </span>
-          ))}
-          {result.selected_environment && (
-            <>
-              <span className="sep">·</span>
-              <span>env {result.selected_environment}</span>
-            </>
-          )}
-        </div>
-        <span className="url" title={request.url}>
-          {request.url}
-        </span>
-      </div>
-
-      <div className="resp-section">
-        <div className="headers-list">
-          {request.headers.length === 0 ? (
-            <div className="resp-empty">No headers on this request.</div>
-          ) : (
-            request.headers.map(([name, value], index) => (
-              <div key={`${name}-${index}`} className="header-line">
-                <span className="h-name">{name}:</span>
-                <span className="h-value">{value}</span>
-              </div>
-            ))
-          )}
-        </div>
-      </div>
-
-      <div className="resp-section">
-        <div className="body-block">
+      <TabRow
+        label="Request views"
+        value={view}
+        onChange={setView}
+        tabs={[
+          { value: "headers", label: `Headers ${request.headers.length}` },
+          { value: "body", label: "Body" },
+          { value: "cookies", label: "Cookies" },
+        ]}
+      />
+      <div className="resp-panes">
+        <Pane active={view === "headers"}>
+          <HeaderTable
+            headers={request.headers}
+            emptyText="No headers on this request."
+          />
+        </Pane>
+        <Pane active={view === "body"}>
           {request.body == null || request.body === "" ? (
             <div className="resp-empty">This request has no body.</div>
           ) : (
-            <pre>{decodeBody(request.body)}</pre>
+            <BodyView raw={request.body} />
           )}
-        </div>
+        </Pane>
+        <Pane active={view === "cookies"}>
+          <HeaderTable
+            headers={parseCookieHeader(request.headers)}
+            emptyText="No cookies on this request."
+            mask={false}
+          />
+        </Pane>
+        {running && (
+          <div className="resp-overlay">
+            <div className="resp-empty">
+              Sending request<span className="k">…</span>
+            </div>
+          </div>
+        )}
       </div>
     </>
   );
 }
 
+/**
+ * Request inspector: tabs over the wire truth stored on the selected
+ * history entry (`RunResult.request` — post-substitution, post-hook).
+ * The displayed request follows `selectedHistoryId`, never the active
+ * tab, so file switches and Requests-list clicks cannot disturb it.
+ */
 export function RequestPanel() {
-  // Same decoupling as ResponsePanel: the displayed request comes from
-  // the selected history entry, not the active tab.
   const entry = useStore((s) =>
     s.history.find((h) => h.id === s.selectedHistoryId),
   );
   const running = useStore((s) => s.running);
-  const results = entry ? [entry.result] : [];
+  const setView = useLayout((s) => s.setReqView);
+
+  // Snap back to Headers only when a re-run refreshed the entry the
+  // user is looking at (same id, newer ranAt) — mirrors ResponsePanel.
+  const entryId = entry?.id ?? null;
+  const ranAt = entry?.ranAt ?? null;
+  const prev = useRef({ id: entryId, ranAt });
+  useEffect(() => {
+    if (entryId && entryId === prev.current.id && ranAt !== prev.current.ranAt) {
+      setView("headers");
+    }
+    prev.current = { id: entryId, ranAt };
+  }, [entryId, ranAt, setView]);
 
   return (
     <aside className="response-rail">
-      <div className="response-scroll">
-        {running && (
-          <div className="resp-empty">
-            Sending request<span className="k">…</span>
-          </div>
-        )}
+      {entry && <RequestTabs result={entry.result} running={running} />}
 
-        {!running && results.length === 0 && (
-          <div className="resp-empty resp-empty-center">
-            <div className="resp-empty-art" aria-hidden="true">
-              <IconSend size={56} strokeWidth={1.25} />
-              <IconSparkles size={18} className="spark" />
-            </div>
-            Select a <span className="k">history</span> entry to see the
-            request that was sent.
-          </div>
-        )}
+      {!entry && running && (
+        <div className="resp-empty">
+          Sending request<span className="k">…</span>
+        </div>
+      )}
 
-        {results.map((result, i) => (
-          <RequestBlock
-            key={i}
-            result={result}
-            label={results.length > 1 ? `Result ${i + 1}` : ""}
-          />
-        ))}
-      </div>
+      {!running && !entry && (
+        <div className="resp-empty resp-empty-center">
+          <div className="resp-empty-art" aria-hidden="true">
+            <IconSend size={56} strokeWidth={1.25} />
+            <IconSparkles size={18} className="spark" />
+          </div>
+          Select a <span className="k">history</span> entry to see the
+          request that was sent.
+        </div>
+      )}
     </aside>
   );
 }

@@ -147,6 +147,7 @@ Authorization: Bearer {{token}}
 - 空行前为 header（按第一个 `:` 分割，值中冒号保留），空行后为 body
 - 注释：`#` 与 `//` 均可，出现在请求行/header 区及 body 起始处；body 首行内容确定后不再剥离
 - `< ./file.json` body 文件引用：路径相对 `.http` 文件；整个 body 只有一行 `< file` 时替换全部内容，否则按行替换（multipart 场景）。仅支持 UTF-8 文本文件
+- GUI 每次运行自动把响应体保存为 `.http` 同级的 `YYYY-MM-DDTHHMMSS.<状态码>.<扩展名>`（本地时间，扩展名按 Content-Type 推断：json/html/xml/txt），并在对应请求块内插入 `<> 文件名` 引用行（最新在上）；`<>` 是纯响应引用，不触发保存（CLI 不自动保存，`>>` 仍是其唯一保存通道）
 - `x-www-form-urlencoded` body 按 IDEA 方式自动格式化：`key = value` 分段、去空格、百分号编码（**写原始可读文本，不要预先编码**）
 - 不支持（明确报错，不会静默发错请求）：`> {% … %}` JS 响应处理脚本——同文件的
   响应处理请改用下方「目录拦截器」的 `onResponse` 钩子

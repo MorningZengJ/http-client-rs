@@ -219,6 +219,9 @@ pub async fn run(
         exec: settings_snapshot.exec_options(),
         interceptors,
         script_cache_dir: Some(script_cache_dir(&app)?),
+        // Auto-save every response body beside the .http file; the
+        // frontend inserts the matching `<>` reference into the buffer.
+        auto_save: true,
     };
     let file_path = PathBuf::from(&path);
 

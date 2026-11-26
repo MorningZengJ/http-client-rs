@@ -21,35 +21,36 @@ const PAGE_FOLD = "M9.5 1.75 v3.25 h3.25";
 
 function Mark({ kind }: { kind: FileKind }) {
   if (kind === "http") {
-    // ⇄ exchange: request out, response back.
+    // ⇄ exchange: request out (top), response back (bottom).
+    // Heads are 3 units tall so they survive rendering at 16px.
     return (
       <>
-        <path d="M5.75 8.5 h4.5 M9 7 l1.25 1.5 L9 10" />
-        <path d="M10.25 11.5 h-4.5 M7 10 l-1.25 1.5 L7 13" />
+        <path d="M5.4 9 H10.6 M9.1 7.5 L10.6 9 L9.1 10.5" />
+        <path d="M10.6 12 H5.4 M6.9 10.5 L5.4 12 L6.9 13.5" />
       </>
     );
   }
   if (kind === "interceptor") {
-    // </> code brackets with the slash.
+    // </> code brackets — chevrons only plus the slash, widened to fill
+    // the page interior; finer detail just turns to mush at tab size.
     return (
       <>
-        <path d="M7.1 8.4 L5.4 10.75 L7.1 13.1" />
-        <path d="M9.9 8.4 L11.6 10.75 L9.9 13.1" />
-        <path d="M8.9 7.9 L8.1 13.6" />
+        <path d="M7.0 8.2 L5.3 10.75 L7.0 13.3" />
+        <path d="M10.0 8.2 L11.7 10.75 L10.0 13.3" />
+        <path d="M8.9 7.6 L8.1 13.9" />
       </>
     );
   }
-  // env: stylized {} around a middle dot.
+  // env: plain {} braces, no center dot (it blurred into the curves).
   return (
     <>
-      <path d="M7.6 8.6 c-1 0 -1.1 0.8 -1.1 1.4 c0 0.5 -0.3 0.75 -0.6 0.75 c0.3 0 0.6 0.25 0.6 0.75 c0 0.6 0.1 1.4 1.1 1.4" />
-      <path d="M9.4 8.6 c1 0 1.1 0.8 1.1 1.4 c0 0.5 0.3 0.75 0.6 0.75 c-0.3 0 -0.6 0.25 -0.6 0.75 c0 0.6 -0.1 1.4 -1.1 1.4" />
-      <circle cx="8.5" cy="10.75" r="0.55" fill="currentColor" stroke="none" />
+      <path d="M7.5 8.2 c-1.1 0 -1.2 0.9 -1.2 1.5 c0 0.5 -0.3 0.75 -0.6 0.75 c0.3 0 0.6 0.25 0.6 0.75 c0 0.6 0.1 1.5 1.2 1.5" />
+      <path d="M9.5 8.2 c1.1 0 1.2 0.9 1.2 1.5 c0 0.5 0.3 0.75 0.6 0.75 c-0.3 0 -0.6 0.25 -0.6 0.75 c0 0.6 -0.1 1.5 -1.2 1.5" />
     </>
   );
 }
 
-export function FileKindIcon({ kind, size = 14 }: FileKindIconProps) {
+export function FileKindIcon({ kind, size = 16 }: FileKindIconProps) {
   return (
     <svg
       width={size}
@@ -57,7 +58,7 @@ export function FileKindIcon({ kind, size = 14 }: FileKindIconProps) {
       viewBox="0 0 16 16"
       fill="none"
       stroke="currentColor"
-      strokeWidth={1.4}
+      strokeWidth={1.5}
       strokeLinecap="round"
       strokeLinejoin="round"
       aria-hidden="true"

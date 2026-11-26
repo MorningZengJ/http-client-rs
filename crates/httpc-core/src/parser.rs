@@ -17,6 +17,8 @@
 //!   section and at the start of the body, never inside body content.
 //! - `# @directive` comments become [`RequestFlags`].
 //! - `>>` / `>>!` lines are response-save directives ([`SaveTarget`]).
+//! - `<> path` lines are pure response references: they are consumed
+//!   like directives (never body content) but never become save targets.
 //! - `> name = source` lines are variable-extraction rules
 //!   ([`ExtractRule`]); `> {% ... %}` scripts are rejected with
 //!   [`HttpcError::Unsupported`].
@@ -193,6 +195,11 @@ impl BlockParts {
             self.save_targets.push(target);
             return true;
         }
+        if is_response_reference(line) {
+            // `<> path` is a pure response reference (auto-saved body
+            // marker): eat the line without recording a save target.
+            return true;
+        }
         if let Some(rule) = parse_extract_directive(line) {
             self.extract.push(rule);
             return true;
@@ -340,13 +347,10 @@ fn directive_name(comment: &str) -> Option<&str> {
         .map(|rest| rest.split_whitespace().next().unwrap_or(""))
 }
 
-/// `>> path` / `>>! path` response-save directives. `<>` is accepted as
-/// an alias for `>>` (some IDEA-generated files render/use it).
+/// `>> path` / `>>! path` response-save directives.
 fn parse_save_directive(line: &str) -> Option<SaveTarget> {
     let trimmed = line.trim_start();
-    let rest = trimmed
-        .strip_prefix(">>")
-        .or_else(|| trimmed.strip_prefix("<>"))?;
+    let rest = trimmed.strip_prefix(">>")?;
     let force = rest.starts_with('!');
     let path = rest.strip_prefix('!').unwrap_or(rest).trim();
     if path.is_empty() {
@@ -356,6 +360,15 @@ fn parse_save_directive(line: &str) -> Option<SaveTarget> {
         path: path.to_string(),
         force,
     })
+}
+
+/// `<> path` — a pure response reference (an auto-saved body recorded
+/// under the request). Consumed like a directive but never saved again;
+/// a bare `<>` with no path is left alone (treated as ordinary content).
+fn is_response_reference(line: &str) -> bool {
+    line.trim_start()
+        .strip_prefix("<>")
+        .is_some_and(|rest| !rest.trim().is_empty())
 }
 
 /// `> name = source` variable-extraction rules. Returns `None` for `>>`
@@ -633,11 +646,40 @@ mod tests {
             vec![
                 SaveTarget { path: "out.json".into(), force: false },
                 SaveTarget { path: "forced.json".into(), force: true },
-                SaveTarget { path: "alias-out.json".into(), force: false },
-            ]
+            ],
+            "a <> line is a response reference, never a save target"
         );
         assert_eq!(req.body, None, ">>/<> lines are never body content");
         assert_eq!(req.headers.len(), 1);
+    }
+
+    #[test]
+    fn response_reference_lines_are_consumed_not_saved() {
+        // `<>` before the request line, in the header section, at the
+        // start of the body and mid-body: eaten everywhere, never a save
+        // target, never body content.
+        let file = parse(
+            "<> before-req.json\n\
+             GET http://a/\n\
+             Accept: application/json\n\
+             <> in-headers.json\n\
+             \n\
+             <> body-start.json\n\
+             body line\n\
+             <> mid-body.json\n",
+        );
+        let req = &file.requests[0];
+        assert!(
+            req.save_targets.is_empty(),
+            "response references are not save targets: {:?}",
+            req.save_targets
+        );
+        assert_eq!(req.body.as_deref(), Some("body line"));
+        assert_eq!(req.headers.len(), 1);
+
+        // A bare `<>` with no path keeps its old behaviour (not consumed).
+        let bare = parse("GET http://a/\n\n<>\n");
+        assert_eq!(bare.requests[0].body.as_deref(), Some("<>"));
     }
 
     #[test]

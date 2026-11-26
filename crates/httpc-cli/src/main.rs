@@ -167,6 +167,8 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
         },
         // One-shot CLI runs keep any module/TS cache in-memory only.
         script_cache_dir: None,
+        // The CLI never auto-saves — `>>` is its only save channel.
+        auto_save: false,
     })
 }
 

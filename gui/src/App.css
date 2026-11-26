@@ -429,6 +429,26 @@ body,
   bottom: 2px;
 }
 
+/* Unread count on the notifications bell — top-right, so it never
+   collides with the active-state dot (bottom-center). */
+.stripe-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--lamp);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
 /* ---- tool window: draggable header + content slot ---- */
 
 .tool-window {
@@ -442,7 +462,7 @@ body,
   display: flex;
   align-items: center;
   gap: 6px;
-  flex: 0 0 26px;
+  flex: 0 0 32px;
   padding: 0 4px 0 8px;
   cursor: grab;
   user-select: none;
@@ -454,10 +474,26 @@ body,
   cursor: grabbing;
 }
 
+/* Focused window = active tool: accent hairline under the title bar
+   (IDEA's active-tab cue; follows the skin's --lamp). */
+.tool-window:focus-within > .tool-header {
+  border-bottom-color: var(--lamp);
+}
+
 .tool-grip {
   display: inline-flex;
   color: var(--faint);
   flex: 0 0 auto;
+}
+
+.tool-icon {
+  display: inline-flex;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.tool-window:focus-within > .tool-header .tool-icon {
+  color: var(--lamp);
 }
 
 .tool-title {
@@ -503,7 +539,7 @@ body,
   min-width: 0;
 }
 
-/* ---- merged Exchange window: Request top / Response bottom ---- */
+/* ---- merged Exchange window: summary / Request top / Response bottom ---- */
 
 .exchange {
   display: flex;
@@ -521,25 +557,93 @@ body,
   min-width: 0;
 }
 
-/* Full-row clickable collapse header (▸/▾ + title). */
-.sec-header {
-  flex: 0 0 24px;
+/* One-line execution summary under the tool-window title bar. */
+.exec-summary {
   display: flex;
   align-items: center;
-  gap: 6px;
-  width: 100%;
-  padding: 0 8px;
-  border: none;
-  border-bottom: 1px solid var(--line);
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 2px 6px 2px 10px;
   background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.sum-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  color: var(--status, var(--text));
+  background: color-mix(in srgb, var(--status, var(--faint)) 16%, transparent);
+}
+
+.sum-idle {
+  --status: var(--faint);
+}
+
+.sum-metric {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sum-metric.muted {
+  color: var(--faint);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.sum-sep {
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+  flex: 0 0 auto;
+}
+
+.sum-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Section bar: full-width toggle button + sibling action buttons. */
+.sec-bar {
+  flex: 0 0 28px;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.sec-bar:hover {
+  background: var(--raised);
+}
+
+/* Full-row clickable collapse button (chevron + title + meta). */
+.sec-header {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 8px;
+  border: none;
+  background: transparent;
   color: var(--faint);
   cursor: pointer;
   user-select: none;
   text-align: left;
+  font: inherit;
 }
 
 .sec-header:hover {
-  background: var(--raised);
   color: var(--text);
 }
 
@@ -554,16 +658,117 @@ body,
 }
 
 .sec-title {
-  flex: 1;
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
+  flex: 0 0 auto;
   font-family: var(--font-ui);
   font-size: 10px;
   font-weight: 600;
   letter-spacing: 0.14em;
   text-transform: uppercase;
+}
+
+/* Request name (### label) + method badge + url + meta, ellipsizing
+   as one flex row. */
+.sec-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.sec-name {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 28%;
+}
+
+.sec-method {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  color: var(--m, var(--text));
+  background: color-mix(in srgb, var(--m, var(--faint)) 15%, transparent);
+}
+
+.sec-method.method-GET { --m: var(--m-get); }
+.sec-method.method-POST { --m: var(--m-post); }
+.sec-method.method-PUT { --m: var(--m-put); }
+.sec-method.method-PATCH { --m: var(--m-patch); }
+.sec-method.method-DELETE { --m: var(--m-delete); }
+
+.sec-url {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+  user-select: text;
+  cursor: text;
+}
+
+.sec-info {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+}
+
+.sec-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+/* 24px icon button shared by section rows and the summary bar. */
+.sec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.sec-btn:hover {
+  color: var(--text);
+  background: var(--raised-2);
+}
+
+.sec-btn.copied {
+  color: var(--s2xx);
+}
+
+.toolbar-spacer {
+  flex: 1;
+  min-width: 0;
 }
 
 /* Passes flex/min-height down to the nested panel one level deeper —
@@ -1048,6 +1253,127 @@ body.splitting-row * {
 }
 
 .hist-remove:hover {
+  color: var(--s4xx);
+}
+
+/* ================= notifications panel ================= */
+
+.notify-list {
+  min-height: 0;
+}
+
+.notify-row {
+  display: grid;
+  grid-template-columns: 2px 14px minmax(0, 1fr) auto auto auto auto;
+  align-items: center;
+  gap: 8px;
+  margin: 1px 8px;
+  padding: 7px 10px 7px 6px;
+  border-radius: 6px;
+}
+
+.notify-row:hover {
+  background: var(--raised);
+}
+
+.notify-rail {
+  width: 2px;
+  height: 26px;
+  border-radius: 1px;
+  background: var(--faint);
+}
+
+.notify-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notify-row.level-info .notify-rail { background: var(--s3xx); }
+.notify-row.level-info .notify-icon { color: var(--s3xx); }
+.notify-row.level-success .notify-rail { background: var(--s2xx); }
+.notify-row.level-success .notify-icon { color: var(--s2xx); }
+.notify-row.level-warning .notify-rail { background: var(--s4xx); }
+.notify-row.level-warning .notify-icon { color: var(--s4xx); }
+.notify-row.level-error .notify-rail { background: var(--s5xx); }
+.notify-row.level-error .notify-icon { color: var(--s5xx); }
+
+.notify-icon {
+  background: transparent;
+}
+
+.notify-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.notify-title {
+  font-size: 12.5px;
+  line-height: 1.3;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notify-row.unread .notify-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.notify-detail {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notify-source {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.notify-time {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.notify-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--lamp);
+}
+
+.notify-remove {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.notify-row:hover .notify-remove {
+  display: flex;
+}
+
+.notify-remove:hover {
   color: var(--s4xx);
 }
 
@@ -1917,14 +2243,40 @@ body.splitting-row * {
   min-width: 0;
 }
 
-.response-scroll {
-  flex: 1;
+/* Tab content area: one absolutely-positioned pane per tab, stacked.
+   Panes mount on first activation and stay mounted (visibility
+   toggled) so scroll position and the Monaco viewer survive tab
+   switches — only the active pane is visible, so exactly one scrollbar
+   set exists at a time. */
+.resp-panes {
+  position: relative;
+  flex: 1 1 auto;
   min-height: 0;
-  overflow-y: auto;
-  padding: 0 14px 24px;
+  min-width: 0;
 }
 
-/* ---- signature: instrument readout ---- */
+.resp-pane {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  overflow: auto;
+  padding: 6px 12px 18px;
+}
+
+.resp-pane.active {
+  visibility: visible;
+}
+
+/* Opaque veil over the panes while a request is in flight. */
+.resp-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--panel);
+}
+
+/* ---- instrument readout (settings-dialog probe only; the Exchange
+   panels moved their metrics into .exec-summary) ---- */
 
 .readout {
   position: relative;
@@ -2003,74 +2355,23 @@ body.splitting-row * {
   color: var(--faint);
 }
 
-.readout .url {
-  display: block;
-  margin-top: 8px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--faint);
-  white-space: nowrap;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
 .status-2xx { --status: var(--s2xx); }
 .status-3xx { --status: var(--s3xx); }
 .status-4xx { --status: var(--s4xx); }
 .status-5xx { --status: var(--s5xx); }
 .status-net { --status: var(--faint); }
 
-/* ---- request readout (RequestPanel): method-colored, not status ---- */
-
-.req-readout .verb {
-  font-family: var(--font-mono);
-  font-size: 30px;
-  font-weight: 700;
-  line-height: 1;
-  letter-spacing: 0.04em;
-  color: var(--status, var(--text));
-  text-shadow: 0 0 18px
-    color-mix(in srgb, var(--status, transparent) 30%, transparent);
-}
-
-.req-readout .req-name {
-  font-family: var(--font-ui);
-  font-size: 13px;
-  font-weight: 500;
-  color: var(--muted);
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  min-width: 0;
-}
-
-.req-readout .meta .flag {
-  color: var(--faint);
-  font-style: italic;
-}
-
-/* Method accent for the request strip/verb (mirrors request-row rules). */
-.req-readout.method-GET { --status: var(--m-get); }
-.req-readout.method-POST { --status: var(--m-post); }
-.req-readout.method-PUT { --status: var(--m-put); }
-.req-readout.method-PATCH { --status: var(--m-patch); }
-.req-readout.method-DELETE { --status: var(--m-delete); }
-
-/* ---- response body / headers ---- */
-
-.resp-section {
-  margin-top: 12px;
-}
-
-/* ---- Response | Headers | Cookies tab row ---- */
+/* ---- Response | Headers | Cookies | Logs tab row ---- */
 
 .resp-tabs {
   display: flex;
   align-items: flex-end;
   gap: 2px;
-  padding: 8px 12px 0;
-  border-bottom: 1px solid var(--line-soft);
+  padding: 4px 10px 0;
+  min-height: 30px;
+  border-bottom: 1px solid var(--line);
   flex: 0 0 auto;
+  overflow-x: auto;
 }
 
 .resp-tab {
@@ -2084,8 +2385,10 @@ body.splitting-row * {
   letter-spacing: 0.14em;
   text-transform: uppercase;
   color: var(--faint);
-  padding: 4px 8px 8px;
+  padding: 5px 8px 7px;
   cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
 }
 
 .resp-tab:hover {
@@ -2101,31 +2404,82 @@ body.splitting-row * {
   color: var(--faint);
 }
 
+/* Flat key-value table: no card — hairline rows on the panel bg.
+   Rows are content-width so long values scroll the pane sideways;
+   the copy button sticks to the visible right edge. */
 .headers-list {
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--card-radius, 8px);
-  box-shadow: var(--card-shadow, none);
-  padding: 8px 12px;
-  margin-top: 6px;
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
 }
 
 .header-line {
   display: flex;
-  gap: 8px;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  min-width: 100%;
+  padding: 3px 6px;
+  border-radius: 4px;
   font-family: var(--font-mono);
   font-size: 11.5px;
-  line-height: 1.7;
+  line-height: 1.6;
+}
+
+.header-line:hover {
+  background: var(--raised);
 }
 
 .header-line .h-name {
   color: var(--lamp);
   flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .header-line .h-value {
   color: var(--muted);
-  word-break: break-all;
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+.header-line .h-copy {
+  position: sticky;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--faint);
+  cursor: pointer;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.header-line:hover .h-copy {
+  background: var(--raised);
+}
+
+.header-line .h-copy svg {
+  opacity: 0.4;
+  transition: opacity 0.1s ease-out;
+}
+
+.header-line .h-copy:hover svg,
+.header-line .h-copy:focus-visible svg {
+  opacity: 1;
+}
+
+.header-line .h-copy.copied {
+  color: var(--s2xx);
+}
+
+.header-line .h-copy.copied svg {
+  opacity: 1;
 }
 
 /* ---- interceptor console logs (ResponsePanel → Logs) ---- */
@@ -2134,7 +2488,6 @@ body.splitting-row * {
   display: flex;
   flex-direction: column;
   gap: 4px;
-  margin-top: 6px;
 }
 
 .log-line {
@@ -2173,24 +2526,64 @@ body.splitting-row * {
   color: var(--s4xx);
 }
 
-.body-block {
-  background: var(--raised);
-  border: 1px solid var(--line);
-  border-radius: var(--card-radius, 8px);
-  box-shadow: var(--card-shadow, none);
-  margin-top: 6px;
-  overflow: auto;
+/* ---- body pane: format/raw toolbar + read-only Monaco viewer ---- */
+
+.body-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
 }
 
-.body-block pre {
-  margin: 0;
-  padding: 12px 14px;
-  font-family: var(--font-mono);
-  font-size: 12px;
-  line-height: 1.55;
-  color: #cdd3de;
-  white-space: pre-wrap;
-  word-break: break-word;
+.body-tools {
+  flex: 0 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+
+.body-seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.body-seg button {
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  height: 20px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.body-seg button:hover {
+  color: var(--text);
+}
+
+.body-seg button.on {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.body-pane {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.body-viewer {
+  position: absolute;
+  inset: 0;
 }
 
 .resp-empty {
@@ -2223,17 +2616,6 @@ body.splitting-row * {
   top: -8px;
   right: -16px;
   color: var(--lamp);
-}
-
-.saved-line {
-  margin-top: 8px;
-  font-family: var(--font-mono);
-  font-size: 11px;
-  color: var(--faint);
-}
-
-.saved-line .ok {
-  color: var(--s2xx);
 }
 
 /* ================= error banner ================= */

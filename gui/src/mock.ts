@@ -6,10 +6,58 @@
  */
 import type { AppState } from "./store";
 import { makeHistoryId } from "./history";
+import { useNotifications, type NotificationEntry } from "./notifications";
 import type { HistoryEntry, RunResult } from "./types";
 
 export function isMockRequested(): boolean {
-  return import.meta.env.DEV && window.location.hash === "#mock";
+  return (
+    import.meta.env.DEV &&
+    (window.location.hash === "#mock" ||
+      window.location.hash === "#mock-empty")
+  );
+}
+
+/** Design-review seed for the notifications panel: four levels ×
+ *  read/unread across both sources, newest first. Called from the same
+ *  `#mock` branch as mockState() in App.tsx. */
+export function mockNotifications(): void {
+  if (window.location.hash === "#mock-empty") {
+    useNotifications.setState({ entries: [] });
+    return;
+  }
+  const now = Date.now();
+  const row = (
+    patch: Partial<NotificationEntry> & Pick<NotificationEntry, "level" | "title">,
+    agoMs: number,
+  ): NotificationEntry => ({
+    id: `mock-${patch.title}-${agoMs}`,
+    at: now - agoMs,
+    read: false,
+    ...patch,
+  });
+  const entries: NotificationEntry[] = [
+    row(
+      { level: "success", title: "告警列表分页查询", detail: "HTTP 200 · 124 ms", source: "Run" },
+      5_000,
+    ),
+    row(
+      { level: "error", title: "拦截器错误", detail: "interceptor auth.interceptor.js failed: ReferenceError: sig is not defined", source: "Run", read: true },
+      60_000,
+    ),
+    row(
+      { level: "warning", title: "Save failed", detail: "alarms.http — Access is denied (os error 5)", source: "Save" },
+      180_000,
+    ),
+    row(
+      { level: "success", title: "Ran 3 requests", detail: "1 non-2xx", source: "Run", read: true },
+      300_000,
+    ),
+    row(
+      { level: "info", title: "Workspace rescanned", detail: "4 .http files", source: "Scan" },
+      600_000,
+      ),
+  ];
+  useNotifications.setState({ entries });
 }
 
 export function mockState(): Partial<AppState> {
@@ -64,6 +112,7 @@ export function mockState(): Partial<AppState> {
       elapsed: { secs: 0, nanos: 124_500_000 },
     },
     saved: [],
+    auto_saved: null,
     logs: [
       {
         level: "log",
@@ -119,7 +168,7 @@ export function mockState(): Partial<AppState> {
     }),
   ];
 
-  return {
+  const state: Partial<AppState> = {
     tabs: [
       {
         path: "C:/demo/alarms.http",
@@ -226,4 +275,12 @@ export function mockState(): Partial<AppState> {
       },
     ],
   };
+
+  // `#mock-empty`: design-review seed for the "no history yet" state —
+  // Exchange empty panels + idle summary, without touching real data.
+  if (window.location.hash === "#mock-empty") {
+    state.history = [];
+    state.selectedHistoryId = null;
+  }
+  return state;
 }

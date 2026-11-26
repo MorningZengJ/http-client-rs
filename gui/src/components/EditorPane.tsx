@@ -359,6 +359,50 @@ export function EditorPane() {
     useStore.getState().setPendingReveal(null);
   }, [pendingReveal, tab?.path]);
 
+  // Fold the `<>` groups an auto-insert just created. Monaco's own
+  // Imports auto-fold runs only once per model (on open), so new groups
+  // need an explicit fold — after the model actually carries the new
+  // content (`editor.fold` awaits the latest folding-model recomputation).
+  const pendingFold = useStore((s) => s.pendingFold);
+  useEffect(() => {
+    if (!pendingFold) return;
+    const store = useStore.getState();
+    const contentOf = (path: string) =>
+      store.tabs.find((t) => t.path === path)?.content;
+    const editor = editorRef.current;
+    if (!editor || pendingFold.path !== tab?.path || contentOf(pendingFold.path) !== pendingFold.content) {
+      store.clearPendingFold(pendingFold.seq);
+      return;
+    }
+    const { seq, lines } = pendingFold;
+    let cancelled = false;
+    const attempt = (tries: number) => {
+      if (cancelled) return;
+      const state = useStore.getState();
+      if (state.tabs.find((t) => t.path === pendingFold.path)?.content !== pendingFold.content) {
+        // Edited while waiting — line numbers no longer trustworthy.
+        state.clearPendingFold(seq);
+        return;
+      }
+      if (editor.getModel()?.getValue() === pendingFold.content) {
+        editor.trigger("httpc", "editor.fold", {
+          selectionLines: lines.map((line) => line - 1),
+        });
+        state.clearPendingFold(seq);
+        return;
+      }
+      if (tries <= 0) {
+        state.clearPendingFold(seq); // give up; folding is cosmetic
+        return;
+      }
+      window.setTimeout(() => attempt(tries - 1), 50);
+    };
+    attempt(50);
+    return () => {
+      cancelled = true;
+    };
+  }, [pendingFold, tab?.path]);
+
   useEffect(() => {
     const editor = editorRef.current;
     if (editor) applyDiagnostics(editor, diagnostics);
@@ -451,6 +495,9 @@ export function EditorPane() {
             scrollBeyondLastLine: false,
             renderWhitespace: "none",
             tabSize: 2,
+            // `<>` response-ref groups fold by default (Imports kind);
+            // spelled out although it is also Monaco's default.
+            foldingImportsByDefault: true,
             wordWrap: settings?.word_wrap === false ? "off" : "on",
             smoothScrolling: true,
             padding: { top: 12, bottom: 12 },
