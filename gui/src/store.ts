@@ -187,6 +187,8 @@ export interface AppState {
   setActiveEnv: (env: string | null) => void;
   runSelected: () => Promise<void>;
   runAll: () => Promise<void>;
+  /** Re-run a history entry from its source file (re-parsed, current env). */
+  rerunHistory: (id: string) => Promise<void>;
   save: () => Promise<void>;
   clearError: () => void;
   setPendingReveal: (target: AppState["pendingReveal"]) => void;
@@ -476,25 +478,35 @@ export const useStore = create<AppState>((set, get) => {
     name?: string | null;
     index?: number | null;
     all: boolean;
+    /**
+     * Run outside the active tab (history rerun): supplies the source
+     * path/content/environment directly. Without it the run uses the
+     * active http tab exactly as before.
+     */
+    target?: { path: string; content: string; environment: string | null };
   }): Promise<void> {
     const { running, offline } = get();
+    if (running) return;
+    const target = options.target;
     const tab = activeTab(get());
-    if (!tab || tab.kind !== "http" || running) return;
+    if (!target && (!tab || tab.kind !== "http")) return;
     // Simulated offline (status bar): fail fast before any backend I/O.
     if (offline) {
       set({ error: "已断网：点击状态栏 Offline 可恢复网络", errorTitle: "Offline" });
       return;
     }
-    const path = tab.path;
+    const path = target ? target.path : tab!.path;
+    const content = target ? target.content : tab!.content;
+    const environment = target ? target.environment : tab!.activeEnv;
     set({ running: true, error: null, errorTitle: null });
     try {
       const results = await api.run({
-        path: tab.path,
-        content: tab.content,
+        path,
+        content,
         name: options.name ?? null,
         index: options.index ?? null,
         all: options.all,
-        environment: tab.activeEnv,
+        environment,
       });
       // Results belong to the tab that initiated the run, even when the
       // user switched tabs while the request was in flight.
@@ -506,7 +518,7 @@ export const useStore = create<AppState>((set, get) => {
       const refs = collectResponseRefs(results);
       if (refs.length > 0) {
         const current = tabByPath(path);
-        if (current && current.kind === "http" && current.content === tab.content) {
+        if (current && current.kind === "http" && current.content === content) {
           const { content: next, foldLines } = insertResponseRefs(current.content, refs);
           if (next !== current.content) {
             patchTab(path, { content: next, dirty: true });
@@ -980,6 +992,79 @@ export const useStore = create<AppState>((set, get) => {
 
     runAll() {
       return execute({ all: true });
+    },
+
+    async rerunHistory(id) {
+      const { running, offline, history } = get();
+      if (running) return;
+      // Fail fast before any backend I/O (same message as execute()).
+      if (offline) {
+        set({ error: "已断网：点击状态栏 Offline 可恢复网络", errorTitle: "Offline" });
+        return;
+      }
+      const entry = history.find((h) => h.id === id);
+      if (!entry) return;
+      const request = entry.result.request;
+
+      // Re-read the source file: variables re-resolve against the
+      // current environment and interceptors run — unlike a wire-truth
+      // replay of the (possibly stale) recorded request.
+      const openTab = get().tabs.find((t) => t.path === entry.path);
+      let content: string;
+      let environment: string | null;
+      if (openTab && openTab.kind === "http") {
+        content = openTab.content;
+        environment = openTab.activeEnv;
+      } else {
+        try {
+          const opened = await api.openFile(entry.path);
+          content = opened.content;
+          environment = entry.result.selected_environment;
+        } catch (error) {
+          notify({
+            level: "error",
+            title: "无法读取源文件",
+            detail: String(error),
+            source: "Run",
+          });
+          return;
+        }
+      }
+
+      // Re-parse the content about to run (an open tab's request list
+      // may lag behind edits), then locate the recorded request in it.
+      // Named requests match by name+method only — a line fallback
+      // could silently hit a different request after edits; unnamed
+      // ones fall back to their (method-checked) 1-based line.
+      let summaries: RequestSummary[];
+      try {
+        summaries = await api.listRequests(entry.path, content);
+      } catch {
+        summaries = [];
+      }
+      const match =
+        request.name != null
+          ? summaries.find(
+              (s) => s.name === request.name && s.method === request.method,
+            )
+          : summaries.find(
+              (s) =>
+                s.line === request.line && s.method === request.method,
+            );
+      if (!match) {
+        notify({
+          level: "error",
+          title: "源文件中未找到该请求",
+          detail: `${request.method} ${request.url}`,
+          source: "Run",
+        });
+        return;
+      }
+      await execute({
+        index: match.index,
+        all: false,
+        target: { path: entry.path, content, environment },
+      });
     },
 
     async save() {

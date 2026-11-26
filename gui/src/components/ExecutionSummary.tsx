@@ -10,6 +10,7 @@ import { useStore } from "../store";
 import { formatBytes, formatClock, formatElapsed, statusClass, tryPrettyJson } from "../format";
 import { copyText } from "../clipboard";
 import { useCopyFeedback } from "./ExchangeParts";
+import { RequestActionItems } from "./RequestActions";
 import type { HistoryEntry } from "../types";
 
 /** Open the request URL in the system browser (mock mode → new tab). */
@@ -119,6 +120,8 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
           </button>
         </Menu.Target>
         <Menu.Dropdown>
+          <RequestActionItems entry={entry} />
+          <Menu.Divider />
           <Menu.Label>复制</Menu.Label>
           <Menu.Item
             leftSection={<IconCopy size={14} />}
@@ -145,12 +148,6 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
             }
           >
             请求 Headers
-          </Menu.Item>
-          <Menu.Item
-            leftSection={<IconCopy size={14} />}
-            onClick={() => void copyText(request.url)}
-          >
-            请求 URL
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>
