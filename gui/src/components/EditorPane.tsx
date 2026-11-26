@@ -1,4 +1,4 @@
-import { useEffect, useRef } from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { Alert, Text } from "@mantine/core";
 import { activeTab, useStore } from "../store";
@@ -11,6 +11,7 @@ import { LANGUAGE_ID, registerHttpLanguage } from "../editor/httpLanguage";
 import { tokenAt, tokensInLine } from "../editor/jump";
 import { matchesBinding } from "../editor/shortcuts";
 import { monaco } from "../editor/setup";
+import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
 // moments before the settings file has loaded.
@@ -34,6 +35,9 @@ export function EditorPane() {
   const diagnostics = tab?.diagnostics ?? [];
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  // Flips true from onMount so effects that need a live editor re-run
+  // once the async Monaco init has finished (refs alone never re-render).
+  const [editorReady, setEditorReady] = useState(false);
   // Decoration IDs keyed by model URI. A shared decorations collection
   // loses track of IDs when the editor swaps models (tab switch), which
   // would duplicate the run glyphs when switching back; tracking per
@@ -321,6 +325,20 @@ export function EditorPane() {
     editor.onDidChangeModel(syncCursor);
     syncCursor();
 
+    // Persist per-file cursor + scroll (debounced in editorViews.ts).
+    const captureView = () => {
+      const path = useStore.getState().activePath;
+      const pos = editor.getPosition();
+      if (!path || !pos) return;
+      rememberEditorView(path, {
+        line: pos.lineNumber,
+        column: pos.column,
+        scrollTop: editor.getScrollTop(),
+      });
+    };
+    editor.onDidChangeCursorPosition(captureView);
+    editor.onDidScrollChange(captureView);
+
     // Configurable run shortcuts (settings → 快捷键). The handler reads
     // the store per event, so rebinding applies without re-registration.
     editor.onKeyDown((event) => {
@@ -339,6 +357,7 @@ export function EditorPane() {
     editor.focus();
     applyDecorations();
     applyLinkDecorations();
+    setEditorReady(true);
   };
 
   // Re-highlight jumpable tokens whenever the buffer or tab changes.
@@ -415,6 +434,41 @@ export function EditorPane() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requests, tab?.path]);
 
+  // Store→model content updates (e.g. the `<>` ref insert after a run)
+  // arrive as the `value` prop; @monaco-editor/react then does a
+  // full-range executeEdits whose default cursor mapping lands at EOF —
+  // in a short pane that scroll pushes the top of the file out of view,
+  // and the cursor visibly jumps after every run. Apply the sync here
+  // instead (layout effect: runs before the Editor's passive value
+  // effect, which then sees model === value and skips), preserving
+  // cursor and scroll. Tab switches are skipped — the model swap there
+  // belongs to the Editor's own path effect.
+  const syncedPathRef = useRef<string | null>(null);
+  useLayoutEffect(() => {
+    if (!tab) {
+      syncedPathRef.current = null;
+      return;
+    }
+    const pathChanged = syncedPathRef.current !== tab.path;
+    syncedPathRef.current = tab.path;
+    const editor = editorRef.current;
+    if (pathChanged || !editor) return;
+    const model = editor.getModel();
+    if (!model || model.getValue() === tab.content) return;
+    const position = editor.getPosition();
+    const scrollTop = editor.getScrollTop();
+    editor.executeEdits("store-sync", [
+      {
+        range: model.getFullModelRange(),
+        text: tab.content,
+        forceMoveMarkers: true,
+      },
+    ]);
+    editor.pushUndoStop();
+    if (position) editor.setPosition(position);
+    editor.setScrollTop(scrollTop);
+  }, [tab?.path, tab?.content]);
+
   useEffect(() => {
     const editor = editorRef.current;
     if (editor == null || selectedIndex == null) return;
@@ -428,6 +482,46 @@ export function EditorPane() {
     // while typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [selectedIndex, tab?.path]);
+
+  // Restore a file's last cursor/scroll from localStorage the first time
+  // its model mounts this session. Runs after the synchronous
+  // selectedIndex reveal above (rAF), so the persisted view wins on first
+  // open; later same-session switches are handled by @monaco-editor/react's
+  // in-memory saveViewState. A cross-file jump to the same path is let
+  // through to pendingReveal instead.
+  const restoredPathsRef = useRef<Set<string>>(new Set());
+  useEffect(() => {
+    const path = tab?.path;
+    if (!path || restoredPathsRef.current.has(path)) return;
+    const editor = editorRef.current;
+    if (!editor) return;
+    if (useStore.getState().pendingReveal?.path === path) return;
+    const saved = readEditorView(path);
+    if (!saved) {
+      restoredPathsRef.current.add(path);
+      return;
+    }
+    const raf = requestAnimationFrame(() => {
+      const ed = editorRef.current;
+      const model = ed?.getModel();
+      if (!ed || !model || restoredPathsRef.current.has(path)) return;
+      restoredPathsRef.current.add(path);
+      const pos = model.validatePosition({
+        lineNumber: saved.line,
+        column: saved.column,
+      });
+      ed.setPosition(pos);
+      ed.setScrollTop(saved.scrollTop);
+      useStore.getState().setCursor(pos.lineNumber, pos.column);
+    });
+    return () => cancelAnimationFrame(raf);
+  }, [tab?.path, editorReady]);
+
+  // Flush the debounced view-state write before the webview unloads.
+  useEffect(() => {
+    window.addEventListener("beforeunload", flushEditorViews);
+    return () => window.removeEventListener("beforeunload", flushEditorViews);
+  }, []);
 
   const banner = error ? (
     <Alert
