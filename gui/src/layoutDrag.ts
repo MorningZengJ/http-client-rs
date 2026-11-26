@@ -37,8 +37,7 @@ type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget | "section";
  * splitter inside the merged Exchange window. All follow the original
  * pointer-capture pattern from App.tsx — startValue-anchored deltas,
  * clamps negotiated against live layout, body.splitting cursor lock,
- * persist-on-release only when actually moved (the session-only section
- * size never persists).
+ * persist-on-release only when actually moved.
  */
 export function startResize(
   spec: ResizeSpec,
@@ -67,8 +66,9 @@ export function startResize(
     );
   const finishCommon = () => {
     releaseBody();
-    // The section splitter drives session-only state — never localStorage.
-    if (moved && spec !== "section") layout().persistLayout();
+    // Every splitter persists on release when actually moved; the section
+    // splitter is the same (it now lives in httpc.layout).
+    if (moved) layout().persistLayout();
   };
 
   if (typeof spec === "object" && spec.kind === "zone") {
@@ -192,7 +192,7 @@ export function startResize(
       const min = 72;
       const max = Math.max(min, containerRect.height - 72);
       latest = clamp(anchor + (ev.clientY - y0), min, max);
-      layout().setSectionSize(latest);
+      layout().setSectionSize(latest, false);
     };
     const finish = () => {
       handle.removeEventListener("pointermove", onMove);

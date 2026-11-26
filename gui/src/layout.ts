@@ -67,8 +67,12 @@ export const STRIPE_W = 26;
 /** Editor keeps at least this much room no matter how rails are dragged. */
 export const EDITOR_MIN = 360;
 export const EDGE_DEFAULTS = { left: 248, right: 416 } as const;
-/** Seeded edge height the first time a tool lands on the bottom edge. */
-export const BOTTOM_DEFAULT = 280;
+/**
+ * Seeded edge height the first time a tool lands on the bottom edge.
+ * Sized for Exchange (two stacked sections + summary) living there by
+ * default — at the old 280 the response body collapsed to ~5px.
+ */
+export const BOTTOM_DEFAULT = 480;
 
 export const clamp = (v: number, min: number, max: number) =>
   Math.min(Math.max(v, min), Math.max(min, max));
@@ -79,15 +83,14 @@ export const TOOLS: Record<
 > = {
   workspace: { title: "Workspace", icon: IconFolders, defaultZone: "leftTop", alt: "1" },
   requests: { title: "Requests", icon: IconList, defaultZone: "leftBottom", alt: "2" },
-  // `request` merged into `response` (ExchangePanel) — its default zone
-  // rightBottom is intentionally empty.
-  response: { title: "Exchange", icon: IconExchange, defaultZone: "rightTop", alt: "3" },
-  // Event-log strip beside History on the bottom edge. Hidden until the
-  // first unread badge draws the user in (IDEA's Event Log convention).
+  // `request` merged into `response` (ExchangePanel).
+  response: { title: "Exchange", icon: IconExchange, defaultZone: "bottomRight", alt: "3" },
+  // Event-log strip on the right edge. Hidden until the first unread
+  // badge draws the user in (IDEA's Event Log convention).
   notifications: {
     title: "Notifications",
     icon: IconBell,
-    defaultZone: "bottomRight",
+    defaultZone: "rightBottom",
     alt: "4",
   },
   history: { title: "History", icon: IconHistory, defaultZone: "bottomLeft", alt: "5" },
@@ -105,6 +108,11 @@ const LS_LAYOUT = "httpc.layout";
 /** Pre-dock keys; folded into `httpc.layout` once, then removed. */
 const LEGACY_KEYS = ["httpc.splitLeft", "httpc.splitRight", "httpc.splitBottom"] as const;
 
+export const REQ_VIEWS = ["headers", "body", "cookies"] as const;
+export type ReqView = (typeof REQ_VIEWS)[number];
+export const RESP_VIEWS = ["body", "headers", "cookies", "logs"] as const;
+export type RespView = (typeof RESP_VIEWS)[number];
+
 /** The subset that round-trips through localStorage. */
 export interface LayoutPersist {
   v: 2;
@@ -119,16 +127,28 @@ export interface LayoutPersist {
   zoneSize: { left: number | null; right: number | null; bottom: number | null };
   /** Explicit px share of one tool inside its zone's stack. */
   stackSize: Partial<Record<ToolId, number>>;
+  /** Workspace tree paths explicitly expanded (array form of the
+   *  runtime `treeExpanded` Set — Sets don't survive JSON). */
+  expandedPaths?: string[];
+  /** ResponsePanel tab. */
+  respView?: RespView;
+  /** RequestPanel tab. */
+  reqView?: ReqView;
+  /** ExchangePanel section collapse. */
+  reqCollapsed?: boolean;
+  respCollapsed?: boolean;
+  /** px height of the Request section while both are expanded; null = natural. */
+  sectionSize?: number | null;
 }
 
 export interface LayoutState extends LayoutPersist {
-  /** WorkspaceTree expansion — session-only, survives edge moves. */
+  /** WorkspaceTree expansion — runtime Set (persisted as expandedPaths). */
   treeExpanded: Set<string>;
-  /** ResponsePanel tab — session-only, survives edge moves. */
-  respView: "body" | "headers" | "cookies" | "logs";
-  /** RequestPanel tab — session-only, same lifecycle as respView. */
-  reqView: "headers" | "body" | "cookies";
-  /** ExchangePanel section collapse — session-only, survives edge moves. */
+  /** ResponsePanel tab. */
+  respView: RespView;
+  /** RequestPanel tab. */
+  reqView: ReqView;
+  /** ExchangePanel section collapse. */
   reqCollapsed: boolean;
   respCollapsed: boolean;
   /** px height of the Request section while both are expanded; null = natural. */
@@ -162,9 +182,9 @@ export interface LayoutState extends LayoutPersist {
   toggleTreeExpanded: (path: string) => void;
   setRespView: (view: LayoutState["respView"]) => void;
   setReqView: (view: LayoutState["reqView"]) => void;
-  /** Collapse/expand one ExchangePanel section (session-only). */
+  /** Collapse/expand one ExchangePanel section. */
   toggleSection: (which: "request" | "response") => void;
-  setSectionSize: (size: number) => void;
+  setSectionSize: (size: number, persist?: boolean) => void;
   clearSectionSize: () => void;
 
   beginDrag: (id: ToolId, x: number, y: number) => void;
@@ -176,17 +196,25 @@ export interface LayoutState extends LayoutPersist {
 const isToolId = (v: unknown): v is ToolId => typeof v === "string" && v in TOOLS;
 const finite = (v: unknown, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
+const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
+  typeof v === "string" && (allowed as readonly string[]).includes(v)
+    ? (v as T)
+    : fallback;
+const sanitizeExpandedPaths = (v: unknown): string[] =>
+  Array.isArray(v)
+    ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))].sort()
+    : [];
 
-function defaultLayout(): LayoutPersist {
+export function defaultLayout(): LayoutPersist {
   return {
     v: 2,
     zones: {
       leftTop: ["workspace"],
       leftBottom: ["requests"],
-      rightTop: ["response"],
-      rightBottom: [],
+      rightTop: [],
+      rightBottom: ["notifications"],
       bottomLeft: ["history"],
-      bottomRight: ["notifications"],
+      bottomRight: ["response"],
     },
     visible: {
       workspace: true,
@@ -198,6 +226,12 @@ function defaultLayout(): LayoutPersist {
     edgeSize: { left: EDGE_DEFAULTS.left, right: EDGE_DEFAULTS.right, bottom: null },
     zoneSize: { left: null, right: null, bottom: null },
     stackSize: {},
+    expandedPaths: [],
+    respView: "body",
+    reqView: "headers",
+    reqCollapsed: false,
+    respCollapsed: false,
+    sectionSize: null,
   };
 }
 
@@ -234,7 +268,7 @@ function migrateLegacy(base: LayoutPersist): LayoutPersist {
  * the six-zone model: first tool of an edge → its top/left zone, the
  * rest → bottom/right zone. Keeps any arrangement the user already made.
  */
-function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
+export function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
   const raw = parsed.edges;
   if (typeof raw !== "object" || raw === null) return null;
   const take = (v: unknown): ToolId[] =>
@@ -299,6 +333,12 @@ function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
     edgeSize,
     zoneSize: { left: null, right: null, bottom: null },
     stackSize,
+    expandedPaths: [],
+    respView: "body",
+    reqView: "headers",
+    reqCollapsed: false,
+    respCollapsed: false,
+    sectionSize: null,
   };
 }
 
@@ -307,7 +347,7 @@ function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
  * the first occurrence and re-homing the duplicate to its default zone.
  * Anything unusable falls back to defaults — silent, per store.ts policy.
  */
-function sanitize(parsed: unknown): LayoutPersist | null {
+export function sanitize(parsed: unknown): LayoutPersist | null {
   if (typeof parsed !== "object" || parsed === null) return null;
   const p = parsed as Partial<LayoutPersist> & Record<string, unknown>;
   const v = p.v as unknown;
@@ -398,7 +438,31 @@ function sanitize(parsed: unknown): LayoutPersist | null {
       if (typeof n === "number" && Number.isFinite(n) && n > 0) stackSize[id] = n;
     }
   }
-  return { v: 2, zones, visible, edgeSize, zoneSize, stackSize };
+
+  const reqView = oneOf(p.reqView, REQ_VIEWS, "headers");
+  const respView = oneOf(p.respView, RESP_VIEWS, "body");
+  const reqCollapsed = typeof p.reqCollapsed === "boolean" ? p.reqCollapsed : false;
+  const respCollapsed = typeof p.respCollapsed === "boolean" ? p.respCollapsed : false;
+  const sectionSize =
+    typeof p.sectionSize === "number" && Number.isFinite(p.sectionSize) && p.sectionSize > 0
+      ? Math.round(p.sectionSize)
+      : null;
+  const expandedPaths = sanitizeExpandedPaths(p.expandedPaths);
+
+  return {
+    v: 2,
+    zones,
+    visible,
+    edgeSize,
+    zoneSize,
+    stackSize,
+    expandedPaths,
+    respView,
+    reqView,
+    reqCollapsed,
+    respCollapsed,
+    sectionSize,
+  };
 }
 
 function loadLayout(): LayoutPersist {
@@ -488,22 +552,45 @@ function reclampSizes(p: LayoutPersist): LayoutPersist {
   return out;
 }
 
-const persistOf = (p: LayoutPersist): LayoutPersist => ({
-  v: 2,
-  zones: Object.fromEntries(ZONES.map((z) => [z, [...p.zones[z]]])) as Record<
-    ZoneId,
-    ToolId[]
+export function persistOf(
+  p: Pick<
+    LayoutPersist,
+    | "zones"
+    | "visible"
+    | "edgeSize"
+    | "zoneSize"
+    | "stackSize"
+    | "respView"
+    | "reqView"
+    | "reqCollapsed"
+    | "respCollapsed"
+    | "sectionSize"
   >,
-  visible: { ...p.visible },
-  edgeSize: { ...p.edgeSize },
-  zoneSize: { ...p.zoneSize },
-  stackSize: { ...p.stackSize },
-});
+  treeExpanded: Set<string>,
+): LayoutPersist {
+  return {
+    v: 2,
+    zones: Object.fromEntries(ZONES.map((z) => [z, [...p.zones[z]]])) as Record<
+      ZoneId,
+      ToolId[]
+    >,
+    visible: { ...p.visible },
+    edgeSize: { ...p.edgeSize },
+    zoneSize: { ...p.zoneSize },
+    stackSize: { ...p.stackSize },
+    expandedPaths: [...treeExpanded].sort(),
+    respView: p.respView,
+    reqView: p.reqView,
+    reqCollapsed: p.reqCollapsed,
+    respCollapsed: p.respCollapsed,
+    sectionSize: p.sectionSize,
+  };
+}
 
 export const useLayout = create<LayoutState>((set, get) => {
   const write = () => {
     try {
-      localStorage.setItem(LS_LAYOUT, JSON.stringify(persistOf(get())));
+      localStorage.setItem(LS_LAYOUT, JSON.stringify(persistOf(get(), get().treeExpanded)));
     } catch {
       /* ignore quota/private-mode failures */
     }
@@ -518,12 +605,12 @@ export const useLayout = create<LayoutState>((set, get) => {
 
   return {
     ...initial,
-    treeExpanded: new Set<string>(),
-    respView: "body",
-    reqView: "headers",
-    reqCollapsed: false,
-    respCollapsed: false,
-    sectionSize: null,
+    treeExpanded: new Set(initial.expandedPaths ?? []),
+    respView: initial.respView ?? "body",
+    reqView: initial.reqView ?? "headers",
+    reqCollapsed: initial.reqCollapsed ?? false,
+    respCollapsed: initial.respCollapsed ?? false,
+    sectionSize: initial.sectionSize ?? null,
     drag: null,
 
     toggleTool: (id) => {
@@ -613,7 +700,7 @@ export const useLayout = create<LayoutState>((set, get) => {
     },
 
     reclamp: () => {
-      const next = reclampSizes(persistOf(get()));
+      const next = reclampSizes(persistOf(get(), get().treeExpanded));
       set({ edgeSize: next.edgeSize, zoneSize: next.zoneSize });
       write();
     },
@@ -629,7 +716,10 @@ export const useLayout = create<LayoutState>((set, get) => {
           changed = true;
         }
       }
-      if (changed) set({ treeExpanded: expanded });
+      if (changed) {
+        set({ treeExpanded: expanded });
+        write();
+      }
     },
 
     toggleTreeExpanded: (path) => {
@@ -637,26 +727,27 @@ export const useLayout = create<LayoutState>((set, get) => {
       if (expanded.has(path)) expanded.delete(path);
       else expanded.add(path);
       set({ treeExpanded: expanded });
+      write();
     },
 
-    setRespView: (view) => set({ respView: view }),
-    setReqView: (view) => set({ reqView: view }),
+    setRespView: (view) => apply({ respView: view }),
+    setReqView: (view) => apply({ reqView: view }),
 
-    // Session-only: bare set() like setRespView — never reaches write().
+    // Accordion rule: never both collapsed — collapsing one while the
+    // other is down expands the other.
     toggleSection: (which) => {
       const { reqCollapsed, respCollapsed } = get();
       if (which === "request") {
         const next = !reqCollapsed;
-        // Accordion rule: never both collapsed — collapsing one while the
-        // other is down expands the other (session-only state).
-        set({ reqCollapsed: next, respCollapsed: next ? false : respCollapsed });
+        apply({ reqCollapsed: next, respCollapsed: next ? false : respCollapsed });
       } else {
         const next = !respCollapsed;
-        set({ respCollapsed: next, reqCollapsed: next ? false : reqCollapsed });
+        apply({ respCollapsed: next, reqCollapsed: next ? false : reqCollapsed });
       }
     },
-    setSectionSize: (size) => set({ sectionSize: Math.round(size) }),
-    clearSectionSize: () => set({ sectionSize: null }),
+    setSectionSize: (size, persist = true) =>
+      apply({ sectionSize: Math.round(size) }, persist),
+    clearSectionSize: () => apply({ sectionSize: null }),
 
     beginDrag: (id, x, y) => {
       const rects = dropZoneRects(get().edgeSize);
