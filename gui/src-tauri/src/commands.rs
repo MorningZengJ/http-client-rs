@@ -228,12 +228,67 @@ pub async fn run(
     Ok(vec![result])
 }
 
-/// Write the editor buffer back to disk.
+/// Result of a version-checked write. `Conflict` carries the current
+/// disk content (`None` when the file was deleted) so the frontend can
+/// open its reload/merge flow without a second read.
+#[derive(Debug, serde::Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum SaveOutcome {
+    Saved,
+    Conflict { disk_content: Option<String> },
+}
+
+/// Read a text file for external-change detection. `None` means the file
+/// is gone (deleted or renamed); other IO errors stay errors.
 #[tauri::command]
-pub async fn save_file(path: String, content: String) -> Result<(), String> {
-    tokio::task::spawn_blocking(move || std::fs::write(&path, content).map_err(to_string))
-        .await
-        .map_err(|e| e.to_string())?
+pub async fn read_file(path: String) -> Result<Option<String>, String> {
+    tokio::task::spawn_blocking(move || match std::fs::read_to_string(&path) {
+        Ok(text) => Ok(Some(text)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(to_string(error)),
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+/// Write the editor buffer back to disk, but only if the file still has
+/// the content the caller last observed (`expected_content`). A mismatch
+/// returns the current content instead of clobbering an external write;
+/// `None` means "the file must not exist" (a tab whose file was deleted
+/// is recreated by the next save).
+///
+/// The read→compare→write window is small and is not a lock: an external
+/// writer can still slip in between the two operations (TOCTOU). The
+/// frontend serializes our own writes per path, which is enough to keep
+/// autosave/focus-loss saves ordered.
+#[tauri::command]
+pub async fn save_file(
+    path: String,
+    content: String,
+    expected_content: Option<String>,
+) -> Result<SaveOutcome, String> {
+    tokio::task::spawn_blocking(move || {
+        save_file_blocking(&path, &content, expected_content.as_deref())
+    })
+    .await
+    .map_err(|error| error.to_string())?
+}
+
+fn save_file_blocking(
+    path: &str,
+    content: &str,
+    expected_content: Option<&str>,
+) -> Result<SaveOutcome, String> {
+    let disk_content = match std::fs::read_to_string(path) {
+        Ok(text) => Some(text),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(to_string(error)),
+    };
+    if disk_content.as_deref() != expected_content {
+        return Ok(SaveOutcome::Conflict { disk_content });
+    }
+    std::fs::write(path, content).map_err(to_string)?;
+    Ok(SaveOutcome::Saved)
 }
 
 /// Wipe the interceptor script cache (downloaded online modules and
@@ -500,6 +555,101 @@ mod tests {
             fs::read_to_string(&target).unwrap(),
             "GET http://a/\n",
             "original content untouched"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn save_file_only_writes_when_disk_matches_expected() {
+        let root = temp_workspace("save-verified");
+        let target = root.join("a.http");
+        let target_text = target.to_string_lossy().into_owned();
+        fs::write(&target, "base\n").unwrap();
+
+        // Matching snapshot → write.
+        let outcome = save_file(
+            target_text.clone(),
+            "mine\n".to_string(),
+            Some("base\n".to_string()),
+        )
+        .await
+        .expect("save succeeds");
+        assert!(matches!(outcome, SaveOutcome::Saved));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine\n");
+
+        // Stale snapshot → conflict, disk untouched, current content returned.
+        let outcome = save_file(
+            target_text,
+            "other\n".to_string(),
+            Some("base\n".to_string()),
+        )
+        .await
+        .expect("conflict is not an error");
+        match outcome {
+            SaveOutcome::Conflict { disk_content } => {
+                assert_eq!(disk_content.as_deref(), Some("mine\n"));
+            }
+            SaveOutcome::Saved => panic!("stale snapshot must not write"),
+        }
+        assert_eq!(fs::read_to_string(&target).unwrap(), "mine\n");
+
+        // Expected None + missing → create.
+        let created = root.join("new.http");
+        let created_text = created.to_string_lossy().into_owned();
+        let outcome = save_file(created_text.clone(), "new\n".to_string(), None)
+            .await
+            .expect("create succeeds");
+        assert!(matches!(outcome, SaveOutcome::Saved));
+        assert_eq!(fs::read_to_string(&created).unwrap(), "new\n");
+
+        // Expected None + existing → conflict.
+        let outcome = save_file(created_text, "clobber\n".to_string(), None)
+            .await
+            .expect("conflict is not an error");
+        match outcome {
+            SaveOutcome::Conflict { disk_content } => {
+                assert_eq!(disk_content.as_deref(), Some("new\n"));
+            }
+            SaveOutcome::Saved => panic!("existing file must not be overwritten"),
+        }
+        assert_eq!(fs::read_to_string(&created).unwrap(), "new\n");
+
+        // Expected Some + missing → conflict with None.
+        let outcome = save_file(
+            root.join("gone.http").to_string_lossy().into_owned(),
+            "x\n".to_string(),
+            Some("old\n".to_string()),
+        )
+        .await
+        .expect("conflict is not an error");
+        match outcome {
+            SaveOutcome::Conflict { disk_content } => assert!(disk_content.is_none()),
+            SaveOutcome::Saved => {
+                panic!("missing file must not be recreated from a stale snapshot")
+            }
+        }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn read_file_distinguishes_missing_from_io_errors() {
+        let root = temp_workspace("read-file");
+        let target = root.join("a.http");
+        fs::write(&target, "hello\n").unwrap();
+
+        assert_eq!(
+            read_file(target.to_string_lossy().into_owned())
+                .await
+                .expect("read succeeds"),
+            Some("hello\n".to_string())
+        );
+        assert_eq!(
+            read_file(root.join("missing.http").to_string_lossy().into_owned())
+                .await
+                .expect("missing is not an error"),
+            None
         );
 
         let _ = fs::remove_dir_all(&root);

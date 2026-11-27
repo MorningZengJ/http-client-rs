@@ -27,6 +27,7 @@ pub fn run() {
             commands::diagnostics,
             commands::completions,
             commands::run,
+            commands::read_file,
             commands::save_file,
             commands::clear_script_cache,
             commands::create_file,

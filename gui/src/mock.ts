@@ -218,6 +218,10 @@ export function mockState(): Partial<AppState> {
           "",
         ].join("\n"),
         dirty: false,
+        // Mock files never participate in disk checks; the fields only
+        // satisfy the OpenTab shape.
+        mergeBase: "",
+        lastDiskContent: null,
         requests: [
           {
             index: 0,

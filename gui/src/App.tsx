@@ -7,10 +7,12 @@ import {
 import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
+import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
 import { HistoryExchangePanel } from "./components/HistoryExchangePanel";
+import { ExternalConflictDialog } from "./components/ExternalConflictDialog";
 import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { SettingsModal } from "./components/SettingsModal";
@@ -168,21 +170,72 @@ function App() {
 
   // Live workspace refresh: the Rust watcher emits after tree-shape
   // changes. Focus/visibility are cheap fallbacks for missed events.
+  // `file-changed` carries paths whose content may have changed; the
+  // store decides whether any open tab needs a reload or a conflict
+  // prompt. Tauri focus/close events also drive IDEA-style saving.
   useEffect(() => {
     if (!isTauri() || isMockRequested()) return;
     let disposed = false;
-    let unlisten: UnlistenFn | undefined;
+    const stops: UnlistenFn[] = [];
+    const keep = (stop: UnlistenFn) => {
+      if (disposed) stop();
+      else stops.push(stop);
+    };
+
     void listen("workspace-changed", () => {
       bumpDebug("watcherEvents");
       useStore.getState().scheduleWorkspaceRefresh();
+      // Covers renames and watcher overflows; content events have their
+      // own path list, so this is only a cheap superset.
+      useStore.getState().checkExternalTabs();
     })
-      .then((stop) => {
-        if (disposed) stop();
-        else unlisten = stop;
-      })
+      .then(keep)
       .catch(() => {
         /* watcher unavailable: the focus fallback still refreshes */
       });
+    void listen<string[]>("file-changed", (event) => {
+      bumpDebug("watcherEvents");
+      useStore.getState().handleFileChanges(event.payload);
+    })
+      .then(keep)
+      .catch(() => {
+        /* watcher unavailable: the focus fallback still checks */
+      });
+
+    const appWindow = getCurrentWindow();
+    void appWindow
+      .onFocusChanged(({ payload: focused }) => {
+        if (focused) useStore.getState().checkExternalTabs();
+        else void useStore.getState().saveAllDirty();
+      })
+      .then(keep)
+      .catch(() => {
+        /* no window events (mock/browser): Ctrl+S still saves */
+      });
+
+    let closing = false;
+    void appWindow
+      .onCloseRequested(async (event) => {
+        // Always intercept: dirty buffers and pending merge conflicts
+        // may need the user. `flushBeforeClose` is the single decision.
+        event.preventDefault();
+        if (closing) return;
+        closing = true;
+        try {
+          if (await useStore.getState().flushBeforeClose()) {
+            await appWindow.destroy();
+          } else {
+            closing = false;
+          }
+        } catch {
+          closing = false;
+        }
+      })
+      .then(keep)
+      .catch(() => {
+        /* closing without the flush is the pre-existing behavior */
+      });
+
     const onFocus = () => useStore.getState().scheduleWorkspaceRefresh();
     const onVisibility = () => {
       if (document.visibilityState === "visible") onFocus();
@@ -191,7 +244,7 @@ function App() {
     document.addEventListener("visibilitychange", onVisibility);
     return () => {
       disposed = true;
-      unlisten?.();
+      for (const stop of stops) stop();
       window.removeEventListener("focus", onFocus);
       document.removeEventListener("visibilitychange", onVisibility);
     };
@@ -466,6 +519,16 @@ function App() {
         )}
       >
         <SettingsModal />
+      </ErrorBoundary>
+      <ErrorBoundary
+        fallback={(error) => (
+          <div className="settings-error">
+            {t("app.errorBoundaryTitle", { error: String(error) })}
+            <div className="hint">{t("app.errorBoundaryHint")}</div>
+          </div>
+        )}
+      >
+        <ExternalConflictDialog />
       </ErrorBoundary>
     </div>
   );

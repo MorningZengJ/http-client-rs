@@ -161,6 +161,7 @@ const en = {
     closeTabCancel: "Cancel",
     fileNameRequired: "File name is required",
     fileNameInvalid: "Invalid file name",
+    fileDeletedTitle: "File deleted on disk",
     addFolderDialogTitle: "Add workspace folder",
     filterHttp: "HTTP request files",
     filterCode: "Code & docs",
@@ -175,6 +176,47 @@ const en = {
     create: "Create",
     workspace: "Workspace",
     format: "Format",
+    file: "File",
+  },
+  conflict: {
+    title: "File changed on disk",
+    message:
+      "{{file}} was changed on disk while the editor has unsaved changes. Choose how to proceed.",
+    deletedMessage:
+      "{{file}} was deleted on disk while the editor still has unsaved content.",
+    reload: "Reload from disk",
+    keep: "Keep my changes",
+    keepRecreate: "Keep changes (recreate on save)",
+    smartMerge: "Smart merge",
+    manualMerge: "Manual merge",
+    tooLarge:
+      "This file is too large to merge; only reload or keep is available.",
+    previewTitle: "Smart merge preview",
+    previewHint:
+      "The left side is the current buffer; the right side is the merged result.",
+    applyMerge: "Apply merge",
+    cancel: "Back",
+    closeTab: "Close tab",
+    bufferChangedTitle: "The buffer changed while merging",
+    diskChangedTitle: "The file changed on disk again; review the conflict again",
+  },
+  merge: {
+    title: "Merge result",
+    conflictCount: "Conflict {{current}} / {{total}}",
+    prev: "Previous",
+    next: "Next",
+    takeMine: "Take mine",
+    takeDisk: "Take disk",
+    takeAllMine: "All mine",
+    takeAllDisk: "All disk",
+    unresolved: "Resolve every conflict block before applying.",
+    markerNoise:
+      "Malformed conflict markers remain; fix or remove them before applying.",
+    mine: "Mine",
+    result: "Merge result",
+    disk: "Disk",
+    apply: "Apply merge",
+    cancel: "Cancel",
   },
   notifications: {
     expandDetails: "Expand details",
@@ -391,9 +433,10 @@ const en = {
         label: "Request timeout (seconds)",
         description: "Overall timeout for a single request",
       },
-      autosave: {
-        label: "Auto-save delay (ms)",
-        description: "How long typing must pause before writing to disk",
+      idleSave: {
+        label: "Idle auto-save (seconds)",
+        description:
+          "Save dirty buffers after this many seconds without edits; 0 disables it. Window blur, running a request, closing the window and Ctrl+S still save.",
       },
       interceptors: {
         title: "Interceptors",

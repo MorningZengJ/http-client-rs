@@ -1,20 +1,25 @@
 //! Debounced filesystem watcher for the mounted workspace folders.
 //!
-//! Watches every root recursively (300 ms debounce) and emits a single
-//! `workspace-changed` event when an event could alter the tree shape.
-//! Content writes (editor autosave, `>>>` response files being rewritten)
-//! are `Modify(Data)` and are deliberately ignored — otherwise a full
-//! rescan would run on every keystroke pause.
+//! Watches every root recursively (300 ms debounce) and emits two events:
+//!
+//! - `workspace-changed` (`()`) when an event could alter the tree shape
+//!   (create / remove / rename) — the frontend then does a silent rescan.
+//! - `file-changed` (`Vec<String>`) for paths whose *content* may have
+//!   changed, including `Modify(Data)` writes and the create/rename/remove
+//!   steps of atomic saves (temp file + rename over the target). The
+//!   frontend only reloads tabs whose path matches, so the event is cheap;
+//!   a full tree rescan is still not triggered by content writes.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
 use std::time::Duration;
 
 use notify_debouncer_full::{
-    DebounceEventResult, Debouncer, RecommendedCache, new_debouncer,
+    DebounceEventResult, DebouncedEvent, Debouncer, RecommendedCache, new_debouncer,
     notify::{
         RecommendedWatcher, RecursiveMode,
-        event::{CreateKind, EventKind, ModifyKind},
+        event::{CreateKind, EventKind, ModifyKind, RemoveKind},
     },
 };
 use serde::Serialize;
@@ -26,6 +31,8 @@ use crate::settings::SettingsStore;
 /// Event the frontend listens to; payload is `()` (the frontend does a
 /// full silent rescan, so per-path information would be unused).
 pub(crate) const WORKSPACE_CHANGED_EVENT: &str = "workspace-changed";
+/// Paths whose on-disk content may have changed (see module docs).
+pub(crate) const FILE_CHANGED_EVENT: &str = "file-changed";
 const DEBOUNCE_MS: u64 = 300;
 
 type FullDebouncer = Debouncer<RecommendedWatcher, RecommendedCache>;
@@ -151,6 +158,10 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
                 .try_state::<SettingsStore>()
                 .map(|settings| settings.get_ref().ignored_dirs.clone())
                 .unwrap_or_default();
+            let changed_paths = collect_file_change_paths(&events, roots, &ignored_dirs);
+            if !changed_paths.is_empty() {
+                let _ = app.emit(FILE_CHANGED_EVENT, changed_paths);
+            }
             let changed = events.iter().any(|event| {
                 kind_requests_rescan(&event.kind)
                     && event
@@ -174,7 +185,7 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
 }
 
 /// Only tree-shape changes trigger a rescan. In particular
-/// `Modify(Data)` (every autosave write) and `EventKind::Any` stay silent.
+/// `Modify(Data)` (content writes) and `EventKind::Any` stay silent.
 pub(crate) fn kind_requests_rescan(kind: &EventKind) -> bool {
     matches!(
         kind,
@@ -182,15 +193,25 @@ pub(crate) fn kind_requests_rescan(kind: &EventKind) -> bool {
     )
 }
 
-/// Does an event on `path` possibly change what the tree shows?
-pub(crate) fn path_requests_rescan(
-    path: &Path,
-    kind: &EventKind,
-    roots: &[PathBuf],
-    ignored_dirs: &[String],
-) -> bool {
-    // The deepest watched root owns the event: an explicitly mounted
-    // `node_modules` keeps reporting even if its parent ignores that name.
+/// Kinds that may make an open editor tab stale. Shape changes are
+/// included because many editors save atomically (write a temp file and
+/// rename it over the target), which surfaces as create/rename/remove on
+/// the target path. Metadata-only and access events are ignored.
+pub(crate) fn kind_changes_file_content(kind: &EventKind) -> bool {
+    matches!(
+        kind,
+        EventKind::Create(_)
+            | EventKind::Remove(_)
+            | EventKind::Modify(ModifyKind::Data(_))
+            | EventKind::Modify(ModifyKind::Name(_))
+            | EventKind::Modify(ModifyKind::Any)
+            | EventKind::Modify(ModifyKind::Other)
+    )
+}
+
+/// The deepest watched root owning `path`, as a path relative to it (the
+/// same ownership rule as [`path_requests_rescan`]).
+fn deepest_relative(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
     let mut best: Option<(usize, PathBuf)> = None;
     for root in roots {
         if let Some(relative) = strip_root(path, root) {
@@ -204,17 +225,30 @@ pub(crate) fn path_requests_rescan(
             }
         }
     }
-    let Some((_, relative)) = best else {
-        return false;
-    };
+    best.map(|(_, relative)| relative)
+}
 
-    let components: Vec<String> = relative
+fn relative_components(relative: &Path) -> Vec<String> {
+    relative
         .components()
         .filter_map(|component| match component {
             std::path::Component::Normal(name) => Some(name.to_string_lossy().into_owned()),
             _ => None,
         })
-        .collect();
+        .collect()
+}
+
+/// Does an event on `path` possibly change what the tree shows?
+pub(crate) fn path_requests_rescan(
+    path: &Path,
+    kind: &EventKind,
+    roots: &[PathBuf],
+    ignored_dirs: &[String],
+) -> bool {
+    let Some(relative) = deepest_relative(path, roots) else {
+        return false;
+    };
+    let components = relative_components(&relative);
     if components.is_empty() {
         // The watched root itself changed.
         return true;
@@ -242,6 +276,70 @@ pub(crate) fn path_requests_rescan(
         return false;
     }
     true
+}
+
+/// Does an event on `path` belong to a watched tree and target a path an
+/// editor tab could be showing? Unlike [`path_requests_rescan`] this does
+/// not require a workspace-relevant extension: arbitrary external text
+/// files (`.md`, `.txt`, …) can be open in a tab. Hidden *files* are
+/// allowed; hidden/ignored directories are not. The watched root itself
+/// is not a file.
+pub(crate) fn path_in_watched_tree(
+    path: &Path,
+    kind: &EventKind,
+    roots: &[PathBuf],
+    ignored_dirs: &[String],
+) -> bool {
+    let Some(relative) = deepest_relative(path, roots) else {
+        return false;
+    };
+    let components = relative_components(&relative);
+    if components.is_empty() {
+        return false;
+    }
+
+    let is_directory = match kind {
+        EventKind::Create(CreateKind::Folder) => true,
+        EventKind::Remove(RemoveKind::Folder) => true,
+        _ => path.is_dir(),
+    };
+    for name in &components[..components.len() - 1] {
+        if is_ignored_dir(name, ignored_dirs) {
+            return false;
+        }
+    }
+    let last = components
+        .last()
+        .expect("components is non-empty after the check");
+    // A file may legitimately be hidden (`.env`, `.hidden.txt`); only
+    // directory names get the hidden/ignored test.
+    !(is_directory && is_ignored_dir(last, ignored_dirs))
+}
+
+/// Paths from `events` whose content may have changed, deduplicated by
+/// normalized comparison key (notify can report the same path several
+/// times for one atomic save).
+pub(crate) fn collect_file_change_paths(
+    events: &[DebouncedEvent],
+    roots: &[PathBuf],
+    ignored_dirs: &[String],
+) -> Vec<String> {
+    let mut seen = HashSet::new();
+    let mut paths = Vec::new();
+    for event in events {
+        if !kind_changes_file_content(&event.kind) {
+            continue;
+        }
+        for path in &event.paths {
+            if !path_in_watched_tree(path, &event.kind, roots, ignored_dirs) {
+                continue;
+            }
+            if seen.insert(path_key(path)) {
+                paths.push(path.to_string_lossy().into_owned());
+            }
+        }
+    }
+    paths
 }
 
 fn is_ignored_dir(name: &str, ignored_dirs: &[String]) -> bool {
@@ -354,5 +452,115 @@ mod tests {
             &roots,
             &[],
         ));
+    }
+
+    fn debounced_event(kind: EventKind, paths: &[&str]) -> DebouncedEvent {
+        DebouncedEvent::new(
+            notify_debouncer_full::notify::event::Event {
+                kind,
+                paths: paths.iter().map(PathBuf::from).collect(),
+                attrs: Default::default(),
+            },
+            std::time::Instant::now(),
+        )
+    }
+
+    #[test]
+    fn content_and_shape_kinds_change_files() {
+        use notify_debouncer_full::notify::event::{AccessKind, MetadataKind};
+
+        assert!(kind_changes_file_content(&EventKind::Create(
+            CreateKind::File
+        )));
+        assert!(kind_changes_file_content(&EventKind::Remove(RemoveKind::File)));
+        assert!(kind_changes_file_content(&EventKind::Modify(
+            ModifyKind::Data(DataChange::Content)
+        )));
+        assert!(kind_changes_file_content(&EventKind::Modify(
+            ModifyKind::Name(RenameMode::Both)
+        )));
+        assert!(!kind_changes_file_content(&EventKind::Modify(
+            ModifyKind::Metadata(MetadataKind::Any)
+        )));
+        assert!(!kind_changes_file_content(&EventKind::Access(
+            AccessKind::Any
+        )));
+        assert!(!kind_changes_file_content(&EventKind::Any));
+        assert!(!kind_changes_file_content(&EventKind::Other));
+    }
+
+    #[test]
+    fn file_change_filter_allows_arbitrary_and_hidden_files() {
+        let roots = vec![path("ws")];
+        let modify = EventKind::Modify(ModifyKind::Data(DataChange::Any));
+
+        assert!(path_in_watched_tree(
+            &path("ws/notes.txt"),
+            &modify,
+            &roots,
+            &[],
+        ));
+        assert!(path_in_watched_tree(
+            &path("ws/.env"),
+            &modify,
+            &roots,
+            &[],
+        ));
+        assert!(!path_in_watched_tree(
+            &path("ws/.git/config"),
+            &modify,
+            &roots,
+            &[],
+        ));
+        assert!(!path_in_watched_tree(
+            &path("ws/node_modules/pkg/a.http"),
+            &modify,
+            &roots,
+            &["node_modules".to_string()],
+        ));
+        assert!(!path_in_watched_tree(&path("ws"), &modify, &roots, &[]));
+        assert!(!path_in_watched_tree(
+            &path("other/a.http"),
+            &modify,
+            &roots,
+            &[],
+        ));
+        // An explicitly mounted ignored-dir root keeps reporting.
+        assert!(path_in_watched_tree(
+            &path("ws/node_modules/pkg/a.http"),
+            &modify,
+            &[path("ws"), path("ws/node_modules")],
+            &["node_modules".to_string()],
+        ));
+        // The directory itself with an ignored name is filtered.
+        assert!(!path_in_watched_tree(
+            &path("ws/build"),
+            &EventKind::Create(CreateKind::Folder),
+            &roots,
+            &["build".to_string()],
+        ));
+    }
+
+    #[test]
+    fn file_change_paths_dedupe_and_skip_tree_only_kinds() {
+        use notify_debouncer_full::notify::event::MetadataKind;
+
+        let roots = vec![path("ws")];
+        let events = vec![
+            debounced_event(
+                EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+                &["ws/a.http", "ws/a.http"],
+            ),
+            debounced_event(
+                EventKind::Modify(ModifyKind::Metadata(MetadataKind::Any)),
+                &["ws/b.http"],
+            ),
+            debounced_event(
+                EventKind::Modify(ModifyKind::Data(DataChange::Any)),
+                &["ws/.git/c.http"],
+            ),
+        ];
+        let paths = collect_file_change_paths(&events, &roots, &[]);
+        assert_eq!(paths, vec!["ws/a.http".to_string()]);
     }
 }

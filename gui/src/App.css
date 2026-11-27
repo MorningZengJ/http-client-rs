@@ -3176,3 +3176,85 @@ button.st-seg:hover {
 .st-spin {
   animation: st-spin 0.9s linear infinite;
 }
+
+/* ============================================================
+   External change dialog + three-pane merge panel
+   ============================================================ */
+
+.merge-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: calc(100vh - 150px);
+  min-height: 0;
+}
+
+.merge-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+}
+
+.merge-file {
+  color: var(--text);
+}
+
+.merge-hint {
+  margin-top: -4px;
+  padding: 0 2px;
+}
+
+.merge-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.merge-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.merge-pane-result {
+  border-color: color-mix(in srgb, var(--lamp) 45%, var(--line));
+}
+
+.merge-pane-label {
+  flex: none;
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--raised);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.merge-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+.merge-actions {
+  flex: none;
+  padding-top: 2px;
+}
+
+.merge-conflict-line {
+  background: rgba(240, 93, 120, 0.13);
+}
+
+.merge-conflict-current {
+  background: rgba(240, 93, 120, 0.28);
+}

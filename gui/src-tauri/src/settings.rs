@@ -107,8 +107,10 @@ pub struct ProxySettings {
 pub struct AppSettings {
     /// Request timeout in seconds (`run` transport).
     pub request_timeout_secs: u64,
-    /// Editor auto-save debounce in milliseconds.
-    pub auto_save_ms: u64,
+    /// Save all dirty buffers after this many seconds without edits.
+    /// `0` disables the idle save entirely (IDEA-style default): saves
+    /// then happen on window blur, before a run, on close, and via Ctrl+S.
+    pub auto_save_idle_secs: u64,
     /// Monaco `fontFamily`.
     pub font_family: String,
     /// Monaco `fontSize`.
@@ -147,7 +149,7 @@ impl Default for AppSettings {
     fn default() -> Self {
         Self {
             request_timeout_secs: 30,
-            auto_save_ms: 800,
+            auto_save_idle_secs: 0,
             font_family:
                 "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace".to_string(),
             font_size: 13,
@@ -357,6 +359,10 @@ mod tests {
             "auto",
             "missing language heals to auto"
         );
+        assert_eq!(
+            healed.auto_save_idle_secs, 0,
+            "idle save is off by default"
+        );
 
         // An unknown language value is a plain String, so it must not
         // make the whole settings tree fail to deserialize/reset.
@@ -380,6 +386,13 @@ mod tests {
             Some("https://x.test/")
         );
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn legacy_auto_save_ms_key_is_ignored() {
+        let settings: AppSettings =
+            toml::from_str("auto_save_ms = 800\n").expect("unknown keys are ignored");
+        assert_eq!(settings.auto_save_idle_secs, 0);
     }
 
     #[test]

@@ -9,6 +9,7 @@ import type {
   RedoOutcome,
   RequestSummary,
   RunResult,
+  SaveOutcome,
   UndoOutcome,
   VariableDefinition,
   WatchReport,
@@ -76,8 +77,21 @@ export const api = {
     });
   },
 
-  saveFile(path: string, content: string): Promise<void> {
-    return invoke<void>("save_file", { path, content });
+  saveFile(
+    path: string,
+    content: string,
+    expectedContent: string | null,
+  ): Promise<SaveOutcome> {
+    return invoke<SaveOutcome>("save_file", {
+      path,
+      content,
+      expectedContent,
+    });
+  },
+
+  /** Read a text file for change detection; `null` = the file is gone. */
+  readFile(path: string): Promise<string | null> {
+    return invoke<string | null>("read_file", { path });
   },
 
   /** Create a new file; rejects when the path already exists. */

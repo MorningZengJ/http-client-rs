@@ -19,6 +19,11 @@ export interface OpenedFile {
   active_environment: string | null;
 }
 
+/** Result of a version-checked `save_file` (serde tag = `status`). */
+export type SaveOutcome =
+  | { status: "saved" }
+  | { status: "conflict"; disk_content: string | null };
+
 export type Severity = "error" | "warning";
 
 export interface Diagnostic {
@@ -212,7 +217,8 @@ export interface ProxySettings {
 /** The whole `settings.toml` tree (field names are serde snake_case). */
 export interface AppSettings {
   request_timeout_secs: number;
-  auto_save_ms: number;
+  /** Idle seconds before dirty buffers are saved; `0` disables it. */
+  auto_save_idle_secs: number;
   font_family: string;
   font_size: number;
   completion_ignore_case: boolean;

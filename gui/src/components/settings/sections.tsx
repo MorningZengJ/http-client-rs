@@ -126,16 +126,20 @@ export function GeneralSection({ draft, patch }: SectionProps) {
         />
         <SettingsDivider />
         <NumberInput
-          label={t("settings.general.autosave.label")}
-          description={t("settings.general.autosave.description")}
-          value={draft.auto_save_ms}
-          min={100}
-          max={5000}
-          step={100}
+          label={t("settings.general.idleSave.label")}
+          description={t("settings.general.idleSave.description")}
+          value={draft.auto_save_idle_secs}
+          min={0}
+          max={3600}
+          step={5}
           {...stField}
-          onBlur={clampOnBlur(100, 5000, (value) => patch({ auto_save_ms: value }))}
+          onBlur={clampOnBlur(0, 3600, (value) =>
+            patch({ auto_save_idle_secs: value }),
+          )}
           onChange={(value) =>
-            typeof value === "number" && patch({ auto_save_ms: value })
+            typeof value === "number" &&
+            value >= 0 &&
+            patch({ auto_save_idle_secs: value })
           }
         />
       </GroupCard>
