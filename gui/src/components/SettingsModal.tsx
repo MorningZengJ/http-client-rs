@@ -9,7 +9,11 @@ import {
   rememberSystemLocale,
 } from "../i18n";
 import { useStore } from "../store";
-import type { AppSettings, ProxySettings } from "../types";
+import type {
+  AppSettings,
+  ProxySettings,
+  ResponseOutputSettings,
+} from "../types";
 import { categoryMeta } from "./settings/catalog";
 import { PanelHead } from "./settings/primitives";
 import { SettingsSidebar } from "./settings/Sidebar";
@@ -98,6 +102,15 @@ export function SettingsModal() {
     setDraft((current) =>
       current ? { ...current, proxy: { ...current.proxy, ...next } } : current,
     );
+  const patchResponseOutput = (next: Partial<ResponseOutputSettings>) =>
+    setDraft((current) =>
+      current
+        ? {
+            ...current,
+            response_output: { ...current.response_output, ...next },
+          }
+        : current,
+    );
 
   const save = async () => {
     if (!draft) return;
@@ -107,6 +120,18 @@ export function SettingsModal() {
         .split("\n")
         .map((line) => line.trim())
         .filter(Boolean),
+      // Normalize structured output rows; a row without a directory is
+      // unfinished, and an empty path means "inherit" (no rule at all).
+      response_output: {
+        ...draft.response_output,
+        dir: draft.response_output.dir.trim(),
+        rules: draft.response_output.rules
+          .map((rule) => ({
+            dir: rule.dir.trim(),
+            path: rule.path.trim(),
+          }))
+          .filter((rule) => rule.dir !== "" && rule.path !== ""),
+      },
     };
     const ignoreListChanged =
       saved !== null &&
@@ -176,6 +201,7 @@ export function SettingsModal() {
       draft,
       patch,
       patchProxy,
+      patchResponseOutput,
       probe,
       setProbe,
       runProbe,
@@ -194,7 +220,11 @@ export function SettingsModal() {
           {category === "proxy" && <ProxySection {...props} />}
           {category === "security" && <SecuritySection {...props} />}
           {category === "workspace" && (
-            <WorkspaceSection ignoredText={ignoredText} setIgnoredText={setIgnoredText} />
+            <WorkspaceSection
+              {...props}
+              ignoredText={ignoredText}
+              setIgnoredText={setIgnoredText}
+            />
           )}
           {category === "shortcuts" && <ShortcutsSection {...props} />}
         </div>

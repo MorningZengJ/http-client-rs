@@ -15,7 +15,7 @@ use crate::parser::{self, HttpFile, HttpRequest};
 use crate::session::{self, Session};
 use crate::text::json_scalar_to_string;
 use crate::vars::{self, VarMap};
-use crate::{intercept, HttpcError, RunOptions, RunResult, SavedFile};
+use crate::{display_chain, intercept, HttpcError, RunOptions, RunResult, SavedFile};
 
 /// Parse `path`, select a request, resolve variables, execute it, store
 /// extracted variables, and write `>>` save targets.
@@ -253,10 +253,16 @@ async fn run_one(
         response = interceptors.on_response(&resolved, response).await?;
     }
     let saved = save_targets(&resolved, &file.path, &response)?;
-    let auto_saved = if options.auto_save {
-        Some(auto_save_body(&file.path, &response)?)
+    // Automatic saving is best-effort: a bad output directory must not
+    // discard a successful response. The caller turns this into a
+    // warning notification.
+    let (auto_saved, auto_save_error) = if options.auto_save {
+        match auto_save_body(&file.path, &response, options.auto_save_dir.as_deref()) {
+            Ok(saved) => (Some(saved), None),
+            Err(error) => (None, Some(display_chain(&error))),
+        }
     } else {
-        None
+        (None, None)
     };
     // Statement-local read guard again (see above).
     let selected_environment = chain
@@ -270,6 +276,7 @@ async fn run_one(
         response,
         saved,
         auto_saved,
+        auto_save_error,
         logs: Vec::new(),
     })
 }
@@ -295,12 +302,12 @@ fn save_targets(request: &HttpRequest, http_path: &Path, response: &ExecResponse
         if let Some(parent) = path.parent()
             && !parent.as_os_str().is_empty()
         {
-            std::fs::create_dir_all(parent).map_err(|source| HttpcError::Io {
+            std::fs::create_dir_all(parent).map_err(|source| HttpcError::IoWrite {
                 path: parent.to_path_buf(),
                 source,
             })?;
         }
-        std::fs::write(&path, &response.body).map_err(|source| HttpcError::Io {
+        std::fs::write(&path, &response.body).map_err(|source| HttpcError::IoWrite {
             path: path.clone(),
             source,
         })?;
@@ -309,16 +316,40 @@ fn save_targets(request: &HttpRequest, http_path: &Path, response: &ExecResponse
     Ok(saved)
 }
 
-/// Write the response body beside `http_path` as
-/// `YYYY-MM-DDTHHMMSS.<status>.<ext>` using the local wall clock. The
-/// extension comes from [`extension_for`]; a same-named file (same-second
-/// re-runs) is overwritten.
-fn auto_save_body(http_path: &Path, response: &ExecResponse) -> Result<SavedFile> {
-    let base = http_path.parent().unwrap_or_else(|| Path::new("."));
+/// Write the response body as `YYYY-MM-DDTHHMMSS.<status>.<ext>` using
+/// the local wall clock. `output_dir` selects the target directory
+/// (`None` = beside `http_path`; a relative value also resolves beside
+/// it); a missing target directory is created. The extension comes from
+/// [`extension_for`]; a same-named file (same-second re-runs) is
+/// overwritten.
+fn auto_save_body(
+    http_path: &Path,
+    response: &ExecResponse,
+    output_dir: Option<&Path>,
+) -> Result<SavedFile> {
+    let http_dir = http_path.parent().unwrap_or_else(|| Path::new("."));
+    // A relative configured directory resolves beside the `.http` file
+    // (the GUI resolves settings-relative paths to absolute before this
+    // point; this is a defensive fallback).
+    let owned;
+    let (base, create): (&Path, bool) = match output_dir {
+        Some(dir) if dir.is_absolute() => (dir, true),
+        Some(dir) if !dir.as_os_str().is_empty() => {
+            owned = http_dir.join(dir);
+            (&owned, true)
+        }
+        _ => (http_dir, false),
+    };
+    if create {
+        std::fs::create_dir_all(base).map_err(|source| HttpcError::IoWrite {
+            path: base.to_path_buf(),
+            source,
+        })?;
+    }
     let stamp = chrono::Local::now().format("%Y-%m-%dT%H%M%S");
     let ext = extension_for(response.header("Content-Type"));
     let path = base.join(format!("{stamp}.{}.{}", response.status, ext));
-    std::fs::write(&path, &response.body).map_err(|source| HttpcError::Io {
+    std::fs::write(&path, &response.body).map_err(|source| HttpcError::IoWrite {
         path: path.clone(),
         source,
     })?;
@@ -583,7 +614,7 @@ mod tests {
             &[("Content-Type", "application/json; charset=utf-8")],
         );
 
-        let saved = auto_save_body(&http_path, &response).unwrap();
+        let saved = auto_save_body(&http_path, &response, None).unwrap();
         assert!(saved.written);
         assert_eq!(saved.path.parent(), Some(dir.as_path()));
         assert_auto_name(
@@ -592,6 +623,53 @@ mod tests {
             ".json",
         );
         assert_eq!(std::fs::read(&saved.path).unwrap(), response.body);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_save_body_creates_configured_output_dir() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-auto-save-dir-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let http_path = dir.join("t.http");
+        let output = dir.join("nested").join("out");
+        let response = response_with("body", &[("Content-Type", "text/plain")]);
+
+        let saved = auto_save_body(&http_path, &response, Some(&output)).unwrap();
+        assert_eq!(saved.path.parent(), Some(output.as_path()));
+        assert!(output.is_dir(), "missing output directory is created");
+        assert_eq!(std::fs::read_to_string(&saved.path).unwrap(), "body");
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn auto_save_body_reports_write_errors() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-auto-save-error-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let http_path = dir.join("t.http");
+        // A file where a directory is expected makes create_dir_all fail.
+        let blocker = dir.join("blocker");
+        std::fs::write(&blocker, "not a directory").unwrap();
+        let response = response_with("body", &[("Content-Type", "text/plain")]);
+
+        let error = auto_save_body(&http_path, &response, Some(&blocker)).unwrap_err();
+        let text = display_chain(&error);
+        assert!(text.contains("failed to write"), "{text}");
 
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -631,8 +709,8 @@ mod tests {
         let first = response_with("first", &[("Content-Type", "application/json")]);
         let second = response_with("second", &[("Content-Type", "application/json")]);
 
-        let a = auto_save_body(&http_path, &first).unwrap();
-        let b = auto_save_body(&http_path, &second).unwrap();
+        let a = auto_save_body(&http_path, &first, None).unwrap();
+        let b = auto_save_body(&http_path, &second, None).unwrap();
         // Same-second runs collide on one path and overwrite; only a wall
         // clock tick between the calls yields two files.
         assert_eq!(std::fs::read_to_string(&b.path).unwrap(), "second");

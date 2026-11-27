@@ -147,6 +147,7 @@ const en = {
     interceptorErrorTitle: "Interceptor error",
     skippedRefsTitle: "Skipped <> reference insertion",
     skippedRefsDetail: "The editor content changed while the request was running",
+    autoSaveFailedTitle: "Response auto-save failed",
     scanFailedTitle: "Workspace scan failed",
     settingsSaveFailedTitle: "Failed to save settings",
     openFailedTitle: "Could not open file",
@@ -539,7 +540,7 @@ const en = {
       },
       workspace: {
         label: "Workspace",
-        desc: "Folders skipped when scanning the tree",
+        desc: "Scan filters and response-output folders",
       },
       shortcuts: {
         label: "Shortcuts",
@@ -643,6 +644,38 @@ const en = {
     workspace: {
       title: "Scan-ignored directories",
       hint: "One directory name per line; workspace scans skip matching directories, and saving triggers an immediate rescan.",
+      output: {
+        title: "Response output",
+        hint: "Response bodies saved by runs (the files behind <> references). Off by default: a run writes no file and inserts no <> line.",
+        enable: "Save response bodies",
+        enableDescription:
+          "Writes YYYY-MM-DDTHHMMSS.<status>.<ext> and inserts a <> reference under the request",
+        dirLabel: "Default output directory",
+        dirDescription:
+          "Empty = next to the .http file. Absolute, or relative to the workspace root containing the file.",
+        placeholder: "D:/http-output or out",
+        browse: "Browse…",
+        clear: "Clear",
+      },
+      rules: {
+        title: "Directory output paths",
+        hint: "Every workspace folder is listed. A folder with an empty path inherits the nearest parent folder's path, falling back to the default output directory; the closest folder to the .http file wins. Paths may be absolute or relative to the workspace root.",
+        dirColumn: "Folder",
+        pathColumn: "Output path (empty = inherit)",
+        inheritedTitle: "Inherited: {{path}}",
+        overrideTitle: "Own path: {{path}}",
+        besideFile: "Beside the .http file",
+        reset: "Reset to inherited path",
+        expand: "Expand folder",
+        collapse: "Collapse folder",
+        expandAll: "Expand all",
+        collapseAll: "Collapse all",
+        loading: "Loading folders…",
+        loadFailed: "Could not list folders: {{error}}",
+        retry: "Retry",
+        noWorkspace: "Mount a workspace folder to configure directory paths.",
+        noDirs: "No folders found under the mounted workspaces.",
+      },
     },
     shortcuts: {
       title: "Editor shortcuts",

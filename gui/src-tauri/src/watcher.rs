@@ -272,10 +272,7 @@ pub(crate) fn path_requests_rescan(
             return false;
         }
     }
-    if check_last && is_ignored_dir(last, ignored_dirs) {
-        return false;
-    }
-    true
+    !(check_last && is_ignored_dir(last, ignored_dirs))
 }
 
 /// Does an event on `path` belong to a watched tree and target a path an

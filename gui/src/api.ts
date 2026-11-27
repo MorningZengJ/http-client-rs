@@ -63,6 +63,7 @@ export const api = {
     all: boolean;
     environment: string | null;
     vars?: string[];
+    roots: string[];
   }): Promise<RunResult[]> {
     return invoke<RunResult[]>("run", {
       request: {
@@ -73,7 +74,21 @@ export const api = {
         all: options.all,
         environment: options.environment,
         vars: options.vars ?? [],
+        roots: options.roots,
       },
+    });
+  },
+
+  /** `<>` filename → absolute path in the configured output dirs. */
+  indexResponseRefs(
+    path: string,
+    content: string,
+    roots: string[],
+  ): Promise<Record<string, string>> {
+    return invoke<Record<string, string>>("index_response_refs", {
+      path,
+      content,
+      roots,
     });
   },
 
@@ -102,6 +117,12 @@ export const api = {
   /** Skipped directory names come from the backend settings store. */
   scanWorkspace(folders: string[]): Promise<WorkspaceNode[]> {
     return invoke<WorkspaceNode[]>("scan_workspace", { folders });
+  },
+
+  /** Every directory under the mounted folders (empty folders included),
+   *  for directory-scoped settings such as response output. */
+  listWorkspaceDirs(folders: string[]): Promise<WorkspaceNode[]> {
+    return invoke<WorkspaceNode[]>("list_workspace_dirs", { folders });
   },
 
   /** Rebuild the backend recursive watcher for these roots. */
@@ -182,16 +203,22 @@ export const api = {
     });
   },
 
-  /** Resolve `< file` / `>> file` references against the `.http` dir. */
+  /** Resolve a file reference for Ctrl+Click. `<`/`>>` keep the
+   *  `.http`-relative rule; `<>` response references also search the
+   *  configured output directories. */
   jumpFileReference(
     path: string,
     reference: string,
     environment: string | null,
+    roots: string[],
+    responseRef = false,
   ): Promise<string | null> {
     return invoke<string | null>("jump_file_reference", {
       path,
       reference,
       environment,
+      roots,
+      responseRef,
     });
   },
 };

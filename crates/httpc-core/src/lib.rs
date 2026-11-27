@@ -59,6 +59,11 @@ pub struct RunOptions {
     /// successful run. GUI-only; the CLI keeps `>>` as its only save
     /// channel (default `false`).
     pub auto_save: bool,
+    /// Directory for auto-saved bodies; `None` keeps them beside the
+    /// `.http` file. The caller resolves settings-relative paths to an
+    /// absolute directory. A missing directory is created on demand.
+    /// A relative value falls back to the `.http` file's directory.
+    pub auto_save_dir: Option<PathBuf>,
 }
 
 /// A file written by a `>>` directive.
@@ -84,6 +89,11 @@ pub struct RunResult {
     /// Body written by [`RunOptions::auto_save`] this run; `None` when
     /// auto-save is off (CLI) or the option is disabled.
     pub auto_saved: Option<SavedFile>,
+    /// Why the automatic body save failed, if it did. Automatic saving
+    /// is best-effort: the response is still returned and the caller
+    /// surfaces this as a warning. `None` when nothing was attempted
+    /// or the write succeeded.
+    pub auto_save_error: Option<String>,
     /// `console.*` lines emitted by interceptors for this request
     /// (the prepare/`order` phase lands on the first result).
     pub logs: Vec<intercept::ScriptLog>,

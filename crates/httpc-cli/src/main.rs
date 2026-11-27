@@ -165,6 +165,7 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
         script_cache_dir: None,
         // The CLI never auto-saves — `>>` is its only save channel.
         auto_save: false,
+        auto_save_dir: None,
     })
 }
 

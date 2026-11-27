@@ -11,6 +11,14 @@ pub enum HttpcError {
         source: std::io::Error,
     },
 
+    /// A write/create failure. Distinct from [`HttpcError::Io`] so error
+    /// chains say "failed to write" instead of "failed to read".
+    #[error("failed to write {path}")]
+    IoWrite {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+
     #[error("{path}:{line}: {message}")]
     Parse {
         path: PathBuf,
@@ -140,6 +148,19 @@ mod tests {
         // chain renderers); the chain carries the full story.
         assert_eq!(err.to_string(), "failed to read x.http");
         assert_eq!(display_chain(&err), "failed to read x.http: no such file");
+    }
+
+    #[test]
+    fn write_failures_say_write_not_read() {
+        let err = HttpcError::IoWrite {
+            path: "out/body.json".into(),
+            source: std::io::Error::other("access denied"),
+        };
+        assert_eq!(err.to_string(), "failed to write out/body.json");
+        assert_eq!(
+            display_chain(&err),
+            "failed to write out/body.json: access denied"
+        );
     }
 
     #[test]

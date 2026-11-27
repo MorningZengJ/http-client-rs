@@ -11,6 +11,7 @@ use std::path::{Path, PathBuf};
 use httpc_core::analyze::{self, CompletionItem, Diagnostic};
 use httpc_core::{RunOptions, RunResult, env, parser};
 
+use crate::output_paths;
 use crate::settings::{AppSettings, SettingsStore};
 
 /// Render an error together with its full cause chain (TLS, DNS, IO
@@ -172,6 +173,10 @@ pub struct RunRequest {
     pub all: bool,
     pub environment: Option<String>,
     pub vars: Vec<String>,
+    /// Mounted workspace roots (absolute paths) — needed to resolve
+    /// settings-relative output directories.
+    #[serde(default)]
+    pub roots: Vec<String>,
 }
 
 /// Run one request (or every request when `all` is true) from the
@@ -191,15 +196,28 @@ pub async fn run(
         all,
         environment,
         vars,
+        roots,
     } = request;
     let cli_vars = env::parse_var_assignments(&vars).map_err(to_string)?;
-    // Copy just the transport-relevant bits before any await; the full
-    // AppSettings (including `ignored_dirs`) need not be cloned here.
-    let (exec, interceptors) = {
+    let file_path = PathBuf::from(&path);
+    let roots = output_paths::parse_roots(&roots);
+    // Copy just the transport/output-relevant bits before any await; the
+    // full AppSettings (including `ignored_dirs`) need not be cloned.
+    let (exec, interceptors, output_resolution) = {
         let snapshot = settings.get_ref();
         let interceptors =
             httpc_core::intercept::InterceptorMode::from_enabled(snapshot.interceptors_enabled);
-        (snapshot.exec_options(), interceptors)
+        let resolution = snapshot.response_output.enabled.then(|| {
+            output_paths::resolve_output_dir(&snapshot.response_output, &file_path, &roots)
+        });
+        (snapshot.exec_options(), interceptors, resolution)
+    };
+    // A bad relative path is a warning, not a failed run: skip the save
+    // and let the frontend surface `auto_save_error`.
+    let (auto_save, auto_save_dir, output_error) = match output_resolution {
+        None => (false, None, None),
+        Some(Ok(dir)) => (true, dir, None),
+        Some(Err(error)) => (false, None, Some(error)),
     };
     let options = RunOptions {
         env_name: environment,
@@ -209,23 +227,65 @@ pub async fn run(
         exec,
         interceptors,
         script_cache_dir: Some(script_cache_dir(&app)?),
-        // Auto-save every response body beside the .http file; the
-        // frontend inserts the matching `<>` reference into the buffer.
-        auto_save: true,
+        // Response output is opt-in (Settings → Workspace); the
+        // frontend inserts the matching `<>` references into the buffer.
+        auto_save,
+        auto_save_dir,
     };
-    let file_path = PathBuf::from(&path);
 
-    if all {
-        return httpc_core::run_all_str(&content, &file_path, &options)
+    let mut results = if all {
+        httpc_core::run_all_str(&content, &file_path, &options)
             .await
-            .map_err(to_string);
+            .map_err(to_string)?
+    } else {
+        vec![
+            httpc_core::run_str(&content, &file_path, name.as_deref(), index, &options)
+                .await
+                .map_err(to_string)?,
+        ]
+    };
+    if let Some(error) = output_error {
+        for result in &mut results {
+            if result.auto_save_error.is_none() {
+                result.auto_save_error = Some(error.clone());
+            }
+        }
     }
+    Ok(results)
+}
 
-    let result =
-        httpc_core::run_str(&content, &file_path, name.as_deref(), index, &options)
-            .await
-            .map_err(to_string)?;
-    Ok(vec![result])
+/// Index the `<>` references of an editor buffer against the configured
+/// output directories: bare filename → first existing absolute path.
+/// The frontend caches this for the active `.http` tab and clears it on
+/// a tab switch. Independent of the output toggle (old refs stay
+/// clickable).
+#[tauri::command]
+pub async fn index_response_refs(
+    path: String,
+    content: String,
+    roots: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
+) -> Result<std::collections::BTreeMap<String, String>, String> {
+    let output = settings.get_ref().response_output.clone();
+    let roots = output_paths::parse_roots(&roots);
+    tokio::task::spawn_blocking(move || {
+        let http_path = PathBuf::from(&path);
+        let dirs = output_paths::configured_dirs(&output, &http_path, &roots);
+        let mut index = std::collections::BTreeMap::new();
+        for reference in parser::response_reference_paths(&content) {
+            // Only literal bare names can be matched by directory; the
+            // regular jump resolver handles templated/path references.
+            if reference.contains("{{") || !output_paths::is_bare_filename(&reference) {
+                continue;
+            }
+            if let Some(found) = output_paths::find_output_file(&reference, &dirs) {
+                index.insert(reference, found.to_string_lossy().into_owned());
+            }
+        }
+        Ok(index)
+    })
+    .await
+    .map_err(|error| error.to_string())?
 }
 
 /// Result of a version-checked write. `Conflict` carries the current
@@ -367,17 +427,37 @@ pub fn jump_variable(
     })
 }
 
-/// Resolve a file reference (`< ./body.json`, `>> out.json`) against
-/// the `.http` file's directory, substituting `{{…}}` variables.
-/// `null` when substitution fails or the file does not exist.
+/// Resolve a file reference (`< ./body.json`, `>> out.json`,
+/// `<> 2026-….json`) for Ctrl+Click. `.http`-relative resolution is
+/// unchanged. For response references (`response_ref`), a bare
+/// filename is first searched in the configured output directories —
+/// the activation-time index cache is only a fast path and may be
+/// cold after a run or an edit.
 #[tauri::command]
 pub fn jump_file_reference(
     path: String,
     reference: String,
     environment: Option<String>,
+    roots: Vec<String>,
+    response_ref: bool,
+    settings: tauri::State<'_, SettingsStore>,
 ) -> Option<String> {
-    let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
-    httpc_core::navigate::resolve_file_reference(Path::new(&path), &reference, &vars)
+    let http_path = Path::new(&path);
+    let vars = httpc_core::context_vars_union(http_path, environment.as_deref());
+    if response_ref {
+        let expanded = httpc_core::vars::substitute(&reference, &vars)
+            .unwrap_or_else(|_| reference.clone());
+        let name = expanded.trim();
+        if output_paths::is_bare_filename(name) {
+            let output = settings.get_ref().response_output.clone();
+            let roots = output_paths::parse_roots(&roots);
+            let dirs = output_paths::configured_dirs(&output, http_path, &roots);
+            if let Some(found) = output_paths::find_output_file(name, &dirs) {
+                return Some(found.to_string_lossy().into_owned());
+            }
+        }
+    }
+    httpc_core::navigate::resolve_file_reference(http_path, &reference, &vars)
         .map(|file| file.to_string_lossy().into_owned())
 }
 
@@ -479,6 +559,26 @@ pub async fn scan_workspace(
     tokio::task::spawn_blocking(move || {
         let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
         Ok(httpc_core::workspace::scan_workspace(&roots, &ignored_dirs))
+    })
+    .await
+    .map_err(|e| e.to_string())?
+}
+
+/// Every directory under the mounted folders (roots included, empty
+/// folders kept) for directory-scoped response-output settings. Hidden
+/// and settings-ignored directories are skipped.
+#[tauri::command]
+pub async fn list_workspace_dirs(
+    folders: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
+) -> Result<Vec<httpc_core::workspace::ScanNode>, String> {
+    let ignored_dirs = settings.get_ref().ignored_dirs.clone();
+    tokio::task::spawn_blocking(move || {
+        let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
+        Ok(httpc_core::workspace::list_directories(
+            &roots,
+            &ignored_dirs,
+        ))
     })
     .await
     .map_err(|e| e.to_string())?

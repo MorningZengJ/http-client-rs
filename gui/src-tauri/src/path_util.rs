@@ -50,6 +50,44 @@ pub(crate) fn path_within(child: &Path, parent: &Path) -> bool {
         .unwrap_or(false)
 }
 
+/// Lexically normalize a path without touching the filesystem: drop
+/// `.` components, collapse repeated separators, and apply `..` by
+/// popping the previous normal component. `..` never pops past a root
+/// or drive prefix, and leading `..` in a relative path is preserved.
+/// Symlinks are intentionally not resolved (output directories may not
+/// exist yet).
+pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
+    let mut out = PathBuf::new();
+    let mut at_root = false;
+    let mut depth = 0usize;
+    for component in path.components() {
+        match component {
+            Component::Prefix(_) => out.push(component.as_os_str()),
+            Component::RootDir => {
+                out.push(component.as_os_str());
+                at_root = true;
+            }
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if depth > 0 {
+                    out.pop();
+                    depth -= 1;
+                } else if !at_root {
+                    out.push("..");
+                }
+            }
+            Component::Normal(name) => {
+                out.push(name);
+                depth += 1;
+            }
+        }
+    }
+    if out.as_os_str().is_empty() {
+        out.push(".");
+    }
+    out
+}
+
 /// Path of `path` relative to `root`, preserving the original component
 /// spelling/case (used for ignored-dir name matching).
 pub(crate) fn strip_root(path: &Path, root: &Path) -> Option<PathBuf> {
@@ -166,6 +204,44 @@ mod tests {
         assert_eq!(
             strip_root(Path::new("c:\\WS\\Sub\\a.http"), Path::new("C:\\ws")),
             Some(PathBuf::from("Sub").join("a.http"))
+        );
+    }
+
+    #[test]
+    fn lexical_normalization_collapses_dot_and_parent() {
+        assert_eq!(
+            normalize_lexical(Path::new("a/./b/../c")),
+            PathBuf::from("a/c")
+        );
+        assert_eq!(
+            normalize_lexical(Path::new("a//b///c")),
+            PathBuf::from("a/b/c")
+        );
+        assert_eq!(normalize_lexical(Path::new("../a/..")), PathBuf::from(".."));
+        assert_eq!(normalize_lexical(Path::new("..")), PathBuf::from(".."));
+        assert_eq!(normalize_lexical(Path::new("./")), PathBuf::from("."));
+        assert_eq!(normalize_lexical(Path::new("")), PathBuf::from("."));
+    }
+
+    #[test]
+    fn lexical_normalization_never_pops_past_the_root() {
+        assert_eq!(
+            normalize_lexical(Path::new("/a/../../b")),
+            PathBuf::from("/b")
+        );
+        assert_eq!(normalize_lexical(Path::new("/..")), PathBuf::from("/"));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn lexical_normalization_keeps_drive_prefixes() {
+        assert_eq!(
+            normalize_lexical(Path::new("C:\\ws\\A\\..\\B")),
+            PathBuf::from("C:\\ws\\B")
+        );
+        assert_eq!(
+            normalize_lexical(Path::new("C:\\..\\ws")),
+            PathBuf::from("C:\\ws")
         );
     }
 }

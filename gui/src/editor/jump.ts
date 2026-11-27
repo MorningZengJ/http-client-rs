@@ -68,6 +68,12 @@ export function tokensInLine(line: string): JumpToken[] {
   return variableTokens(line);
 }
 
+/** `<> path` — a response reference (auto-saved body), as opposed to a
+ *  `>>` save target or a `<` body reference. Mirrors `fileRefTokens`. */
+export function isResponseReferenceLine(line: string): boolean {
+  return /^\s*<>\s+\S/.test(line);
+}
+
 /** The token under 0-based `column`, or `null`. */
 export function tokenAt(line: string, column: number): JumpToken | null {
   return (

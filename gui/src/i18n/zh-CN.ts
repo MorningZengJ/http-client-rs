@@ -144,6 +144,7 @@ const zhCN = {
     interceptorErrorTitle: "拦截器错误",
     skippedRefsTitle: "已跳过 <> 引用插入",
     skippedRefsDetail: "请求运行期间编辑器内容有改动",
+    autoSaveFailedTitle: "响应自动保存失败",
     scanFailedTitle: "扫描工作区失败",
     settingsSaveFailedTitle: "设置保存失败",
     openFailedTitle: "无法打开文件",
@@ -518,7 +519,7 @@ const zhCN = {
       },
       workspace: {
         label: "工作区",
-        desc: "目录树扫描时跳过哪些文件夹",
+        desc: "扫描过滤与响应输出目录",
       },
       shortcuts: {
         label: "快捷键",
@@ -620,6 +621,38 @@ const zhCN = {
     workspace: {
       title: "扫描忽略的目录",
       hint: "每行一个目录名；工作区扫描时跳过同名目录，保存后立即重新扫描。",
+      output: {
+        title: "响应输出",
+        hint: "运行后保存的响应体（即 <> 引用的文件）。默认关闭：运行不写文件、不插入 <>。",
+        enable: "保存响应体",
+        enableDescription:
+          "写入 YYYY-MM-DDTHHMMSS.<状态码>.<扩展名>，并在请求块内插入 <> 引用",
+        dirLabel: "默认输出目录",
+        dirDescription:
+          "留空 = 与 .http 同目录。可填绝对路径，或相对包含该文件的工作区根目录。",
+        placeholder: "D:/http-output 或 out",
+        browse: "浏览…",
+        clear: "清除",
+      },
+      rules: {
+        title: "目录输出路径",
+        hint: "列出工作区所有目录。路径留空的目录继承最近上级目录的路径，最终回落到默认输出目录；离 .http 文件最近的目录优先。路径可填绝对路径或相对工作区根的路径。",
+        dirColumn: "目录",
+        pathColumn: "输出路径（空 = 继承）",
+        inheritedTitle: "继承自：{{path}}",
+        overrideTitle: "自定义路径：{{path}}",
+        besideFile: "与 .http 同目录",
+        reset: "恢复为继承路径",
+        expand: "展开目录",
+        collapse: "折叠目录",
+        expandAll: "全部展开",
+        collapseAll: "全部折叠",
+        loading: "正在加载目录…",
+        loadFailed: "无法列出目录：{{error}}",
+        retry: "重试",
+        noWorkspace: "请先挂载工作区文件夹，再配置目录路径。",
+        noDirs: "挂载的工作区下没有找到目录。",
+      },
     },
     shortcuts: {
       title: "编辑器快捷键",

@@ -16,7 +16,11 @@ import { classifyExternalChange } from "./externalChange";
 import { sanitizeHistory, upsertHistory } from "./history";
 import { notify } from "./notifications";
 import { basename, isPathWithin, normalizePath, samePath } from "./path";
-import { collectResponseRefs, insertResponseRefs } from "./responseRefs";
+import {
+  collectResponseRefs,
+  insertResponseRefs,
+  responseRefSignature,
+} from "./responseRefs";
 import { applySkin } from "./skins";
 import { mergeImportEnvironment } from "./import/envFile";
 import { pathsTouchedBy, topmostPaths } from "./workspaceSelection";
@@ -165,6 +169,15 @@ export interface AppState {
   workspaceRoots: string[];
   /** Scanned tree for `workspaceRoots`. */
   workspace: WorkspaceNode[];
+  /**
+   * `<>` filename → absolute path in the configured output directories,
+   * for the active `.http` tab. Cleared on a tab switch and rebuilt when
+   * the active tab, its `<>` lines, the workspace roots, or the output
+   * settings change. In-memory only.
+   */
+  responseRefIndex: Record<string, string>;
+  /** Rebuild `responseRefIndex` for the active `.http` tab. */
+  refreshResponseRefIndex: () => Promise<void>;
 
   /**
    * Loaded from `settings.toml` at startup; `null` until the first
@@ -778,6 +791,7 @@ export const useStore = create<AppState>((set, get) => {
         index: options.index ?? null,
         all: options.all,
         environment,
+        roots: [...get().workspaceRoots],
       });
       // Results belong to the tab that initiated the run, even when the
       // user switched tabs while the request was in flight.
@@ -818,6 +832,36 @@ export const useStore = create<AppState>((set, get) => {
           });
         }
         // Tab closed mid-flight → silently skip.
+      }
+      // Output failures never fail the run; report one warning per batch
+      // (the response itself is in the Exchange/History panels).
+      const saveErrors = [
+        ...new Set(
+          results
+            .map((result) => result.auto_save_error)
+            .filter((error): error is string => Boolean(error)),
+        ),
+      ];
+      if (saveErrors.length > 0) {
+        const shown = saveErrors.slice(0, 3).join("\n");
+        notify({
+          level: "warning",
+          title: i18n.t("store.autoSaveFailedTitle"),
+          detail:
+            saveErrors.length > 3
+              ? `${shown}\n… (+${saveErrors.length - 3})`
+              : shown,
+          source: i18n.t("source.run"),
+        });
+      }
+      // New bodies may not have produced a new `<>` line (same-second
+      // rerun); index them now so the click target is available before
+      // the debounced refresh lands.
+      if (
+        results.some((result) => result.auto_saved) &&
+        get().activePath === path
+      ) {
+        void refreshResponseRefIndex();
       }
       // Record into the global history (file+method+URL unique) and
       // point the Request/Response panels at this batch.
@@ -1447,6 +1491,37 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
+  /**
+   * Rebuild the `<>` filename → path map for the active `.http` tab.
+   * The backend searches every configured output directory (the output
+   * toggle does not matter: old references stay jumpable). Sequence-
+   * guarded so a slow response can never overwrite a newer tab's map.
+   */
+  let responseIndexSeq = 0;
+
+  async function refreshResponseRefIndex(): Promise<void> {
+    const seq = ++responseIndexSeq;
+    const tab = activeTab(get());
+    if (!isTauri() || !tab || tab.kind !== "http") {
+      set({ responseRefIndex: {} });
+      return;
+    }
+    const roots = [...get().workspaceRoots];
+    try {
+      const index = await api.indexResponseRefs(tab.path, tab.content, roots);
+      if (seq !== responseIndexSeq) return;
+      const current = activeTab(get());
+      if (!current || current.path !== tab.path) return;
+      set({ responseRefIndex: index });
+    } catch (error) {
+      // The jump resolver searches the directories itself, so a failed
+      // index is only a missed optimization — never a user-facing error.
+      if (seq === responseIndexSeq) {
+        console.warn("response reference index failed", error);
+      }
+    }
+  }
+
   return {
     tabs: [],
     activePath: null,
@@ -1457,6 +1532,7 @@ export const useStore = create<AppState>((set, get) => {
     formatter: null,
     workspaceRoots: [],
     workspace: [],
+    responseRefIndex: {},
     settings: null,
     settingsOpen: false,
     settingsCategory: "general",
@@ -1882,6 +1958,7 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     rescanWorkspace: rescan,
+    refreshResponseRefIndex,
 
     scheduleWorkspaceRefresh,
 
@@ -2251,6 +2328,78 @@ export const useStore = create<AppState>((set, get) => {
       set({ formatter });
     },
   };
+});
+
+/**
+ * Keep the `<>` output index in sync with the active `.http` tab.
+ * A tab switch clears it synchronously and rebuilds immediately for the
+ * new `.http` tab; edits to `<>` lines, root-list changes, and output
+ * settings changes refresh it after a short debounce. The refresh
+ * itself is sequence-guarded, so stale responses are dropped.
+ */
+function outputSettingsKey(settings: AppSettings | null): string {
+  if (!settings) return "";
+  const output = settings.response_output;
+  return JSON.stringify([output.enabled, output.dir, output.rules]);
+}
+
+let refIndexTimer: ReturnType<typeof setTimeout> | null = null;
+let refIndexSignature = "";
+let refIndexOutputKey = "";
+
+function scheduleResponseRefIndex(): void {
+  if (refIndexTimer !== null) clearTimeout(refIndexTimer);
+  refIndexTimer = setTimeout(() => {
+    refIndexTimer = null;
+    void useStore.getState().refreshResponseRefIndex();
+  }, 250);
+}
+
+useStore.subscribe((state, prev) => {
+  if (!isTauri()) return;
+  const pathChanged = state.activePath !== prev.activePath;
+  const rootsChanged = state.workspaceRoots !== prev.workspaceRoots;
+  const settingsChanged = state.settings !== prev.settings;
+  if (
+    !pathChanged &&
+    !rootsChanged &&
+    !settingsChanged &&
+    state.tabs === prev.tabs
+  ) {
+    return;
+  }
+  const tab = activeTab(state);
+  const isHttp = tab?.kind === "http";
+  const outputKey = settingsChanged
+    ? outputSettingsKey(state.settings)
+    : refIndexOutputKey;
+
+  if (pathChanged) {
+    if (refIndexTimer !== null) {
+      clearTimeout(refIndexTimer);
+      refIndexTimer = null;
+    }
+    useStore.setState({ responseRefIndex: {} });
+    refIndexSignature = isHttp && tab ? responseRefSignature(tab.content) : "";
+    refIndexOutputKey = outputKey;
+    if (isHttp) void useStore.getState().refreshResponseRefIndex();
+    return;
+  }
+
+  // Recompute the cheap reference signature only when the active
+  // buffer's content changed (not for results/diagnostics patches).
+  const contentChanged = tab?.content !== activeTab(prev)?.content;
+  const signature =
+    isHttp && tab && contentChanged
+      ? responseRefSignature(tab.content)
+      : refIndexSignature;
+  const refsChanged = signature !== refIndexSignature;
+  const outputChanged = outputKey !== refIndexOutputKey;
+  refIndexSignature = signature;
+  refIndexOutputKey = outputKey;
+  if (isHttp && (refsChanged || rootsChanged || outputChanged)) {
+    scheduleResponseRefIndex();
+  }
 });
 
 // Dev-only escape hatch mirroring `window.__monaco`: CDP probes drive

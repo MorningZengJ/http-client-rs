@@ -1988,6 +1988,99 @@ body.splitting-row * {
   color: var(--st-text-3);
 }
 
+/* ---- directory output-path tree (Settings → Workspace) ---- */
+
+.out-rule-tree {
+  max-height: 330px;
+  overflow-y: auto;
+  padding: 2px 4px 2px 0;
+  border-top: 1px solid var(--st-border);
+}
+
+.out-rule-head,
+.out-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.out-rule-head {
+  padding: 6px 0 4px;
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+.out-rule-row {
+  min-height: 40px;
+}
+
+.out-rule-row .st-input {
+  height: 32px;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.out-rule-row[data-override="true"] .st-input {
+  border-color: color-mix(in srgb, var(--lamp) 55%, var(--st-border));
+}
+
+.out-rule-chevron {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--st-text-3);
+  cursor: pointer;
+}
+
+.out-rule-chevron:hover {
+  color: var(--st-text);
+  background: var(--st-hover);
+}
+
+span.out-rule-chevron {
+  cursor: default;
+}
+
+span.out-rule-chevron:hover {
+  background: transparent;
+}
+
+.out-rule-folder {
+  flex: 0 0 14px;
+  color: var(--st-text-3);
+}
+
+.out-rule-name {
+  flex: 0 1 168px;
+  min-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--st-text);
+}
+
+.out-rule-head .out-rule-name {
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+.out-rule-path-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.out-rule-icon-spacer {
+  flex: 0 0 26px;
+}
+
 /* Hairline between fields inside a card. */
 .st-divider {
   height: 1px;

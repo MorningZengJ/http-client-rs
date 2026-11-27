@@ -113,6 +113,34 @@ pub struct ProxySettings {
     pub last_test_url: Option<String>,
 }
 
+/// One directory-scoped response-output override.
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct OutputRule {
+    /// Directory the rule applies to, recursively. Absolute, or
+    /// relative to a mounted workspace root (e.g. `A/AA`).
+    pub dir: String,
+    /// Output directory. Absolute, or relative to the workspace root
+    /// that matched the rule. Empty = no override (inherit the nearest
+    /// ancestor or the default); the tree UI never stores empty paths.
+    pub path: String,
+}
+
+/// Response-body output (the files referenced by `<>`).
+#[derive(Serialize, Deserialize, Debug, Clone, Default, PartialEq, Eq)]
+#[serde(default)]
+pub struct ResponseOutputSettings {
+    /// Write response bodies and insert `<>` references at all.
+    /// Off by default; when off a run produces neither.
+    pub enabled: bool,
+    /// Default output directory; empty = beside the `.http` file.
+    /// Absolute, or relative to the workspace root containing the file.
+    pub dir: String,
+    /// Directory-scoped overrides. The most specific matching `dir`
+    /// wins; row order only breaks exact ties.
+    pub rules: Vec<OutputRule>,
+}
+
 /// The whole settings tree (one `settings.toml`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
@@ -158,6 +186,8 @@ pub struct AppSettings {
     /// settings file fail to deserialize (which would reset defaults).
     pub language: String,
     pub proxy: ProxySettings,
+    /// Auto-saved response bodies and the `<>` references they back.
+    pub response_output: ResponseOutputSettings,
 }
 
 impl Default for AppSettings {
@@ -191,6 +221,7 @@ impl Default for AppSettings {
             skin: SkinKind::default(),
             language: "auto".to_string(),
             proxy: ProxySettings::default(),
+            response_output: ResponseOutputSettings::default(),
         }
     }
 }
@@ -354,6 +385,14 @@ mod tests {
                 last_test_url: Some("https://example.com/ping".into()),
                 ..ProxySettings::default()
             },
+            response_output: ResponseOutputSettings {
+                enabled: true,
+                dir: "D:/http-out".into(),
+                rules: vec![OutputRule {
+                    dir: "A/AA".into(),
+                    path: "D:/http-out/aa".into(),
+                }],
+            },
             ..AppSettings::default()
         };
         store.save(settings.clone()).unwrap();
@@ -379,6 +418,12 @@ mod tests {
             healed.auto_save_idle_secs, 0,
             "idle save is off by default"
         );
+        assert!(
+            !healed.response_output.enabled,
+            "response output is off when the field is absent"
+        );
+        assert!(healed.response_output.dir.is_empty());
+        assert!(healed.response_output.rules.is_empty());
 
         // An unknown language value is a plain String, so it must not
         // make the whole settings tree fail to deserialize/reset.
@@ -409,6 +454,24 @@ mod tests {
         let settings: AppSettings =
             toml::from_str("auto_save_ms = 800\n").expect("unknown keys are ignored");
         assert_eq!(settings.auto_save_idle_secs, 0);
+    }
+
+    #[test]
+    fn response_output_heals_partial_tables_and_roundtrips_rules() {
+        let settings: AppSettings = toml::from_str(
+            "[response_output]\nenabled = true\n\n\
+             [[response_output.rules]]\ndir = \"B\"\n",
+        )
+        .expect("a partial response-output table loads");
+        assert!(settings.response_output.enabled);
+        assert!(settings.response_output.dir.is_empty());
+        assert_eq!(settings.response_output.rules.len(), 1);
+        assert_eq!(settings.response_output.rules[0].dir, "B");
+        assert_eq!(settings.response_output.rules[0].path, "");
+
+        let text = toml::to_string_pretty(&settings).unwrap();
+        let reparsed: AppSettings = toml::from_str(&text).unwrap();
+        assert_eq!(reparsed, settings, "rules survive a TOML roundtrip");
     }
 
     #[test]

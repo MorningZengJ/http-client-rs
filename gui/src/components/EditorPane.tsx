@@ -20,7 +20,11 @@ import {
   formatterKindForPath,
   languageIdForPath,
 } from "../editor/fileLanguage";
-import { tokenAt, tokensInLine } from "../editor/jump";
+import {
+  isResponseReferenceLine,
+  tokenAt,
+  tokensInLine,
+} from "../editor/jump";
 import { matchesBinding } from "../editor/shortcuts";
 import { monaco } from "../editor/setup";
 import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
@@ -152,10 +156,30 @@ export function EditorPane() {
         await state.openPath(def.file);
       }
     } else {
+      // `<> filename` carries no directory: consult the active tab's
+      // output-directory index first. On a cold cache rebuild it once,
+      // then let the backend search the configured directories (which
+      // also covers a cache miss after an edit).
+      const responseRef = isResponseReferenceLine(line);
+      if (responseRef) {
+        const cached = state.responseRefIndex[token.ref];
+        if (cached) {
+          await state.openPath(cached);
+          return;
+        }
+        await state.refreshResponseRefIndex();
+        const refreshed = useStore.getState().responseRefIndex[token.ref];
+        if (refreshed) {
+          await state.openPath(refreshed);
+          return;
+        }
+      }
       const file = await api.jumpFileReference(
         tab.path,
         token.ref,
         tab.activeEnv,
+        state.workspaceRoots,
+        responseRef,
       );
       if (file) await state.openPath(file);
       // Missing file → silent no-op (no dead-link error notification).

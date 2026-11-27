@@ -362,13 +362,37 @@ fn parse_save_directive(line: &str) -> Option<SaveTarget> {
     })
 }
 
+/// The trimmed path of a `<> path` response reference in `line`.
+/// `None` for a bare `<>`, a `<>` with only whitespace, or a line that
+/// does not start with `<>`.
+fn response_reference_path(line: &str) -> Option<&str> {
+    let rest = line.trim_start().strip_prefix("<>")?;
+    let path = rest.trim();
+    (!path.is_empty()).then_some(path)
+}
+
 /// `<> path` — a pure response reference (an auto-saved body recorded
 /// under the request). Consumed like a directive but never saved again;
 /// a bare `<>` with no path is left alone (treated as ordinary content).
 fn is_response_reference(line: &str) -> bool {
-    line.trim_start()
-        .strip_prefix("<>")
-        .is_some_and(|rest| !rest.trim().is_empty())
+    response_reference_path(line).is_some()
+}
+
+/// Every distinct `<> path` reference in `content`, in first-seen order,
+/// trimmed. Matches the parser's consume rule (a bare `<>` is ignored)
+/// and is tolerant of unparseable buffers, so the GUI can index a
+/// buffer mid-edit.
+pub fn response_reference_paths(content: &str) -> Vec<String> {
+    let mut out: Vec<String> = Vec::new();
+    for line in content.lines() {
+        let Some(path) = response_reference_path(line) else {
+            continue;
+        };
+        if !out.iter().any(|existing| existing == path) {
+            out.push(path.to_string());
+        }
+    }
+    out
 }
 
 /// `> name = source` variable-extraction rules. Returns `None` for `>>`
@@ -680,6 +704,25 @@ mod tests {
         // A bare `<>` with no path keeps its old behaviour (not consumed).
         let bare = parse("GET http://a/\n\n<>\n");
         assert_eq!(bare.requests[0].body.as_deref(), Some("<>"));
+    }
+
+    #[test]
+    fn response_reference_paths_lists_distinct_bare_paths() {
+        let content = "<> before.json\n\
+                       GET http://a/\n\
+                       <>   spaced.json  \n\
+                       <> before.json\n\
+                       <>\n\
+                       <>   \n\
+                       > token = body\n\
+                       >> save.json\n\
+                       < body.json\n";
+        assert_eq!(
+            response_reference_paths(content),
+            vec!["before.json", "spaced.json"],
+            "trimmed, deduped, and independent from >> / < / > lines"
+        );
+        assert!(response_reference_paths("GET http://a/\n").is_empty());
     }
 
     #[test]

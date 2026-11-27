@@ -114,9 +114,13 @@ export interface RunResult {
   request: HttpRequest;
   response: ExecResponse;
   saved: SavedFile[];
-  /** Body auto-saved next to the .http file this run (GUI auto-save);
-   *  absent on history entries written before the feature. */
+  /** Body auto-saved this run (GUI response output); absent when the
+   *  output toggle is off and on history entries written before the
+   *  feature. */
   auto_saved?: SavedFile | null;
+  /** Why the automatic body save failed; the run itself still
+   *  succeeded. The frontend surfaces this as a warning. */
+  auto_save_error?: string | null;
   logs: ScriptLog[];
 }
 
@@ -217,6 +221,29 @@ export interface ProxySettings {
   last_test_url: string | null;
 }
 
+/** One directory-scoped response-output override. */
+export interface OutputRule {
+  /** Directory the rule applies to, recursively. Absolute, or relative
+   *  to a mounted workspace root (e.g. `A/AA`). */
+  dir: string;
+  /** Output directory. Absolute, or relative to the workspace root that
+   *  matched the rule. Empty = no override (inherit the nearest ancestor
+   *  or the default); the tree UI never stores empty paths. */
+  path: string;
+}
+
+/** Response-body output (the files referenced by `<>`). */
+export interface ResponseOutputSettings {
+  /** Write response bodies and insert `<>` references at all
+   *  (off by default). */
+  enabled: boolean;
+  /** Default output directory; empty = beside the `.http` file. */
+  dir: string;
+  /** Per-folder overrides. The closest matching folder wins; a folder
+   *  without its own rule inherits the nearest parent or the default. */
+  rules: OutputRule[];
+}
+
 /** The whole `settings.toml` tree (field names are serde snake_case). */
 export interface AppSettings {
   request_timeout_secs: number;
@@ -238,6 +265,7 @@ export interface AppSettings {
   /** `auto` follows the OS locale; other values are registered codes. */
   language: UiLanguage;
   proxy: ProxySettings;
+  response_output: ResponseOutputSettings;
 }
 
 /** Result of `test_connection` (serde camelCase on the Rust side). */

@@ -65,8 +65,7 @@ fn scan_dir(
     budget: &mut usize,
     external_budget: &mut usize,
     ignored_dirs: &[String],
-) -> Option<Vec<ScanNode>> {
-    if depth > MAX_DEPTH || (*budget == 0 && *external_budget == 0) {
+) -> Option<Vec<ScanNode>> {    if depth > MAX_DEPTH || (*budget == 0 && *external_budget == 0) {
         return None;
     }
     let entries = std::fs::read_dir(dir).ok()?;
@@ -130,6 +129,75 @@ fn scan_dir(
             .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
     });
     Some(children)
+}
+
+/// Recursively list **every** directory under the mounted folders
+/// (roots included), for directory-scoped settings such as response
+/// output. Unlike [`scan_workspace`], directories are not pruned to
+/// relevant files — empty folders are kept so they can be configured
+/// before a `.http` file lands there. Hidden and `ignored_dirs` names
+/// are skipped and the same depth/node budget bounds runaway trees.
+pub fn list_directories(folders: &[PathBuf], ignored_dirs: &[String]) -> Vec<ScanNode> {
+    let mut budget = MAX_NODES;
+    let mut trees = Vec::with_capacity(folders.len());
+    for folder in folders {
+        if !folder.is_dir() {
+            continue;
+        }
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder.to_string_lossy().into_owned());
+        let children = list_subdirs(folder, 1, &mut budget, ignored_dirs);
+        trees.push(ScanNode {
+            path: folder.clone(),
+            name,
+            is_dir: true,
+            children: Some(children),
+        });
+    }
+    trees
+}
+
+fn list_subdirs(
+    dir: &Path,
+    depth: usize,
+    budget: &mut usize,
+    ignored_dirs: &[String],
+) -> Vec<ScanNode> {
+    let mut children = Vec::new();
+    if depth > MAX_DEPTH || *budget == 0 {
+        return children;
+    }
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return children;
+    };
+    for entry in entries.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if !file_type.is_dir() {
+            continue;
+        }
+        let name = entry.file_name().to_string_lossy().into_owned();
+        if name.starts_with('.') || ignored_dirs.contains(&name) {
+            continue;
+        }
+        *budget -= 1;
+        let path = entry.path();
+        let subs = list_subdirs(&path, depth + 1, budget, ignored_dirs);
+        children.push(ScanNode {
+            path,
+            name,
+            is_dir: true,
+            children: Some(subs),
+        });
+    }
+    children.sort_by_key(|a| a.name.to_lowercase());
+    children
 }
 
 /// Files that are always shown and never compete with the external-file
@@ -312,6 +380,39 @@ mod tests {
         let mut external_budget = 0;
         let children = scan_dir(&root, 1, &mut budget, &mut external_budget, &[]).unwrap();
         assert!(children.len() <= 3, "budget caps nodes");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn list_directories_keeps_empty_folders_and_skips_ignored() {
+        let root = temp_workspace("dirs");
+        fs::create_dir_all(root.join("A/AA")).unwrap();
+        fs::create_dir_all(root.join("B")).unwrap();
+        fs::create_dir_all(root.join("empty")).unwrap();
+        fs::create_dir_all(root.join("node_modules/pkg")).unwrap();
+        fs::create_dir_all(root.join(".hidden")).unwrap();
+        fs::write(root.join("A/AA/a1.http"), "GET http://a/\n").unwrap();
+
+        let ignored = vec!["node_modules".to_string()];
+        let trees = list_directories(std::slice::from_ref(&root), &ignored);
+        assert_eq!(trees.len(), 1, "one root node");
+        let tree = &trees[0];
+        assert_eq!(tree.path, root);
+        assert!(tree.is_dir);
+        let children = tree.children.as_ref().unwrap();
+        let names: Vec<&str> = children.iter().map(|node| node.name.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["A", "B", "empty"],
+            "empty folders stay, hidden/ignored folders are skipped, names sort"
+        );
+        let aa = children[0].children.as_ref().unwrap().first().unwrap();
+        assert_eq!(aa.name, "AA");
+        assert!(
+            aa.children.as_ref().unwrap().is_empty(),
+            "deep empty folder is included"
+        );
+
         let _ = fs::remove_dir_all(&root);
     }
 }

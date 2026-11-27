@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { collectResponseRefs, insertResponseRefs } from "./responseRefs";
+import {
+  collectResponseRefs,
+  insertResponseRefs,
+  responseRefSignature,
+} from "./responseRefs";
 import type { RunResult } from "./types";
 
 function resultWith(
@@ -35,6 +39,23 @@ function resultWith(
     logs: [],
   };
 }
+
+describe("responseRefSignature", () => {
+  it("changes only when <> reference lines change", () => {
+    const base = "### req\nGET http://a/\n\n<> a.json\n<> b.json\n";
+    expect(responseRefSignature(base)).toBe(responseRefSignature(base));
+    expect(responseRefSignature(base)).toBe("<> a.json\u0000<> b.json");
+
+    const ordinaryEdit = "### req\nGET http://b/\nX-A: 1\n\n<> a.json\n<> b.json\n";
+    expect(responseRefSignature(ordinaryEdit)).toBe(responseRefSignature(base));
+
+    expect(responseRefSignature("### req\nGET http://a/\n")).toBe("");
+    expect(responseRefSignature("GET http://a/\n\n<>\n")).toBe("");
+    expect(responseRefSignature(base)).not.toBe(
+      responseRefSignature("GET http://a/\n\n<> a.json\n"),
+    );
+  });
+});
 
 describe("collectResponseRefs", () => {
   it("keeps only auto-saved results and takes the basename", () => {

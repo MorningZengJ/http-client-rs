@@ -1,4 +1,5 @@
 mod commands;
+mod output_paths;
 mod path_util;
 mod settings;
 mod trash_ops;
@@ -27,11 +28,13 @@ pub fn run() {
             commands::diagnostics,
             commands::completions,
             commands::run,
+            commands::index_response_refs,
             commands::read_file,
             commands::save_file,
             commands::clear_script_cache,
             commands::create_file,
             commands::scan_workspace,
+            commands::list_workspace_dirs,
             commands::jump_variable,
             commands::jump_file_reference,
             commands::get_settings,

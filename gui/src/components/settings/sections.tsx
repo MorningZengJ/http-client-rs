@@ -11,7 +11,8 @@ import {
   Textarea,
   TextInput,
 } from "@mantine/core";
-import { IconPlugConnected } from "@tabler/icons-react";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { IconFolderOpen, IconPlugConnected } from "@tabler/icons-react";
 import { Trans, useTranslation } from "react-i18next";
 import { api } from "../../api";
 import { LANGUAGES, type UiLanguage } from "../../i18n/languages";
@@ -22,7 +23,9 @@ import type {
   ImportAppendPosition,
   ProxyMode,
   ProxySettings,
+  ResponseOutputSettings,
 } from "../../types";
+import { OutputRuleTree } from "./OutputRuleTree";
 import { GroupCard, SettingsDivider, stField, stTextarea } from "./primitives";
 import { KeyBindingInput, ProbeInstrument, SkinCard, type ProbeState } from "./widgets";
 
@@ -31,6 +34,7 @@ export interface SectionProps {
   draft: AppSettings;
   patch: (next: Partial<AppSettings>) => void;
   patchProxy: (next: Partial<ProxySettings>) => void;
+  patchResponseOutput: (next: Partial<ResponseOutputSettings>) => void;
   probe: ProbeState;
   setProbe: Dispatch<SetStateAction<ProbeState>>;
   runProbe: () => Promise<void>;
@@ -441,23 +445,99 @@ export function SecuritySection({ draft, patch }: SectionProps) {
   );
 }
 
-export function WorkspaceSection({ ignoredText, setIgnoredText }: {
+export function WorkspaceSection({
+  draft,
+  patchResponseOutput,
+  ignoredText,
+  setIgnoredText,
+}: SectionProps & {
   ignoredText: string;
   setIgnoredText: (value: string) => void;
 }) {
   const { t } = useTranslation();
+  const output = draft.response_output;
+
+  const browseDirectory = (apply: (path: string) => void) => {
+    void openDialog({ directory: true, multiple: false })
+      .then((selected) => {
+        if (typeof selected === "string") apply(selected);
+      })
+      .catch(() => {
+        // Dialog unavailable (browser/mock) — typing still works.
+      });
+  };
+
   return (
-    <GroupCard
-      title={t("settings.workspace.title")}
-      hint={t("settings.workspace.hint")}
-    >
-      <Textarea
-        rows={6}
-        value={ignoredText}
-        {...stTextarea}
-        onChange={(event) => setIgnoredText(event.currentTarget.value)}
-      />
-    </GroupCard>
+    <>
+      <GroupCard
+        title={t("settings.workspace.output.title")}
+        hint={t("settings.workspace.output.hint")}
+      >
+        <Switch
+          classNames={{ label: "st-label" }}
+          label={t("settings.workspace.output.enable")}
+          description={t("settings.workspace.output.enableDescription")}
+          checked={output.enabled}
+          onChange={(event) =>
+            patchResponseOutput({ enabled: event.currentTarget.checked })
+          }
+        />
+        <SettingsDivider />
+        <TextInput
+          label={t("settings.workspace.output.dirLabel")}
+          description={t("settings.workspace.output.dirDescription")}
+          placeholder={t("settings.workspace.output.placeholder")}
+          value={output.dir}
+          {...stField}
+          onChange={(event) =>
+            patchResponseOutput({ dir: event.currentTarget.value })
+          }
+        />
+        <Group gap="xs">
+          <Button
+            size="xs"
+            variant="default"
+            leftSection={<IconFolderOpen size={14} />}
+            onClick={() =>
+              browseDirectory((dir) => patchResponseOutput({ dir }))
+            }
+          >
+            {t("settings.workspace.output.browse")}
+          </Button>
+          <Button
+            size="xs"
+            variant="subtle"
+            disabled={output.dir === ""}
+            onClick={() => patchResponseOutput({ dir: "" })}
+          >
+            {t("settings.workspace.output.clear")}
+          </Button>
+        </Group>
+      </GroupCard>
+
+      <GroupCard
+        title={t("settings.workspace.rules.title")}
+        hint={t("settings.workspace.rules.hint")}
+      >
+        <OutputRuleTree
+          rules={output.rules}
+          defaultDir={output.dir}
+          onChange={(rules) => patchResponseOutput({ rules })}
+        />
+      </GroupCard>
+
+      <GroupCard
+        title={t("settings.workspace.title")}
+        hint={t("settings.workspace.hint")}
+      >
+        <Textarea
+          rows={6}
+          value={ignoredText}
+          {...stTextarea}
+          onChange={(event) => setIgnoredText(event.currentTarget.value)}
+        />
+      </GroupCard>
+    </>
   );
 }
 

@@ -8,6 +8,20 @@ export interface ResponseRef {
   filename: string;
 }
 
+/**
+ * Cheap identity of the `<>` lines in `content`: identical signatures
+ * mean no reference was added, removed, or reordered. The store uses
+ * it to refresh the output-directory index only when references
+ * actually change, not on every keystroke.
+ */
+export function responseRefSignature(content: string): string {
+  const refs: string[] = [];
+  for (const line of content.split(/\r?\n/)) {
+    if (/^\s*<>\s+\S/.test(line)) refs.push(line.trim());
+  }
+  return refs.join("\u0000");
+}
+
 /** Auto-saved bodies of one run batch, deduped by (line, filename). */
 export function collectResponseRefs(results: RunResult[]): ResponseRef[] {
   const seen = new Set<string>();
