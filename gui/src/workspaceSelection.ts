@@ -1,0 +1,92 @@
+import { normalizePath, isPathWithin } from "./path";
+import type { WorkspaceNode } from "./types";
+
+/** One tree row in render order. */
+export interface FlatNode {
+  path: string;
+  name: string;
+  isDir: boolean;
+  depth: number;
+}
+
+/** Depth-first rows, only descending into expanded directories. */
+export function flattenVisible(
+  nodes: WorkspaceNode[],
+  expanded: ReadonlySet<string>,
+): FlatNode[] {
+  const out: FlatNode[] = [];
+  const walk = (list: WorkspaceNode[], depth: number) => {
+    for (const node of list) {
+      out.push({
+        path: node.path,
+        name: node.name,
+        isDir: node.is_dir,
+        depth,
+      });
+      if (node.is_dir && expanded.has(node.path)) {
+        walk(node.children ?? [], depth + 1);
+      }
+    }
+  };
+  walk(nodes, 0);
+  return out;
+}
+
+/** Inclusive visible range between two rows, regardless of direction. */
+export function rangePaths(
+  flat: FlatNode[],
+  anchor: string,
+  target: string,
+): string[] | null {
+  const a = flat.findIndex((node) => node.path === anchor);
+  const b = flat.findIndex((node) => node.path === target);
+  if (a < 0 || b < 0) return null;
+  const [start, end] = a <= b ? [a, b] : [b, a];
+  return flat.slice(start, end + 1).map((node) => node.path);
+}
+
+/**
+ * Deduplicate by normalized path and drop paths covered by another
+ * selected ancestor. Selection order is otherwise preserved.
+ */
+export function topmostPaths(paths: Iterable<string>): string[] {
+  const seen = new Set<string>();
+  const unique: string[] = [];
+  for (const path of paths) {
+    const key = normalizePath(path);
+    if (seen.has(key)) continue;
+    seen.add(key);
+    unique.push(path);
+  }
+  return unique.filter(
+    (path) =>
+      !unique.some(
+        (other) => other !== path && isPathWithin(path, other),
+      ),
+  );
+}
+
+/** Every node in the full tree (collapsed subtrees included), by path. */
+export function indexNodes(
+  nodes: WorkspaceNode[],
+): Map<string, WorkspaceNode> {
+  const map = new Map<string, WorkspaceNode>();
+  const walk = (list: WorkspaceNode[]) => {
+    for (const node of list) {
+      map.set(node.path, node);
+      walk(node.children ?? []);
+    }
+  };
+  walk(nodes);
+  return map;
+}
+
+/** Subset of `paths` that lives under one of the `prefixes`. */
+export function pathsTouchedBy(
+  paths: string[],
+  prefixes: string[],
+): string[] {
+  return paths.filter((path) =>
+    prefixes.some((prefix) => isPathWithin(path, prefix)),
+  );
+}

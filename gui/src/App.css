@@ -1172,6 +1172,90 @@ body.splitting-row * {
   box-shadow: inset 2px 0 0 var(--lamp);
 }
 
+/* Multi-select tint; distinct from the active-tab lamp bar (both show). */
+.tree-row.selected {
+  background: var(--lamp-dim);
+  color: var(--text);
+}
+
+.tree-row.selected:hover {
+  background: color-mix(in srgb, var(--lamp-dim) 70%, var(--raised));
+}
+
+.tree-row.file.active.selected {
+  background: var(--raised-2);
+  box-shadow: inset 2px 0 0 var(--lamp);
+}
+
+.tree-row:focus-visible {
+  outline: 1px solid var(--lamp);
+  outline-offset: -1px;
+}
+
+.tree-content {
+  min-height: 100%;
+}
+
+.workspace-sel-count {
+  margin-right: auto;
+  padding-left: 8px;
+  color: var(--lamp);
+  font-size: 11px;
+  letter-spacing: 0.03em;
+}
+
+/* ---- delete confirmation list ---- */
+.delete-list {
+  max-height: 220px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.delete-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.delete-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delete-note {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.delete-more {
+  color: var(--faint);
+  font-size: 11px;
+  padding-top: 2px;
+}
+
+.delete-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--s4xx);
+  font-size: 12px;
+}
+
+.delete-warning svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
 /* ---- New File dialog: IDEA-style kind rows ---- */
 .newfile-kinds {
   display: flex;

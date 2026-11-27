@@ -5,6 +5,8 @@ import {
   type ReactElement,
 } from "react";
 import { useTranslation } from "react-i18next";
+import { isTauri } from "@tauri-apps/api/core";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
@@ -17,6 +19,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToolStripe } from "./components/ToolStripe";
 import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
+import { bumpDebug } from "./debug";
 import { isMockRequested, mockNotifications, mockState } from "./mock";
 import {
   BOTTOM_DEFAULT,
@@ -161,6 +164,74 @@ function App() {
     } else {
       void useStore.getState().restoreSession();
     }
+  }, []);
+
+  // Live workspace refresh: the Rust watcher emits after tree-shape
+  // changes. Focus/visibility are cheap fallbacks for missed events.
+  useEffect(() => {
+    if (!isTauri() || isMockRequested()) return;
+    let disposed = false;
+    let unlisten: UnlistenFn | undefined;
+    void listen("workspace-changed", () => {
+      bumpDebug("watcherEvents");
+      useStore.getState().scheduleWorkspaceRefresh();
+    })
+      .then((stop) => {
+        if (disposed) stop();
+        else unlisten = stop;
+      })
+      .catch(() => {
+        /* watcher unavailable: the focus fallback still refreshes */
+      });
+    const onFocus = () => useStore.getState().scheduleWorkspaceRefresh();
+    const onVisibility = () => {
+      if (document.visibilityState === "visible") onFocus();
+    };
+    window.addEventListener("focus", onFocus);
+    document.addEventListener("visibilitychange", onVisibility);
+    return () => {
+      disposed = true;
+      unlisten?.();
+      window.removeEventListener("focus", onFocus);
+      document.removeEventListener("visibilitychange", onVisibility);
+    };
+  }, []);
+
+  // Ctrl+Z / Ctrl+Y operate on the workspace deletion stack. Capture
+  // phase so the decision happens before Monaco, but every text input
+  // and the editor keep their own undo. Always ask the backend — its
+  // stack survives a webview reload.
+  useEffect(() => {
+    let busy = false;
+    const onKey = (e: KeyboardEvent) => {
+      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
+      const key = e.key.toLowerCase();
+      const undo = key === "z" && !e.shiftKey;
+      const redo = key === "y" || (key === "z" && e.shiftKey);
+      if (!undo && !redo) return;
+      if (useStore.getState().settingsOpen) return;
+      const target = e.target instanceof Element ? e.target : null;
+      if (
+        target?.closest(
+          ".monaco-editor, input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu']",
+        )
+      ) {
+        return;
+      }
+      e.preventDefault();
+      e.stopPropagation();
+      if (busy) return;
+      busy = true;
+      const store = useStore.getState();
+      void (undo
+        ? store.undoWorkspaceDelete()
+        : store.redoWorkspaceDelete()
+      ).finally(() => {
+        busy = false;
+      });
+    };
+    window.addEventListener("keydown", onKey, true);
+    return () => window.removeEventListener("keydown", onKey, true);
   }, []);
 
   // Alt+1/2/3/4 toggle Workspace/Requests/Exchange/Notifications

@@ -139,6 +139,53 @@ export interface WorkspaceNode {
   children?: WorkspaceNode[];
 }
 
+/* ---- workspace watcher / recycle-bin deletion (mirrors trash_ops.rs) ---- */
+
+export interface WatchFailure {
+  path: string;
+  error: string;
+}
+
+export interface WatchReport {
+  watched: string[];
+  failed: WatchFailure[];
+}
+
+export interface DeletedEntry {
+  path: string;
+  is_dir: boolean;
+  undo_available: boolean;
+}
+
+export interface DeleteFailure {
+  path: string;
+  error: string;
+}
+
+export interface DeleteOutcome {
+  deleted: DeletedEntry[];
+  failed: DeleteFailure[];
+  removed_roots: string[];
+  can_undo: boolean;
+  can_redo: boolean;
+}
+
+export interface UndoOutcome {
+  restored: string[];
+  failed: DeleteFailure[];
+  restored_roots: string[];
+  can_undo: boolean;
+  can_redo: boolean;
+}
+
+export interface RedoOutcome {
+  deleted: DeletedEntry[];
+  failed: DeleteFailure[];
+  removed_roots: string[];
+  can_undo: boolean;
+  can_redo: boolean;
+}
+
 /* ---- settings (mirrors of gui/src-tauri/src/settings.rs) ---- */
 
 /** Visual skin — see `src/skins/` (one file per skin). */

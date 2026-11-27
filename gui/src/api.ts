@@ -2,12 +2,16 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   AppSettings,
   CompletionItem,
+  DeleteOutcome,
   Diagnostic,
   OpenedFile,
   ProbeResult,
+  RedoOutcome,
   RequestSummary,
   RunResult,
+  UndoOutcome,
   VariableDefinition,
+  WatchReport,
   WorkspaceNode,
 } from "./types";
 
@@ -84,6 +88,26 @@ export const api = {
   /** Skipped directory names come from the backend settings store. */
   scanWorkspace(folders: string[]): Promise<WorkspaceNode[]> {
     return invoke<WorkspaceNode[]>("scan_workspace", { folders });
+  },
+
+  /** Rebuild the backend recursive watcher for these roots. */
+  watchWorkspace(folders: string[]): Promise<WatchReport> {
+    return invoke<WatchReport>("watch_workspace", { folders });
+  },
+
+  /** Move paths (files or whole folders) to the system Recycle Bin. */
+  deletePaths(paths: string[], roots: string[]): Promise<DeleteOutcome> {
+    return invoke<DeleteOutcome>("delete_paths", { paths, roots });
+  },
+
+  /** Restore the most recent workspace deletion (session stack). */
+  undoDelete(): Promise<UndoOutcome | null> {
+    return invoke<UndoOutcome | null>("undo_delete");
+  },
+
+  /** Re-delete the most recently undone workspace deletion. */
+  redoDelete(roots: string[]): Promise<RedoOutcome | null> {
+    return invoke<RedoOutcome | null>("redo_delete", { roots });
   },
 
   /** Current `settings.toml` snapshot. */

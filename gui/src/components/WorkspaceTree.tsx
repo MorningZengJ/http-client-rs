@@ -1,5 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
-import { Button, ScrollArea, Text } from "@mantine/core";
+import {
+  useCallback,
+  useEffect,
+  useMemo,
+  useState,
+  type KeyboardEvent as ReactKeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactElement,
+} from "react";
+import { Button, Menu, ScrollArea, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   IconBraces,
@@ -14,11 +22,23 @@ import {
   IconPlus,
   IconRefresh,
   IconSettings,
+  IconTrash,
   IconX,
 } from "@tabler/icons-react";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
+import { isPathWithin } from "../path";
+import {
+  flattenVisible,
+  indexNodes,
+  rangePaths,
+  topmostPaths,
+} from "../workspaceSelection";
 import { NewFileDialog } from "./NewFileDialog";
+import {
+  DeleteConfirmDialog,
+  type DeleteCandidate,
+} from "./DeleteConfirmDialog";
 import type { WorkspaceNode } from "../types";
 
 interface NodeRowProps {
@@ -27,68 +47,172 @@ interface NodeRowProps {
   expanded: Set<string>;
   toggle: (path: string) => void;
   activePath: string | null;
+  selected: Set<string>;
+  onRowClick: (node: WorkspaceNode, event: ReactMouseEvent<HTMLElement>) => void;
+  onRowContextMenu: (node: WorkspaceNode) => void;
+  onRequestDelete: () => void;
 }
 
-function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
+function RowMenu({
+  node,
+  depth,
+  opened,
+  onOpenChange,
+  onRequestDelete,
+  onRemoveRoot,
+  children,
+}: {
+  node: WorkspaceNode;
+  depth: number;
+  opened: boolean;
+  onOpenChange: (open: boolean) => void;
+  onRequestDelete: () => void;
+  onRemoveRoot: (path: string) => void;
+  children: ReactElement;
+}) {
   const { t } = useTranslation();
-  const openPath = useStore((s) => s.openPath);
+  return (
+    <Menu
+      opened={opened}
+      // Controlled: only the context menu opens it — a left click must
+      // keep its selection/open behavior (mirrors HistoryPanel).
+      onChange={(open) => {
+        if (!open) onOpenChange(false);
+      }}
+      position="right-start"
+      shadow="md"
+      classNames={{
+        dropdown: "tool-menu",
+        item: "tool-menu-item",
+        label: "tool-menu-label",
+        divider: "tool-menu-divider",
+      }}
+    >
+      <Menu.Target>{children}</Menu.Target>
+      <Menu.Dropdown>
+        <Menu.Item
+          leftSection={<IconTrash size={14} />}
+          style={{ color: "var(--s4xx)" }}
+          onClick={onRequestDelete}
+        >
+          {t("common.delete")}
+        </Menu.Item>
+        {depth === 0 && node.is_dir && (
+          <Menu.Item
+            leftSection={<IconX size={14} />}
+            onClick={() => onRemoveRoot(node.path)}
+          >
+            {t("workspace.removeRoot")}
+          </Menu.Item>
+        )}
+      </Menu.Dropdown>
+    </Menu>
+  );
+}
+
+function NodeRow({
+  node,
+  depth,
+  expanded,
+  toggle,
+  activePath,
+  selected,
+  onRowClick,
+  onRowContextMenu,
+  onRequestDelete,
+}: NodeRowProps) {
+  const { t } = useTranslation();
   const removeFolder = useStore((s) => s.removeFolder);
   const [newOpen, setNewOpen] = useState(false);
+  const [menuOpen, setMenuOpen] = useState(false);
+  const isSelected = selected.has(node.path);
+
+  const openContextMenu = (event: ReactMouseEvent<HTMLElement>) => {
+    event.preventDefault();
+    event.stopPropagation();
+    // Right-clicking a nested affordance keeps its own behavior.
+    if (
+      (event.target as HTMLElement).closest(
+        ".tree-chevron, .tree-new, .tree-remove",
+      )
+    ) {
+      return;
+    }
+    onRowContextMenu(node);
+    setMenuOpen(true);
+  };
 
   if (node.is_dir) {
     const isOpen = expanded.has(node.path);
     return (
       <>
-        <div
-          className="tree-row dir"
-          style={{ paddingLeft: 8 + depth * 14 }}
-          title={t("workspace.folderHint", { path: node.path })}
+        <RowMenu
+          node={node}
+          depth={depth}
+          opened={menuOpen}
+          onOpenChange={setMenuOpen}
+          onRequestDelete={onRequestDelete}
+          onRemoveRoot={(path) => void removeFolder(path)}
         >
-          <button
-            type="button"
-            className="tree-chevron"
-            onClick={() => toggle(node.path)}
-            aria-label={isOpen ? t("common.collapse") : t("common.expand")}
+          <div
+            className={`tree-row dir${isSelected ? " selected" : ""}`}
+            style={{ paddingLeft: 8 + depth * 14 }}
+            title={t("workspace.folderHint", { path: node.path })}
+            tabIndex={0}
+            data-path={node.path}
+            data-selected={isSelected || undefined}
+            onClick={(event) => onRowClick(node, event)}
+            onContextMenu={openContextMenu}
           >
-            {isOpen ? (
-              <IconChevronDown size={14} />
-            ) : (
-              <IconChevronRight size={14} />
-            )}
-          </button>
-          <span className="tree-folder-icon" aria-hidden="true">
-            {isOpen ? <IconFolderOpen size={14} /> : <IconFolder size={14} />}
-          </span>
-          <span className="tree-name" title={node.path}>
-            {node.name}
-          </span>
-          {/* IDEA-style: hover the folder, click ＋ to create a file in it. */}
-          <button
-            type="button"
-            className="tree-new"
-            title={t("workspace.newFileIn", { name: node.name })}
-            aria-label={t("workspace.newFileIn", { name: node.name })}
-            onClick={(e) => {
-              e.stopPropagation();
-              setNewOpen(true);
-            }}
-          >
-            <IconPlus size={14} />
-          </button>
-          {depth === 0 && (
             <button
               type="button"
-              className="tree-remove"
-              title={t("workspace.removeRoot")}
-              onClick={(e) => {
-                e.stopPropagation();
-                void removeFolder(node.path);
+              className="tree-chevron"
+              onClick={(event) => {
+                event.stopPropagation();
+                toggle(node.path);
+              }}
+              aria-label={isOpen ? t("common.collapse") : t("common.expand")}
+            >
+              {isOpen ? (
+                <IconChevronDown size={14} />
+              ) : (
+                <IconChevronRight size={14} />
+              )}
+            </button>
+            <span className="tree-folder-icon" aria-hidden="true">
+              {isOpen ? <IconFolderOpen size={14} /> : <IconFolder size={14} />}
+            </span>
+            <span className="tree-name" title={node.path}>
+              {node.name}
+            </span>
+            {/* IDEA-style: hover the folder, click ＋ to create a file in it. */}
+            <button
+              type="button"
+              className="tree-new"
+              title={t("workspace.newFileIn", { name: node.name })}
+              aria-label={t("workspace.newFileIn", { name: node.name })}
+              onClick={(event) => {
+                event.stopPropagation();
+                setNewOpen(true);
               }}
             >
-              <IconX size={14} />
+              <IconPlus size={14} />
             </button>
-          )}
-        </div>
+            {depth === 0 && (
+              <button
+                type="button"
+                className="tree-remove"
+                title={t("workspace.removeRoot")}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  void removeFolder(node.path);
+                }}
+              >
+                <IconX size={14} />
+              </button>
+            )}
+          </div>
+        </RowMenu>
         <NewFileDialog
           dir={node.path}
           dirName={node.name}
@@ -105,6 +229,10 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
               expanded={expanded}
               toggle={toggle}
               activePath={activePath}
+              selected={selected}
+              onRowClick={onRowClick}
+              onRowContextMenu={onRowContextMenu}
+              onRequestDelete={onRequestDelete}
             />
           ))}
       </>
@@ -119,31 +247,45 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
       lower,
     );
   const isActive = activePath === node.path;
+
   return (
-    <button
-      type="button"
-      className={`tree-row file ${isActive ? "active" : ""}`}
-      style={{ paddingLeft: 8 + depth * 14 + 20 }}
-      onClick={() => void openPath(node.path)}
-      title={node.path}
-      data-path={node.path}
+    <RowMenu
+      node={node}
+      depth={depth}
+      opened={menuOpen}
+      onOpenChange={setMenuOpen}
+      onRequestDelete={onRequestDelete}
+      onRemoveRoot={(path) => void removeFolder(path)}
     >
-      <span
-        className={`tree-file-icon ${
-          isJson ? "f-json" : isHttp ? "f-http" : isCode ? "f-code" : "f-other"
+      <button
+        type="button"
+        className={`tree-row file${isActive ? " active" : ""}${
+          isSelected ? " selected" : ""
         }`}
-        aria-hidden="true"
+        style={{ paddingLeft: 8 + depth * 14 + 20 }}
+        onClick={(event) => onRowClick(node, event)}
+        onContextMenu={openContextMenu}
+        title={node.path}
+        data-path={node.path}
+        data-selected={isSelected || undefined}
       >
-        {isJson ? (
-          <IconBraces size={14} />
-        ) : isCode ? (
-          <IconFileCode size={14} />
-        ) : (
-          <IconFileText size={14} />
-        )}
-      </span>
-      <span className="tree-name">{node.name}</span>
-    </button>
+        <span
+          className={`tree-file-icon ${
+            isJson ? "f-json" : isHttp ? "f-http" : isCode ? "f-code" : "f-other"
+          }`}
+          aria-hidden="true"
+        >
+          {isJson ? (
+            <IconBraces size={14} />
+          ) : isCode ? (
+            <IconFileCode size={14} />
+          ) : (
+            <IconFileText size={14} />
+          )}
+        </span>
+        <span className="tree-name">{node.name}</span>
+      </button>
+    </RowMenu>
   );
 }
 
@@ -152,9 +294,12 @@ export function WorkspaceTree() {
   const roots = useStore((s) => s.workspaceRoots);
   const workspace = useStore((s) => s.workspace);
   const activePath = useStore((s) => s.activePath);
+  const tabs = useStore((s) => s.tabs);
   const addFolder = useStore((s) => s.addFolder);
   const openFilePicker = useStore((s) => s.openFilePicker);
   const rescan = useStore((s) => s.rescanWorkspace);
+  const openPath = useStore((s) => s.openPath);
+  const deleteWorkspacePaths = useStore((s) => s.deleteWorkspacePaths);
 
   // Expansion lives in the layout store so moving the window between
   // edges (remount) doesn't collapse the tree.
@@ -208,15 +353,211 @@ export function WorkspaceTree() {
     return () => cancelAnimationFrame(frame);
   }, [activePath, workspace]);
 
-  const toggle = toggleTreeExpanded;
+  const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
+  const flat = useMemo(
+    () => flattenVisible(workspace, expanded),
+    [workspace, expanded],
+  );
+  const flatIndex = useMemo(
+    () => new Map(flat.map((node, index) => [node.path, index])),
+    [flat],
+  );
 
+  const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [anchor, setAnchor] = useState<string | null>(null);
+  const [confirm, setConfirm] = useState<{ items: DeleteCandidate[] } | null>(
+    null,
+  );
+  const [busy, setBusy] = useState(false);
+  const [deleteError, setDeleteError] = useState<string | null>(null);
+
+  // Drop selections whose paths vanished from the full tree (a folder
+  // that became empty is pruned by the scan); collapsed-but-existing
+  // rows stay selected.
+  useEffect(() => {
+    setSelected((previous) => {
+      let changed = false;
+      const next = new Set<string>();
+      for (const path of previous) {
+        if (allNodes.has(path)) next.add(path);
+        else changed = true;
+      }
+      return changed ? next : previous;
+    });
+    setAnchor((previous) =>
+      previous && !allNodes.has(previous) ? null : previous,
+    );
+  }, [allNodes]);
+
+  // A root change means a different tree: selection is no longer meaningful.
+  useEffect(() => {
+    setSelected(new Set());
+    setAnchor(null);
+  }, [roots]);
+
+  const requestDelete = useCallback(() => {
+    if (selected.size === 0) return;
+    const items: DeleteCandidate[] = [];
+    for (const path of topmostPaths(selected)) {
+      const node = allNodes.get(path);
+      if (node) {
+        items.push({ path: node.path, name: node.name, isDir: node.is_dir });
+      }
+    }
+    if (items.length === 0) return;
+    items.sort(
+      (a, b) => (flatIndex.get(a.path) ?? 0) - (flatIndex.get(b.path) ?? 0),
+    );
+    setDeleteError(null);
+    setConfirm({ items });
+  }, [allNodes, flatIndex, selected]);
+
+  const deleteCount = useMemo(
+    () => topmostPaths(selected).length,
+    [selected],
+  );
+
+  const handleRowClick = useCallback(
+    (node: WorkspaceNode, event: ReactMouseEvent<HTMLElement>) => {
+      if (node.is_dir) (event.currentTarget as HTMLElement).focus();
+      const modified = event.ctrlKey || event.metaKey;
+      const shifted = event.shiftKey;
+
+      if (shifted && anchor) {
+        const range = rangePaths(flat, anchor, node.path);
+        if (range) {
+          setSelected((previous) =>
+            modified ? new Set([...previous, ...range]) : new Set(range),
+          );
+          return;
+        }
+      }
+
+      if (modified) {
+        setSelected((previous) => {
+          const next = new Set(previous);
+          if (next.has(node.path)) next.delete(node.path);
+          else next.add(node.path);
+          return next;
+        });
+        setAnchor(node.path);
+        return;
+      }
+
+      setSelected(new Set([node.path]));
+      setAnchor(node.path);
+      if (!node.is_dir) void openPath(node.path);
+    },
+    [anchor, flat, openPath],
+  );
+
+  const handleRowContextMenu = useCallback((node: WorkspaceNode) => {
+    setSelected((previous) =>
+      previous.has(node.path) ? previous : new Set([node.path]),
+    );
+    setAnchor(node.path);
+  }, []);
+
+  const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
+    const target = event.target as HTMLElement | null;
+    if (
+      target?.closest("input, textarea, select, [contenteditable='true']")
+    ) {
+      return;
+    }
+    if (event.key === "Escape") {
+      if (confirm) return;
+      setSelected(new Set());
+      setAnchor(null);
+      return;
+    }
+    if (
+      event.key === "Delete" &&
+      !event.repeat &&
+      !confirm &&
+      deleteCount > 0
+    ) {
+      event.preventDefault();
+      requestDelete();
+    }
+  };
+
+  const affectedTabs = useMemo(() => {
+    if (!confirm) return [];
+    const prefixes = confirm.items.map((item) => item.path);
+    return tabs
+      .filter((tab) =>
+        prefixes.some((prefix) => isPathWithin(tab.path, prefix)),
+      )
+      .map((tab) => ({ name: tab.fileName, dirty: tab.dirty }));
+  }, [confirm, tabs]);
+
+  const cancelDelete = useCallback(() => {
+    if (busy) return;
+    setConfirm(null);
+    setDeleteError(null);
+  }, [busy]);
+
+  const confirmDelete = useCallback(async () => {
+    if (!confirm || busy) return;
+    setBusy(true);
+    setDeleteError(null);
+    try {
+      const outcome = await deleteWorkspacePaths(
+        confirm.items.map((item) => item.path),
+      );
+      const failed = new Set(outcome.failed.map((failure) => failure.path));
+      // Keep failed paths selected for an immediate retry.
+      setSelected((previous) =>
+        new Set([...previous].filter((path) => failed.has(path))),
+      );
+      setAnchor((previous) =>
+        previous && failed.has(previous) ? previous : null,
+      );
+      if (outcome.deleted.length === 0 && outcome.failed.length > 0) {
+        setDeleteError(
+          outcome.failed
+            .map((failure) =>
+              t("workspace.deleteFailedDetail", {
+                path: failure.path,
+                error: failure.error,
+              }),
+            )
+            .join("\n"),
+        );
+        return;
+      }
+      setConfirm(null);
+    } catch (error) {
+      setDeleteError(String(error));
+    } finally {
+      setBusy(false);
+    }
+  }, [busy, confirm, deleteWorkspacePaths, t]);
+
+  const toggle = toggleTreeExpanded;
   const hasRoots = roots.length > 0;
   const fileCount = useMemo(() => countFiles(workspace), [workspace]);
 
   return (
-    <section className="workspace-panel">
+    <section className="workspace-panel" onKeyDown={handlePanelKeyDown}>
       <div className="panel-label-row">
+        {deleteCount > 0 && (
+          <span className="workspace-sel-count">
+            {t("workspace.selectionCount", { count: deleteCount })}
+          </span>
+        )}
         <div className="panel-actions">
+          {deleteCount > 0 && (
+            <button
+              type="button"
+              className="panel-btn"
+              title={t("workspace.deleteSelected", { count: deleteCount })}
+              onClick={requestDelete}
+            >
+              <IconTrash size={16} />
+            </button>
+          )}
           <button
             type="button"
             className="panel-btn"
@@ -264,23 +605,47 @@ export function WorkspaceTree() {
         </div>
       ) : (
         <ScrollArea.Autosize className="tree-scroll" mah="100%" offsetScrollbars>
-          {workspace.map((node) => (
-            <NodeRow
-              key={node.path}
-              node={node}
-              depth={0}
-              expanded={expanded}
-              toggle={toggle}
-              activePath={activePath}
-            />
-          ))}
-          {fileCount === 0 && (
-            <Text size="xs" c="dimmed" p="sm">
-              {t("workspace.noFiles")}
-            </Text>
-          )}
+          <div
+            className="tree-content"
+            onClick={(event) => {
+              if (event.target === event.currentTarget) {
+                setSelected(new Set());
+                setAnchor(null);
+              }
+            }}
+          >
+            {workspace.map((node) => (
+              <NodeRow
+                key={node.path}
+                node={node}
+                depth={0}
+                expanded={expanded}
+                toggle={toggle}
+                activePath={activePath}
+                selected={selected}
+                onRowClick={handleRowClick}
+                onRowContextMenu={handleRowContextMenu}
+                onRequestDelete={requestDelete}
+              />
+            ))}
+            {fileCount === 0 && (
+              <Text size="xs" c="dimmed" p="sm">
+                {t("workspace.noFiles")}
+              </Text>
+            )}
+          </div>
         </ScrollArea.Autosize>
       )}
+
+      <DeleteConfirmDialog
+        opened={confirm !== null}
+        items={confirm?.items ?? []}
+        affectedTabs={affectedTabs}
+        busy={busy}
+        error={deleteError}
+        onCancel={cancelDelete}
+        onConfirm={() => void confirmDelete()}
+      />
     </section>
   );
 }

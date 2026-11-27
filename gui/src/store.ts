@@ -1,6 +1,8 @@
 import { create } from "zustand";
+import { isTauri } from "@tauri-apps/api/core";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
+import { bumpDebug } from "./debug";
 import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
 import { monaco } from "./editor/setup";
 import {
@@ -10,16 +12,20 @@ import {
 } from "./editor/fileLanguage";
 import { sanitizeHistory, upsertHistory } from "./history";
 import { notify } from "./notifications";
-import { basename } from "./path";
+import { basename, isPathWithin, normalizePath, samePath } from "./path";
 import { collectResponseRefs, insertResponseRefs } from "./responseRefs";
 import { applySkin } from "./skins";
+import { pathsTouchedBy, topmostPaths } from "./workspaceSelection";
 import type {
   AppSettings,
+  DeleteOutcome,
   Diagnostic,
   HistoryEntry,
+  RedoOutcome,
   RequestSummary,
   RunResult,
   SkinKind,
+  UndoOutcome,
   WorkspaceNode,
 } from "./types";
 
@@ -179,6 +185,14 @@ export interface AppState {
   addFolder: () => Promise<void>;
   removeFolder: (path: string) => Promise<void>;
   rescanWorkspace: () => Promise<void>;
+  /** Debounced silent rescan used by the watcher/focus fallback. */
+  scheduleWorkspaceRefresh: () => void;
+  /** Move the given files/folders to the system Recycle Bin. */
+  deleteWorkspacePaths: (paths: string[]) => Promise<DeleteOutcome>;
+  /** Restore the last workspace deletion; null when nothing to undo. */
+  undoWorkspaceDelete: () => Promise<UndoOutcome | null>;
+  /** Re-delete the most recently undone workspace deletion. */
+  redoWorkspaceDelete: () => Promise<RedoOutcome | null>;
   setContent: (content: string) => void;
   selectRequest: (index: number) => void;
   /** Show one history entry in the Request/Response panels. */
@@ -212,6 +226,47 @@ const openingPaths = new Set<string>();
 /** Tabs with unsaved edits waiting for the auto-save flush. */
 const pendingAutoSave = new Set<string>();
 let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
+
+/** Single-flight guard for workspace scans: overlapping scans collapse. */
+let scanSeq = 0;
+let scanBusy = false;
+let scanQueued: { silent: boolean } | null = null;
+/** Debounce handle for watcher/focus-driven silent rescans. */
+let workspaceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
+/** Serialized watcher rebuilds (last roots win, in call order). */
+let watchChain: Promise<void> = Promise.resolve();
+let watchWarned = false;
+/** Auto-saves currently in flight, per path (deletion awaits them). */
+const inFlightSaves = new Map<string, Promise<boolean>>();
+/** Paths whose auto-save must not run while a deletion is in flight. */
+let autoSaveBlocked: string[] = [];
+/** Deleted paths that an in-flight `openPath` must not resurrect. */
+const recentlyDeleted = new Map<string, number>();
+/** Paths restored by the last undo (redo dirty-tab guard). */
+let lastUndoRestored: string[] = [];
+const RECENTLY_DELETED_MS = 10_000;
+
+function isAutoSaveBlocked(path: string): boolean {
+  return autoSaveBlocked.some((blocked) => isPathWithin(path, blocked));
+}
+
+function markRecentlyDeleted(paths: string[]): void {
+  const until = Date.now() + RECENTLY_DELETED_MS;
+  for (const path of paths) recentlyDeleted.set(normalizePath(path), until);
+}
+
+function clearRecentlyDeleted(paths: string[]): void {
+  for (const path of paths) recentlyDeleted.delete(normalizePath(path));
+}
+
+function isRecentlyDeleted(path: string): boolean {
+  const key = normalizePath(path);
+  const until = recentlyDeleted.get(key);
+  if (until === undefined) return false;
+  if (Date.now() <= until) return true;
+  recentlyDeleted.delete(key);
+  return false;
+}
 
 /** Fallback auto-save delay until `settings.toml` has been loaded. */
 const AUTO_SAVE_DELAY_MS = 800;
@@ -380,6 +435,7 @@ export const useStore = create<AppState>((set, get) => {
    *  the buffer is written shortly after typing pauses; Ctrl+S flushes
    *  immediately via `saveTab`). */
   function scheduleAutoSave(path: string): void {
+    if (isAutoSaveBlocked(path)) return;
     pendingAutoSave.add(path);
     if (autoSaveTimer) return;
     autoSaveTimer = setTimeout(() => {
@@ -453,7 +509,18 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
-  async function saveTab(path: string): Promise<boolean> {
+  /** Track the newest in-flight write per path so deletion can wait for
+   *  it before moving the file to the Recycle Bin. */
+  function saveTab(path: string): Promise<boolean> {
+    if (isAutoSaveBlocked(path)) return Promise.resolve(false);
+    const pending = saveTabInner(path);
+    inFlightSaves.set(path, pending);
+    return pending.finally(() => {
+      if (inFlightSaves.get(path) === pending) inFlightSaves.delete(path);
+    });
+  }
+
+  async function saveTabInner(path: string): Promise<boolean> {
     cancelAutoSave(path);
     const tab = tabByPath(path);
     if (!tab) return false;
@@ -471,6 +538,14 @@ export const useStore = create<AppState>((set, get) => {
       });
       return false;
     }
+  }
+
+  /** Wait for any write already running under `prefixes`. */
+  async function awaitAffectedSaves(prefixes: string[]): Promise<void> {
+    const pending = [...inFlightSaves.entries()]
+      .filter(([path]) => pathsTouchedBy([path], prefixes).length > 0)
+      .map(([, promise]) => promise);
+    if (pending.length > 0) await Promise.allSettled(pending);
   }
 
   /** Monotonic id for `pendingFold` requests (see AppState). */
@@ -588,21 +663,176 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
-  async function rescan(): Promise<void> {
-    const roots = get().workspaceRoots;
-    if (roots.length === 0) {
-      set({ workspace: [] });
+  /**
+   * Single-flight full tree scan. A scan requested while another is
+   * running is coalesced into one rerun with the latest roots; results
+   * whose root snapshot or sequence is stale are discarded.
+   */
+  async function rescan(options: { silent?: boolean } = {}): Promise<void> {
+    if (scanBusy) {
+      scanQueued = {
+        silent: (scanQueued?.silent ?? true) && (options.silent ?? false),
+      };
       return;
     }
+    scanBusy = true;
+    let next: { silent: boolean } | null = { silent: options.silent ?? false };
     try {
-      const workspace = await api.scanWorkspace(roots);
-      set({ workspace });
-    } catch (error) {
+      while (next) {
+        const { silent } = next;
+        next = null;
+        const seq = ++scanSeq;
+        const roots = get().workspaceRoots;
+        if (roots.length === 0) {
+          set({ workspace: [] });
+        } else {
+          try {
+            bumpDebug("scans");
+            const workspace = await api.scanWorkspace(roots);
+            if (seq === scanSeq && get().workspaceRoots === roots) {
+              set({ workspace });
+            }
+          } catch (error) {
+            if (seq === scanSeq) {
+              if (silent) {
+                console.warn("workspace scan failed", error);
+              } else {
+                notify({
+                  level: "error",
+                  title: i18n.t("store.scanFailedTitle"),
+                  detail: String(error),
+                  source: i18n.t("source.scan"),
+                });
+              }
+            }
+          }
+        }
+        if (scanQueued) {
+          next = scanQueued;
+          scanQueued = null;
+        }
+      }
+    } finally {
+      scanBusy = false;
+    }
+  }
+
+  function warnWatcherFailure(
+    failures: { path: string; error: string }[],
+  ): void {
+    if (watchWarned) return;
+    watchWarned = true;
+    const first = failures[0];
+    notify({
+      level: "warning",
+      title: i18n.t("workspace.watcherUnavailableTitle"),
+      detail: first
+        ? i18n.t("workspace.watcherUnavailableDetail", {
+            path: first.path || "workspace",
+            error: first.error,
+          })
+        : i18n.t("workspace.watcherUnavailableFallback"),
+      source: i18n.t("source.workspace"),
+    });
+  }
+
+  /** Rebuild the backend watcher, serialized so last-roots-wins holds. */
+  function syncWorkspaceWatcher(): void {
+    if (!isTauri()) return;
+    const roots = [...get().workspaceRoots];
+    watchChain = watchChain
+      .then(() => api.watchWorkspace(roots))
+      .then((report) => {
+        if (report.failed.length > 0) warnWatcherFailure(report.failed);
+      })
+      .catch((error) => {
+        warnWatcherFailure([{ path: "", error: String(error) }]);
+      });
+  }
+
+  /** Persist + publish roots and keep the watcher in sync. */
+  function applyRoots(next: string[]): void {
+    const deduped: string[] = [];
+    for (const root of next) {
+      if (!deduped.some((existing) => samePath(existing, root))) {
+        deduped.push(root);
+      }
+    }
+    localStorage.setItem(LS_ROOTS, JSON.stringify(deduped));
+    set({ workspaceRoots: deduped });
+    syncWorkspaceWatcher();
+  }
+
+  /** Coalesce watcher/focus events into one silent rescan. */
+  function scheduleWorkspaceRefresh(): void {
+    if (workspaceRefreshTimer) return;
+    workspaceRefreshTimer = setTimeout(() => {
+      workspaceRefreshTimer = null;
+      void rescan({ silent: true });
+    }, 200);
+  }
+
+  /**
+   * Drop every tab under `prefixes` without prompting. The delete
+   * confirmation already warned about unsaved edits.
+   */
+  function forceCloseTabsUnder(prefixes: string[]): void {
+    if (prefixes.length === 0) return;
+    const affected = (path: string) =>
+      prefixes.some((prefix) => isPathWithin(path, prefix));
+    const oldTabs = get().tabs;
+    const remaining = oldTabs.filter((tab) => !affected(tab.path));
+    if (remaining.length === oldTabs.length) return;
+
+    for (const tab of oldTabs) {
+      if (!affected(tab.path)) continue;
+      cancelAutoSave(tab.path);
+      pendingAutoSave.delete(tab.path);
+      pendingRefresh.delete(tab.path);
+      rememberActiveEnv(tab.path, null);
+    }
+
+    const reveal = get().pendingReveal;
+    const fold = get().pendingFold;
+    let activePath = get().activePath;
+    if (activePath && affected(activePath)) {
+      const closedIndex = oldTabs.findIndex((tab) => tab.path === activePath);
+      activePath =
+        remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
+    }
+    set({
+      tabs: remaining,
+      activePath,
+      pendingReveal: reveal && affected(reveal.path) ? null : reveal,
+      pendingFold: fold && affected(fold.path) ? null : fold,
+    });
+    persistTabs();
+  }
+
+  function notifyDeletion(outcome: DeleteOutcome): void {
+    const count = outcome.deleted.length;
+    if (count > 0) {
+      const undoable = outcome.deleted.every((entry) => entry.undo_available);
       notify({
-        level: "error",
-        title: i18n.t("store.scanFailedTitle"),
-        detail: String(error),
-        source: i18n.t("source.scan"),
+        level: "success",
+        title: i18n.t("workspace.movedToTrash", { count }),
+        detail: undoable
+          ? i18n.t("workspace.undoHint")
+          : i18n.t("workspace.undoUnavailable"),
+        source: i18n.t("source.workspace"),
+      });
+    }
+    if (outcome.failed.length > 0) {
+      notify({
+        level: "warning",
+        title: i18n.t("workspace.couldNotDelete", {
+          count: outcome.failed.length,
+        }),
+        detail: i18n.t("workspace.deleteFailedDetail", {
+          path: outcome.failed[0].path,
+          error: outcome.failed[0].error,
+        }),
+        source: i18n.t("source.workspace"),
       });
     }
   }
@@ -691,11 +921,10 @@ export const useStore = create<AppState>((set, get) => {
         if (rawRoots) {
           const roots: unknown = JSON.parse(rawRoots);
           if (Array.isArray(roots)) {
-            set({
-              workspaceRoots: roots.filter(
-                (r): r is string => typeof r === "string",
-              ),
-            });
+            const cleanRoots = roots.filter(
+              (r): r is string => typeof r === "string",
+            );
+            applyRoots(cleanRoots);
             await rescan();
           }
         }
@@ -751,6 +980,9 @@ export const useStore = create<AppState>((set, get) => {
       openingPaths.add(path);
       try {
         const opened = await api.openFile(path);
+        // The file was moved to the Recycle Bin while the read was in
+        // flight — do not resurrect it as a tab.
+        if (isRecentlyDeleted(opened.path)) return;
         // A previously closed tab may have left a stale Monaco model
         // (discarded edits, on-disk changes) — drop it so the fresh
         // buffer from disk wins and undo cannot resurrect old content.
@@ -942,10 +1174,8 @@ export const useStore = create<AppState>((set, get) => {
         });
         if (typeof selected !== "string") return;
         const roots = get().workspaceRoots;
-        if (roots.includes(selected)) return;
-        const next = [...roots, selected];
-        localStorage.setItem(LS_ROOTS, JSON.stringify(next));
-        set({ workspaceRoots: next });
+        if (roots.some((root) => samePath(root, selected))) return;
+        applyRoots([...roots, selected]);
         await rescan();
       } catch (error) {
         notify({
@@ -958,13 +1188,215 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async removeFolder(path) {
-      const next = get().workspaceRoots.filter((root) => root !== path);
-      localStorage.setItem(LS_ROOTS, JSON.stringify(next));
-      set({ workspaceRoots: next });
+      const next = get().workspaceRoots.filter((root) => !samePath(root, path));
+      applyRoots(next);
       await rescan();
     },
 
     rescanWorkspace: rescan,
+
+    scheduleWorkspaceRefresh,
+
+    async deleteWorkspacePaths(rawPaths) {
+      const paths = topmostPaths(rawPaths);
+      if (paths.length === 0) {
+        throw new Error(i18n.t("workspace.nothingToDelete"));
+      }
+      const roots = [...get().workspaceRoots];
+      const affectedTabs = get().tabs.filter(
+        (tab) => pathsTouchedBy([tab.path], paths).length > 0,
+      );
+      const previousBlocked = autoSaveBlocked;
+      // Bar both scheduled and already-running autosaves until the
+      // trash operation finishes: save_file creates missing files.
+      autoSaveBlocked = [...previousBlocked, ...paths];
+      // Close the in-flight `openPath` window before the IPC round-trip;
+      // failed paths are released again below.
+      markRecentlyDeleted(paths);
+      for (const tab of affectedTabs) cancelAutoSave(tab.path);
+      try {
+        await awaitAffectedSaves(paths);
+        const outcome = await api.deletePaths(paths, roots);
+        const deletedPaths = outcome.deleted.map((entry) => entry.path);
+        const deletedSet = new Set(deletedPaths);
+        clearRecentlyDeleted(paths.filter((path) => !deletedSet.has(path)));
+        if (deletedPaths.length > 0) {
+          forceCloseTabsUnder(deletedPaths);
+          const remainingRoots = get().workspaceRoots.filter(
+            (root) =>
+              !outcome.removed_roots.some((removed) =>
+                samePath(root, removed),
+              ),
+          );
+          if (remainingRoots.length !== get().workspaceRoots.length) {
+            applyRoots(remainingRoots);
+          }
+          lastUndoRestored = [];
+          await rescan({ silent: true });
+          notifyDeletion(outcome);
+        } else if (outcome.failed.length > 0) {
+          notify({
+            level: "error",
+            title: i18n.t("workspace.deleteFailedTitle"),
+            detail: i18n.t("workspace.deleteFailedDetail", {
+              path: outcome.failed[0].path,
+              error: outcome.failed[0].error,
+            }),
+            source: i18n.t("source.workspace"),
+          });
+        }
+        return outcome;
+      } catch (error) {
+        clearRecentlyDeleted(paths);
+        throw error;
+      } finally {
+        autoSaveBlocked = previousBlocked;
+        for (const tab of get().tabs) {
+          if (
+            tab.dirty &&
+            pathsTouchedBy([tab.path], paths).length > 0 &&
+            !isAutoSaveBlocked(tab.path)
+          ) {
+            scheduleAutoSave(tab.path);
+          }
+        }
+      }
+    },
+
+    async undoWorkspaceDelete() {
+      try {
+        const outcome = await api.undoDelete();
+        if (!outcome) return null;
+        clearRecentlyDeleted(outcome.restored);
+        if (outcome.restored_roots.length > 0) {
+          const roots = [...get().workspaceRoots];
+          for (const root of outcome.restored_roots) {
+            if (!roots.some((existing) => samePath(existing, root))) {
+              roots.push(root);
+            }
+          }
+          applyRoots(roots);
+        }
+        lastUndoRestored = outcome.restored;
+        await rescan({ silent: true });
+        const count = outcome.restored.length;
+        if (count > 0) {
+          notify({
+            level: "success",
+            title: i18n.t("workspace.restored", { count }),
+            detail: i18n.t("workspace.redoHint"),
+            source: i18n.t("source.workspace"),
+          });
+        }
+        if (outcome.failed.length > 0) {
+          notify({
+            level: "warning",
+            title: i18n.t("workspace.couldNotRestore", {
+              count: outcome.failed.length,
+            }),
+            detail: i18n.t("workspace.deleteFailedDetail", {
+              path: outcome.failed[0].path,
+              error: outcome.failed[0].error,
+            }),
+            source: i18n.t("source.workspace"),
+          });
+        }
+        return outcome;
+      } catch (error) {
+        notify({
+          level: "error",
+          title: i18n.t("workspace.undoFailedTitle"),
+          detail: String(error),
+          source: i18n.t("source.workspace"),
+        });
+        return null;
+      }
+    },
+
+    async redoWorkspaceDelete() {
+      const prefixes = [...lastUndoRestored];
+      const dirty = get().tabs.filter(
+        (tab) =>
+          tab.dirty && pathsTouchedBy([tab.path], prefixes).length > 0,
+      );
+      if (dirty.length > 0) {
+        // Re-tashing now would silently drop edits made after the undo.
+        notify({
+          level: "warning",
+          title: i18n.t("workspace.redoCanceledTitle"),
+          detail: i18n.t("workspace.redoCanceledDetail", {
+            name: dirty[0].fileName,
+          }),
+          source: i18n.t("source.workspace"),
+        });
+        return null;
+      }
+      const previousBlocked = autoSaveBlocked;
+      autoSaveBlocked = [...previousBlocked, ...prefixes];
+      markRecentlyDeleted(prefixes);
+      for (const tab of get().tabs) {
+        if (pathsTouchedBy([tab.path], prefixes).length > 0) {
+          cancelAutoSave(tab.path);
+        }
+      }
+      try {
+        await awaitAffectedSaves(prefixes);
+        const outcome = await api.redoDelete(get().workspaceRoots);
+        if (!outcome) {
+          clearRecentlyDeleted(prefixes);
+          return null;
+        }
+        const deletedPaths = outcome.deleted.map((entry) => entry.path);
+        const deletedSet = new Set(deletedPaths);
+        clearRecentlyDeleted(prefixes.filter((path) => !deletedSet.has(path)));
+        if (deletedPaths.length > 0) {
+          forceCloseTabsUnder(deletedPaths);
+          const remainingRoots = get().workspaceRoots.filter(
+            (root) =>
+              !outcome.removed_roots.some((removed) =>
+                samePath(root, removed),
+              ),
+          );
+          if (remainingRoots.length !== get().workspaceRoots.length) {
+            applyRoots(remainingRoots);
+          }
+          lastUndoRestored = [];
+          await rescan({ silent: true });
+          notifyDeletion(outcome);
+        } else if (outcome.failed.length > 0) {
+          notify({
+            level: "error",
+            title: i18n.t("workspace.redoFailedTitle"),
+            detail: i18n.t("workspace.deleteFailedDetail", {
+              path: outcome.failed[0].path,
+              error: outcome.failed[0].error,
+            }),
+            source: i18n.t("source.workspace"),
+          });
+        }
+        return outcome;
+      } catch (error) {
+        clearRecentlyDeleted(prefixes);
+        notify({
+          level: "error",
+          title: i18n.t("workspace.redoFailedTitle"),
+          detail: String(error),
+          source: i18n.t("source.workspace"),
+        });
+        return null;
+      } finally {
+        autoSaveBlocked = previousBlocked;
+        for (const tab of get().tabs) {
+          if (
+            tab.dirty &&
+            pathsTouchedBy([tab.path], prefixes).length > 0 &&
+            !isAutoSaveBlocked(tab.path)
+          ) {
+            scheduleAutoSave(tab.path);
+          }
+        }
+      }
+    },
 
     setContent(content) {
       const path = get().activePath;

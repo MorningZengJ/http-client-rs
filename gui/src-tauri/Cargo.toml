@@ -25,4 +25,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 tokio = { workspace = true }
 toml = "0.9"
+trash = "5.2"
+# Official debounced watcher companion; re-exports the matching notify.
+notify-debouncer-full = "0.8"
 sys-locale = "0.3"

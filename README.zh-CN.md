@@ -38,7 +38,10 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 - **工作区**：左侧可挂载多个目录（Zed 式树），展示 `.http` / `.rest`、环境配置
   JSON、目录拦截器 `*.interceptor.js|ts`，以及常见代码/文档文件（js/ts/html/css/
   xml/md/json 等，可格式化）；忽略目录等扫描配置由 **GUI 设置页**提供
-  （存 `settings.toml`，后端零硬编码）
+  （存 `settings.toml`，后端零硬编码）；支持 **多选**——Ctrl/Cmd+点击切换、
+  Shift+点击按可见顺序选区间，Delete/工具栏/右键删除前弹框二次确认，删除项进
+  系统回收站（文件夹递归、挂载根删除后卸载）；`Ctrl+Z` 撤销、`Ctrl+Y` 重做；
+  Rust 文件监听所有挂载目录，外部新增/删除/重命名实时刷新，编辑器自动保存不触发重扫
 - **标签页**：编辑器顶部 IDEA 式标签条——点击切换、× 关闭（关闭未保存标签时弹
   Save / Discard / Cancel，Save 为保存并关闭）、中键关闭；
   每个标签独立缓冲/撤销历史，切换零成本；挂载目录与打开的标签持久化，重启恢复

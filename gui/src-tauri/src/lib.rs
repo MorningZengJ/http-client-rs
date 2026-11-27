@@ -1,5 +1,8 @@
 mod commands;
+mod path_util;
 mod settings;
+mod trash_ops;
+mod watcher;
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
@@ -7,6 +10,8 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())
+        .manage(watcher::WorkspaceWatchState::default())
+        .manage(trash_ops::DeleteStacks::default())
         .setup(|app| {
             use tauri::Manager;
             // `<app_config_dir>/settings.toml` — the single source of
@@ -35,6 +40,10 @@ pub fn run() {
             commands::effective_proxy,
             commands::load_history,
             commands::save_history,
+            watcher::watch_workspace,
+            trash_ops::delete_paths,
+            trash_ops::undo_delete,
+            trash_ops::redo_delete,
         ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
