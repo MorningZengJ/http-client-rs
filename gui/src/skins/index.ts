@@ -16,36 +16,39 @@ import "./console.css";
 import "./rack.css";
 import "./ide.css";
 
+export type SkinNameKey = `skins.${SkinKind}.name`;
+export type SkinDescKey = `skins.${SkinKind}.desc`;
+
 export interface SkinMeta {
   id: SkinKind;
-  /** Chinese display name. */
-  name: string;
+  /** Translation key for the display name. */
+  nameKey: SkinNameKey;
   /** Mono slug shown in the preview card. */
   slug: string;
-  /** One-line temperament description. */
-  desc: string;
+  /** Translation key for the one-line temperament description. */
+  descKey: SkinDescKey;
 }
 
-export const SKINS: SkinMeta[] = [
+export const SKINS = [
   {
     id: "console",
-    name: "控制台",
+    nameKey: "skins.console.name",
     slug: "CONSOLE",
-    desc: "墨蓝黑底，指示灯琥珀——现在的样子",
+    descKey: "skins.console.desc",
   },
   {
     id: "rack",
-    name: "机架",
+    nameKey: "skins.rack.name",
     slug: "RACK",
-    desc: "钣金浮雕与 LED，触感优先",
+    descKey: "skins.rack.desc",
   },
   {
     id: "ide",
-    name: "精密 IDE",
+    nameKey: "skins.ide.name",
     slug: "IDE",
-    desc: "钢蓝、全平、高密度",
+    descKey: "skins.ide.desc",
   },
-];
+] as const satisfies readonly SkinMeta[];
 
 const LS_SKIN = "httpc.skin";
 

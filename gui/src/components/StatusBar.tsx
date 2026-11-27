@@ -1,5 +1,6 @@
 import { useEffect, useState } from "react";
 import { Select } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import {
   IconChevronDown,
   IconCircleFilled,
@@ -31,6 +32,7 @@ function prettyProxy(url: string): string {
  * fast) · settings gear.
  */
 export function StatusBar() {
+  const { t } = useTranslation();
   const tab = useStore(activeTab);
   const running = useStore((s) => s.running);
   // Error lamp = an error banner is still shown or queued; closing all
@@ -79,12 +81,12 @@ export function StatusBar() {
   const proxyLabel = !proxy
     ? "—"
     : proxy.mode === "direct"
-      ? "不代理"
+      ? t("status.proxyDirect")
       : proxy.mode === "manual"
         ? `${proxy.manual.host}:${proxy.manual.port}`
         : systemProxy
           ? prettyProxy(systemProxy)
-          : "系统代理";
+          : t("status.proxySystem");
 
   const isHttp = tab?.kind === "http";
   const envData = (tab?.environments ?? []).map((env) => ({
@@ -98,17 +100,17 @@ export function StatusBar() {
         {running ? (
           <>
             <IconLoader2 size={12} className="st-spin" />
-            Running…
+            {t("status.running")}
           </>
         ) : activeErrors > 0 ? (
           <>
             <IconCircleFilled size={8} className="st-dot-err" />
-            Error
+            {t("status.error")}
           </>
         ) : (
           <>
             <IconCircleFilled size={8} className="st-dot-ready" />
-            Ready
+            {t("status.ready")}
           </>
         )}
       </span>
@@ -116,14 +118,14 @@ export function StatusBar() {
       <span className="st-spacer" />
 
       <span className="st-seg st-env-seg">
-        <span className="st-seg-label">Environment:</span>
+        <span className="st-seg-label">{t("status.environment")}</span>
         {tab && isHttp ? (
           <Select
             className="status-env"
             classNames={{ input: "status-env-input" }}
             size="xs"
             allowDeselect
-            placeholder="environment"
+            placeholder={t("status.environmentPlaceholder")}
             data={envData}
             value={tab.activeEnv}
             comboboxProps={{
@@ -140,11 +142,11 @@ export function StatusBar() {
       <button
         type="button"
         className="st-seg st-seg-btn"
-        title="打开代理设置"
+        title={t("status.proxyOpenSettings")}
         onClick={() => useStore.getState().openSettings("proxy")}
       >
         <IconGlobe size={14} />
-        <span>Proxy: {proxyLabel}</span>
+        <span>{t("status.proxy", { value: proxyLabel })}</span>
         <IconChevronDown size={12} />
       </button>
 
@@ -160,7 +162,10 @@ export function StatusBar() {
               {displayLanguageForPath(tab.path)}
             </span>
             <span>
-              Ln {cursor.line}, Col {cursor.column}
+              {t("status.cursor", {
+                line: cursor.line,
+                column: cursor.column,
+              })}
             </span>
             <span>UTF-8</span>
             <span>{formatBytes(new TextEncoder().encode(tab.content).length)}</span>
@@ -168,11 +173,13 @@ export function StatusBar() {
           <button
             type="button"
             className="st-seg st-seg-btn"
-            title={`格式化（${formatBinding(settings?.format_key ?? "ctrl+alt+l")}）—— 选中时格式化选区，否则格式化整个文件`}
+            title={t("status.formatTitle", {
+              binding: formatBinding(settings?.format_key ?? "ctrl+alt+l"),
+            })}
             onClick={() => void formatter?.()}
           >
             <IconCode size={14} />
-            格式化
+            {t("status.formatButton")}
           </button>
         </>
       )}
@@ -183,22 +190,22 @@ export function StatusBar() {
         type="button"
         className="st-seg st-seg-btn"
         title={
-          offline
-            ? "已断网（点击恢复网络）"
-            : "点击断开网络（模拟离线，运行将失败）"
+          offline ? t("status.offlineDetail") : t("status.offlineHint")
         }
-        aria-label={offline ? "恢复网络" : "断开网络"}
+        aria-label={
+          offline ? t("status.restoreNetwork") : t("status.disconnectNetwork")
+        }
         onClick={toggleOffline}
       >
         {online && !offline ? (
           <>
             <IconWifi size={14} />
-            Online
+            {t("status.online")}
           </>
         ) : (
           <>
             <IconWifiOff size={14} className="st-offline" />
-            Offline
+            {t("status.offline")}
           </>
         )}
       </button>
@@ -206,8 +213,8 @@ export function StatusBar() {
       <button
         type="button"
         className="st-seg st-seg-btn"
-        title="Open settings"
-        aria-label="Settings"
+        title={t("status.settingsTitle")}
+        aria-label={t("status.settingsAria")}
         onClick={() => useStore.getState().openSettings()}
       >
         <IconSettings size={14} />

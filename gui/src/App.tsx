@@ -4,6 +4,7 @@ import {
   type CSSProperties,
   type ReactElement,
 } from "react";
+import { useTranslation } from "react-i18next";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
@@ -115,6 +116,7 @@ function zoneStyle(
 
 /** Highlighted dock blocks + ghost chip while a header/icon drag is live. */
 function MoveOverlay() {
+  const { t } = useTranslation();
   const drag = useLayout((s) => s.drag);
   if (!drag) return null;
   const meta = TOOLS[drag.id];
@@ -137,13 +139,14 @@ function MoveOverlay() {
       </div>
       <div className="move-ghost" style={{ left: drag.x, top: drag.y }}>
         <Icon size={14} />
-        {meta.title}
+        {t(meta.titleKey)}
       </div>
     </>
   );
 }
 
 function App() {
+  const { t } = useTranslation();
   const settingsOpen = useStore((s) => s.settingsOpen);
   const zones = useLayout((s) => s.zones);
   const visible = useLayout((s) => s.visible);
@@ -234,8 +237,8 @@ function App() {
                 aria-orientation={horizontal ? "vertical" : "horizontal"}
                 title={
                   horizontal
-                    ? "拖动调整面板宽度（双击复位）"
-                    : "拖动调整面板高度（双击复位）"
+                    ? t("app.splitter.stackWidth")
+                    : t("app.splitter.stackHeight")
                 }
                 onPointerDown={(e) =>
                   startResize({ kind: "stack", zone, tool: id }, e)
@@ -272,8 +275,8 @@ function App() {
         aria-orientation={horizontal ? "vertical" : "horizontal"}
         title={
           horizontal
-            ? "拖动调整左右区间隔（双击复位）"
-            : "拖动调整上下区间隔（双击复位）"
+            ? t("app.splitter.zoneWidth")
+            : t("app.splitter.zoneHeight")
         }
         onPointerDown={(e) => startResize({ kind: "zone", edge }, e)}
         onDoubleClick={() => useLayout.getState().clearZoneSize(edge)}
@@ -311,7 +314,7 @@ function App() {
               role="separator"
               aria-orientation="vertical"
               style={{ left: STRIPE_W + edgeSize.left - 3 }}
-              title="拖动调整左栏宽度（双击复位）"
+              title={t("app.splitter.left")}
               onPointerDown={(e) => startResize("left", e)}
               onDoubleClick={() => useLayout.getState().resetEdge("left")}
             />
@@ -326,7 +329,7 @@ function App() {
               role="separator"
               aria-orientation="vertical"
               style={{ right: STRIPE_W + edgeSize.right - 3 }}
-              title="拖动调整右栏宽度（双击复位）"
+              title={t("app.splitter.right")}
               onPointerDown={(e) => startResize("right", e)}
               onDoubleClick={() => useLayout.getState().resetEdge("right")}
             />
@@ -351,7 +354,7 @@ function App() {
             data-split="bottom"
             role="separator"
             aria-orientation="horizontal"
-            title="拖动调整底部面板高度（双击复位）"
+            title={t("app.splitter.bottom")}
             onPointerDown={(e) => startResize("bottom", e)}
             onDoubleClick={() => useLayout.getState().resetEdge("bottom")}
           />
@@ -386,8 +389,8 @@ function App() {
         key={settingsOpen ? "settings-open" : "settings-closed"}
         fallback={(error) => (
           <div className="settings-error">
-            设置界面出错：{String(error)}
-            <div className="hint">重启应用或反馈此问题</div>
+            {t("app.errorBoundaryTitle", { error: String(error) })}
+            <div className="hint">{t("app.errorBoundaryHint")}</div>
           </div>
         )}
       >

@@ -1,5 +1,6 @@
 import { ScrollArea, Tooltip } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { FileKindIcon } from "./FileKindIcon";
 
@@ -16,6 +17,7 @@ const displayName = (name: string) => {
  * File creation lives in the workspace tree (hover a folder → ＋).
  */
 export function TabBar() {
+  const { t } = useTranslation();
   const tabs = useStore((s) => s.tabs);
   const activePath = useStore((s) => s.activePath);
   const workspaceRoots = useStore((s) => s.workspaceRoots);
@@ -25,7 +27,7 @@ export function TabBar() {
   if (tabs.length === 0 && workspaceRoots.length === 0) return null;
 
   return (
-    <div className="tab-bar" role="tablist" aria-label="Open files">
+    <div className="tab-bar" role="tablist" aria-label={t("tabs.openFilesAria")}>
       <ScrollArea.Autosize
         className="tab-scroll"
         mah="100%"
@@ -64,15 +66,17 @@ export function TabBar() {
                 {tab.dirty && (
                   <span
                     className="tab-dirty"
-                    title="Unsaved changes"
+                    title={t("tabs.unsaved")}
                     aria-hidden="true"
                   />
                 )}
-                <Tooltip label="Close" withArrow openDelay={400}>
+                <Tooltip label={t("tabs.close")} withArrow openDelay={400}>
                   <button
                     type="button"
                     className="tab-close"
-                    aria-label={`Close ${tab.fileName}`}
+                    aria-label={t("tabs.closeFile", {
+                      file: tab.fileName,
+                    })}
                     onClick={(e) => {
                       e.stopPropagation();
                       void closeTab(tab.path);

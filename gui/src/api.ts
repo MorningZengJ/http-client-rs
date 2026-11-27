@@ -91,6 +91,11 @@ export const api = {
     return invoke<AppSettings>("get_settings");
   },
 
+  /** OS locale (BCP-47) for the `auto` UI language; null if unavailable. */
+  systemLocale(): Promise<string | null> {
+    return invoke<string | null>("system_locale");
+  },
+
   /** Proxy URL the saved settings resolve to (status bar), if any. */
   effectiveProxy(): Promise<string | null> {
     return invoke<string | null>("effective_proxy");

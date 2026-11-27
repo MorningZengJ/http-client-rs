@@ -1,3 +1,4 @@
+import { useTranslation } from "react-i18next";
 import { CATEGORIES } from "./catalog";
 
 /**
@@ -12,8 +13,9 @@ export function SettingsSidebar({
   active: string;
   onSelect: (id: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
-    <nav className="settings-nav" aria-label="设置分类">
+    <nav className="settings-nav" aria-label={t("settings.navAria")}>
       {CATEGORIES.map((entry) => {
         const Icon = entry.icon;
         return (
@@ -26,7 +28,7 @@ export function SettingsSidebar({
             onClick={() => onSelect(entry.id)}
           >
             <Icon size={16} strokeWidth={1.75} className="settings-nav-icon" aria-hidden />
-            <span className="settings-nav-label">{entry.label}</span>
+            <span className="settings-nav-label">{t(entry.labelKey)}</span>
           </button>
         );
       })}

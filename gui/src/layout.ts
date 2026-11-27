@@ -50,14 +50,20 @@ export const ZONE_EDGE: Record<ZoneId, EdgeId> = {
   bottomLeft: "bottom",
   bottomRight: "bottom",
 };
-export const ZONE_LABELS: Record<ZoneId, string> = {
-  leftTop: "左上",
-  leftBottom: "左下",
-  rightTop: "右上",
-  rightBottom: "右下",
-  bottomLeft: "下左",
-  bottomRight: "下右",
-};
+export const EDGE_LABELS = {
+  left: "layout.edges.left",
+  right: "layout.edges.right",
+  bottom: "layout.edges.bottom",
+} as const satisfies Record<EdgeId, string>;
+
+export const ZONE_LABELS = {
+  leftTop: "layout.zones.leftTop",
+  leftBottom: "layout.zones.leftBottom",
+  rightTop: "layout.zones.rightTop",
+  rightBottom: "layout.zones.rightBottom",
+  bottomLeft: "layout.zones.bottomLeft",
+  bottomRight: "layout.zones.bottomRight",
+} as const satisfies Record<ZoneId, string>;
 
 /** Icon stripe width — sits outside --rail-left/--rail-right. */
 export const STRIPE_W = 26;
@@ -82,24 +88,39 @@ export const SPLITTER_W = 7;
 export const clamp = (v: number, min: number, max: number) =>
   Math.min(Math.max(v, min), Math.max(min, max));
 
-export const TOOLS: Record<
-  ToolId,
-  { title: string; icon: TablerIcon; defaultZone: ZoneId; alt: string }
-> = {
-  workspace: { title: "Workspace", icon: IconFolders, defaultZone: "leftTop", alt: "1" },
-  requests: { title: "Requests", icon: IconList, defaultZone: "leftBottom", alt: "2" },
+export const TOOLS = {
+  workspace: {
+    titleKey: "layout.tools.workspace",
+    icon: IconFolders,
+    defaultZone: "leftTop",
+    alt: "1",
+  },
+  requests: {
+    titleKey: "layout.tools.requests",
+    icon: IconList,
+    defaultZone: "leftBottom",
+    alt: "2",
+  },
   // `request` and `history` merged into `response` (HistoryExchangePanel:
   // history list left, exchange details right). Defaults to 下左.
-  response: { title: "Exchange", icon: IconExchange, defaultZone: "bottomLeft", alt: "3" },
+  response: {
+    titleKey: "layout.tools.exchange",
+    icon: IconExchange,
+    defaultZone: "bottomLeft",
+    alt: "3",
+  },
   // Event-log strip on the right edge. Hidden until the first unread
   // badge draws the user in (IDEA's Event Log convention).
   notifications: {
-    title: "Notifications",
+    titleKey: "layout.tools.notifications",
     icon: IconBell,
     defaultZone: "rightBottom",
     alt: "4",
   },
-};
+} as const satisfies Record<
+  ToolId,
+  { titleKey: string; icon: TablerIcon; defaultZone: ZoneId; alt: string }
+>;
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
 

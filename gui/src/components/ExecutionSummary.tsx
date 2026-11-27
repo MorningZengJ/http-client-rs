@@ -7,6 +7,7 @@ import {
   IconPlayerPlay,
 } from "@tabler/icons-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { formatBytes, formatClock, formatElapsed, statusClass, tryPrettyJson } from "../format";
 import { decodeBody } from "../bytes";
@@ -38,17 +39,18 @@ function separator() {
  * actions. Follows the selected history entry like both inspectors.
  */
 export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
+  const { t, i18n } = useTranslation();
   const running = useStore((s) => s.running);
   const { copiedKey, copy } = useCopyFeedback();
 
   if (!entry) {
     return (
-      <div className="exec-summary" aria-label="执行摘要">
+      <div className="exec-summary" aria-label={t("exchange.summaryAria")}>
         <span className="sum-status sum-idle">
           {running ? "···" : "—"}
         </span>
         <span className="sum-metric muted">
-          {running ? "Sending request…" : "选择历史记录以查看执行摘要"}
+          {running ? t("exchange.sending") : t("exchange.selectHistory")}
         </span>
       </div>
     );
@@ -58,12 +60,12 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
   const bodyText = tryPrettyJson(decodeBody(response.body)).pretty;
 
   return (
-    <div className="exec-summary" aria-label="执行摘要">
+    <div className="exec-summary" aria-label={t("exchange.summaryAria")}>
       <button
         type="button"
         className="sec-btn run"
-        title="再次运行"
-        aria-label="再次运行"
+        title={t("common.runAgain")}
+        aria-label={t("common.runAgain")}
         disabled={running}
         onClick={() => void useStore.getState().rerunHistory(entry.id)}
       >
@@ -76,11 +78,13 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
       {separator()}
       <span className="sum-metric">{formatBytes(response.body.length)}</span>
       {separator()}
-      <span className="sum-metric">{response.headers.length} Headers</span>
+      <span className="sum-metric">
+        {t("exchange.headersCount", { count: response.headers.length })}
+      </span>
       {separator()}
       <span
         className="sum-metric sum-clock"
-        title={new Date(entry.ranAt).toLocaleString()}
+        title={new Date(entry.ranAt).toLocaleString(i18n.language)}
       >
         {formatClock(entry.ranAt)}
       </span>
@@ -90,8 +94,12 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
       <button
         type="button"
         className={copiedKey === "sum-body" ? "sec-btn copied" : "sec-btn"}
-        title={copiedKey === "sum-body" ? "已复制" : "复制响应正文"}
-        aria-label="复制响应正文"
+        title={
+          copiedKey === "sum-body"
+            ? t("common.copied")
+            : t("exchange.copyResponseBody")
+        }
+        aria-label={t("exchange.copyResponseBody")}
         onClick={() => void copy(bodyText, "sum-body")}
       >
         {copiedKey === "sum-body" ? (
@@ -103,8 +111,8 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
       <button
         type="button"
         className="sec-btn"
-        title="在浏览器中打开请求 URL"
-        aria-label="在浏览器中打开"
+        title={t("exchange.openInBrowser")}
+        aria-label={t("exchange.openInBrowserAria")}
         onClick={() => void openInBrowser(request.url)}
       >
         <IconExternalLink size={14} />
@@ -123,8 +131,8 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
           <button
             type="button"
             className="sec-btn"
-            title="更多操作"
-            aria-label="更多操作"
+            title={t("common.moreActions")}
+            aria-label={t("common.moreActions")}
           >
             <IconDotsVertical size={14} />
           </button>
@@ -132,12 +140,12 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
         <Menu.Dropdown>
           <RequestActionItems entry={entry} />
           <Menu.Divider />
-          <Menu.Label>复制</Menu.Label>
+          <Menu.Label>{t("common.copy")}</Menu.Label>
           <Menu.Item
             leftSection={<IconCopy size={14} />}
             onClick={() => void copyText(bodyText)}
           >
-            响应正文
+            {t("exchange.responseBody")}
           </Menu.Item>
           <Menu.Item
             leftSection={<IconCopy size={14} />}
@@ -147,7 +155,7 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
               )
             }
           >
-            响应 Headers
+            {t("exchange.responseHeaders")}
           </Menu.Item>
           <Menu.Item
             leftSection={<IconCopy size={14} />}
@@ -157,7 +165,7 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
               )
             }
           >
-            请求 Headers
+            {t("exchange.requestHeaders")}
           </Menu.Item>
         </Menu.Dropdown>
       </Menu>

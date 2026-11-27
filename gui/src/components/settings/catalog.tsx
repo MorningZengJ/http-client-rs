@@ -13,70 +13,79 @@ import {
  * mono eyebrow (settings.toml truth), one-line purpose, and the
  * sidebar's line icon (Tabler — Mantine's official icon set).
  */
+export type CategoryId =
+  | "general"
+  | "appearance"
+  | "editor"
+  | "proxy"
+  | "security"
+  | "workspace"
+  | "shortcuts";
+
 export interface CategoryMeta {
-  id: string;
-  /** Chinese nav label + panel title. */
-  label: string;
+  id: CategoryId;
+  /** Translation key for the nav label + panel title. */
+  labelKey: `settings.categories.${CategoryId}.label`;
   /** Mono English eyebrow above the title. */
   eyebrow: string;
-  /** One-line purpose under the title. */
-  desc: string;
+  /** Translation key for the one-line purpose under the title. */
+  descKey: `settings.categories.${CategoryId}.desc`;
   icon: typeof IconCode;
 }
 
-export const CATEGORIES: CategoryMeta[] = [
+export const CATEGORIES = [
   {
     id: "general",
-    label: "通用",
+    labelKey: "settings.categories.general.label",
     eyebrow: "GENERAL",
-    desc: "影响所有请求的执行与保存节奏",
+    descKey: "settings.categories.general.desc",
     icon: IconLayoutGrid,
   },
   {
     id: "appearance",
-    label: "外观",
+    labelKey: "settings.categories.appearance.label",
     eyebrow: "APPEARANCE",
-    desc: "皮肤、字体与字号",
+    descKey: "settings.categories.appearance.desc",
     icon: IconPalette,
   },
   {
     id: "editor",
-    label: "编辑器",
+    labelKey: "settings.categories.editor.label",
     eyebrow: "EDITOR",
-    desc: "补全与文本显示行为",
+    descKey: "settings.categories.editor.desc",
     icon: IconCode,
   },
   {
     id: "proxy",
-    label: "代理",
+    labelKey: "settings.categories.proxy.label",
     eyebrow: "PROXY",
-    desc: "请求经由哪条链路出站",
+    descKey: "settings.categories.proxy.desc",
     icon: IconShare,
   },
   {
     id: "security",
-    label: "安全",
+    labelKey: "settings.categories.security.label",
     eyebrow: "SECURITY",
-    desc: "TLS 证书校验策略",
+    descKey: "settings.categories.security.desc",
     icon: IconShieldCheck,
   },
   {
     id: "workspace",
-    label: "工作区",
+    labelKey: "settings.categories.workspace.label",
     eyebrow: "WORKSPACE",
-    desc: "目录树扫描时跳过哪些文件夹",
+    descKey: "settings.categories.workspace.desc",
     icon: IconFolder,
   },
   {
     id: "shortcuts",
-    label: "快捷键",
+    labelKey: "settings.categories.shortcuts.label",
     eyebrow: "SHORTCUTS",
-    desc: "编辑器内运行与补全的按键",
+    descKey: "settings.categories.shortcuts.desc",
     icon: IconKeyboard,
   },
-];
+] as const satisfies readonly CategoryMeta[];
 
-export type CategoryId = string;
+export type CategoryLabelId = CategoryId;
 
 /** Meta for the active category (falls back to the first entry). */
 export function categoryMeta(id: string): CategoryMeta {

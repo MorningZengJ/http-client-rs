@@ -1,4 +1,5 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import i18n from "../i18n";
 import {
   displayLanguageForPath,
   formatterKindForPath,
@@ -11,6 +12,12 @@ import {
 } from "./fileLanguage";
 
 describe("fileLanguage", () => {
+  beforeAll(async () => {
+    await i18n.changeLanguage("zh-CN");
+  });
+  afterAll(async () => {
+    await i18n.changeLanguage("en");
+  });
   it("classifies request, interceptor, env, and generic files", () => {
     expect(kindForPath("C:\\w\\api.http")).toBe("http");
     expect(kindForPath("/w/api.rest")).toBe("http");

@@ -1,5 +1,6 @@
 import Editor from "@monaco-editor/react";
 import { useMemo } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { registerHttpLanguage } from "../editor/httpLanguage";
 
@@ -31,6 +32,7 @@ interface Props {
  * (`httpc-dark` theme matches the main .http editor).
  */
 export function BodyViewer({ text }: Props) {
+  const { t } = useTranslation();
   const settings = useStore((s) => s.settings);
   const language = useMemo(() => detectLanguage(text), [text]);
 
@@ -67,7 +69,7 @@ export function BodyViewer({ text }: Props) {
             horizontalScrollbarSize: 10,
           },
         }}
-        loading={<div className="resp-empty">Loading viewer…</div>}
+        loading={<div className="resp-empty">{t("bodyViewer.loading")}</div>}
       />
     </div>
   );

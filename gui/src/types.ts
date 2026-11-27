@@ -1,5 +1,7 @@
 /** Mirrors of the Rust DTOs returned by Tauri commands (snake_case). */
 
+import type { UiLanguage } from "./i18n/languages";
+
 export interface RequestSummary {
   index: number;
   name: string | null;
@@ -176,6 +178,8 @@ export interface AppSettings {
   trigger_suggest_key: string;
   format_key: string;
   skin: SkinKind;
+  /** `auto` follows the OS locale; other values are registered codes. */
+  language: UiLanguage;
   proxy: ProxySettings;
 }
 

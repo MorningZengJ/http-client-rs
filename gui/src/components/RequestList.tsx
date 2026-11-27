@@ -1,3 +1,4 @@
+import { Trans } from "react-i18next";
 import { activeTab, useStore } from "../store";
 
 export function RequestList() {
@@ -11,28 +12,37 @@ export function RequestList() {
     <aside className="request-rail">
       {!tab && (
         <div className="rail-empty">
-          Open a <strong>.http</strong> file to see its requests here.
+          <Trans
+            i18nKey="requestList.openFile"
+            components={{ b: <strong /> }}
+          />
         </div>
       )}
 
       {tab?.kind === "env" && (
         <div className="rail-empty">
-          This is an <strong>environment</strong> file. Edit and save it to
-          update variables for your <strong>.http</strong> files.
+          <Trans
+            i18nKey="requestList.envFile"
+            components={{ b: <strong /> }}
+          />
         </div>
       )}
 
       {(tab?.kind === "file" || tab?.kind === "interceptor") && (
         <div className="rail-empty">
-          This file has no request list. Requests come from{" "}
-          <strong>.http</strong> files.
+          <Trans
+            i18nKey="requestList.noRequests"
+            components={{ b: <strong /> }}
+          />
         </div>
       )}
 
       {tab?.kind === "http" && requests.length === 0 && (
         <div className="rail-empty">
-          No requests found. If the file looks correct, check the editor for{" "}
-          <strong>errors</strong>.
+          <Trans
+            i18nKey="requestList.empty"
+            components={{ b: <strong /> }}
+          />
         </div>
       )}
 

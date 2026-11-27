@@ -1,4 +1,5 @@
 import { type CSSProperties } from "react";
+import { useTranslation } from "react-i18next";
 import { ExchangePanel } from "./ExchangePanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { useStore } from "../store";
@@ -18,6 +19,7 @@ import { startResize } from "../layoutDrag";
  * splitter persists its px width in `httpc.layout` (`historySize`).
  */
 export function HistoryExchangePanel() {
+  const { t } = useTranslation();
   const historySize = useLayout((s) => s.historySize);
   const historyCount = useStore((s) => s.history.length);
 
@@ -33,8 +35,11 @@ export function HistoryExchangePanel() {
     <div className="exchange-merged">
       <div className="exchange-hist" style={historyStyle}>
         <div className="hist-head">
-          <span className="hist-title">History</span>
-          <span className="hist-count" title={`${historyCount} 条历史记录`}>
+          <span className="hist-title">{t("history.title")}</span>
+          <span
+            className="hist-count"
+            title={t("history.count", { count: historyCount })}
+          >
             {historyCount}
           </span>
         </div>
@@ -45,7 +50,7 @@ export function HistoryExchangePanel() {
         data-split="history"
         role="separator"
         aria-orientation="vertical"
-        title="拖动调整历史/详情宽度（双击复位）"
+        title={t("history.splitter")}
         onPointerDown={(e) => startResize("history", e)}
         onDoubleClick={() => useLayout.getState().clearHistorySize()}
       />

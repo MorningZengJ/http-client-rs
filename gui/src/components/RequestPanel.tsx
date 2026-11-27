@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { IconSend, IconSparkles } from "@tabler/icons-react";
+import { Trans, useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
 import {
@@ -17,6 +18,7 @@ interface TabsProps {
 }
 
 function RequestTabs({ result, running }: TabsProps) {
+  const { t } = useTranslation();
   const view = useLayout((s) => s.reqView);
   const setView = useLayout((s) => s.setReqView);
   const { request } = result;
@@ -24,25 +26,30 @@ function RequestTabs({ result, running }: TabsProps) {
   return (
     <>
       <TabRow
-        label="Request views"
+        label={t("requestPanel.viewsAria")}
         value={view}
         onChange={setView}
         tabs={[
-          { value: "headers", label: `Headers ${request.headers.length}` },
-          { value: "body", label: "Body" },
-          { value: "cookies", label: "Cookies" },
+          {
+            value: "headers",
+            label: t("requestPanel.headers", {
+              count: request.headers.length,
+            }),
+          },
+          { value: "body", label: t("requestPanel.body") },
+          { value: "cookies", label: t("requestPanel.cookies") },
         ]}
       />
       <div className="resp-panes">
         <Pane active={view === "headers"}>
           <HeaderTable
             headers={request.headers}
-            emptyText="No headers on this request."
+            emptyText={t("requestPanel.noHeaders")}
           />
         </Pane>
         <Pane active={view === "body"}>
           {request.body == null || request.body === "" ? (
-            <div className="resp-empty">This request has no body.</div>
+            <div className="resp-empty">{t("requestPanel.noBody")}</div>
           ) : (
             <BodyView raw={request.body} />
           )}
@@ -50,14 +57,15 @@ function RequestTabs({ result, running }: TabsProps) {
         <Pane active={view === "cookies"}>
           <HeaderTable
             headers={parseCookieHeader(request.headers)}
-            emptyText="No cookies on this request."
+            emptyText={t("requestPanel.noCookies")}
             mask={false}
           />
         </Pane>
         {running && (
           <div className="resp-overlay">
             <div className="resp-empty">
-              Sending request<span className="k">…</span>
+              {t("requestPanel.sendingPrefix")}
+              <span className="k">…</span>
             </div>
           </div>
         )}
@@ -73,6 +81,7 @@ function RequestTabs({ result, running }: TabsProps) {
  * tab, so file switches and Requests-list clicks cannot disturb it.
  */
 export function RequestPanel() {
+  const { t } = useTranslation();
   const entry = useStore((s) =>
     s.history.find((h) => h.id === s.selectedHistoryId),
   );
@@ -97,7 +106,8 @@ export function RequestPanel() {
 
       {!entry && running && (
         <div className="resp-empty">
-          Sending request<span className="k">…</span>
+          {t("requestPanel.sendingPrefix")}
+          <span className="k">…</span>
         </div>
       )}
 
@@ -107,8 +117,10 @@ export function RequestPanel() {
             <IconSend size={56} strokeWidth={1.25} />
             <IconSparkles size={18} className="spark" />
           </div>
-          Select a <span className="k">history</span> entry to see the
-          request that was sent.
+          <Trans
+            i18nKey="requestPanel.selectHistory"
+            components={{ k: <span className="k" /> }}
+          />
         </div>
       )}
     </aside>

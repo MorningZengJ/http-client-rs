@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type ReactNode } from "react";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { copyText } from "../clipboard";
 import { isSensitiveHeader } from "../mask";
 import { tryPrettyJson } from "../format";
@@ -110,6 +111,7 @@ export function HeaderTable({
   emptyText,
   mask = true,
 }: HeaderTableProps) {
+  const { t } = useTranslation();
   const { copiedKey, copy } = useCopyFeedback();
 
   if (headers.length === 0) {
@@ -130,15 +132,15 @@ export function HeaderTable({
             <span
               className="h-value"
               role="cell"
-              title={sensitive ? "已脱敏（复制可得真实值）" : value}
+              title={sensitive ? t("exchange.masked") : value}
             >
               {shown}
             </span>
             <button
               type="button"
               className={copiedKey === key ? "h-copy copied" : "h-copy"}
-              title={copiedKey === key ? "已复制" : "复制"}
-              aria-label={`复制 ${name} 头`}
+              title={copiedKey === key ? t("common.copied") : t("common.copy")}
+              aria-label={t("exchange.copyHeader", { name })}
               onClick={() => void copy(value, key)}
             >
               {copiedKey === key ? <IconCheck size={13} /> : <IconCopy size={13} />}
@@ -160,6 +162,7 @@ interface BodyViewProps {
  * Monaco viewer. Non-JSON bodies show a single plain view.
  */
 export function BodyView({ raw }: BodyViewProps) {
+  const { t } = useTranslation();
   const { pretty, ok } = useMemo(() => tryPrettyJson(raw), [raw]);
   const [showPretty, setShowPretty] = useState(true);
   const { copiedKey, copy } = useCopyFeedback();
@@ -169,14 +172,18 @@ export function BodyView({ raw }: BodyViewProps) {
     <div className="body-view">
       <div className="body-tools">
         {ok && (
-          <div className="body-seg" role="group" aria-label="正文显示格式">
+          <div
+            className="body-seg"
+            role="group"
+            aria-label={t("exchange.bodyFormatAria")}
+          >
             <button
               type="button"
               className={showPretty ? "on" : ""}
               aria-pressed={showPretty}
               onClick={() => setShowPretty(true)}
             >
-              格式化
+              {t("common.format")}
             </button>
             <button
               type="button"
@@ -184,7 +191,7 @@ export function BodyView({ raw }: BodyViewProps) {
               aria-pressed={!showPretty}
               onClick={() => setShowPretty(false)}
             >
-              原文
+              {t("common.raw")}
             </button>
           </div>
         )}
@@ -192,8 +199,10 @@ export function BodyView({ raw }: BodyViewProps) {
         <button
           type="button"
           className={copiedKey === "body" ? "sec-btn copied" : "sec-btn"}
-          title={copiedKey === "body" ? "已复制" : "复制正文"}
-          aria-label="复制正文"
+          title={
+            copiedKey === "body" ? t("common.copied") : t("exchange.copyBody")
+          }
+          aria-label={t("exchange.copyBody")}
           onClick={() => void copy(text, "body")}
         >
           {copiedKey === "body" ? <IconCheck size={14} /> : <IconCopy size={14} />}

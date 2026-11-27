@@ -135,6 +135,11 @@ pub struct AppSettings {
     pub format_key: String,
     /// Visual skin (see `src/skins/` in the frontend).
     pub skin: SkinKind,
+    /// UI language: `"auto"` follows the OS locale; otherwise a
+    /// registered language code such as `"en"` or `"zh-CN"`. Kept as a
+    /// string so a hand-edited unknown value cannot make the whole
+    /// settings file fail to deserialize (which would reset defaults).
+    pub language: String,
     pub proxy: ProxySettings,
 }
 
@@ -166,6 +171,7 @@ impl Default for AppSettings {
             trigger_suggest_key: "alt+/".to_string(),
             format_key: "ctrl+alt+l".to_string(),
             skin: SkinKind::default(),
+            language: "auto".to_string(),
             proxy: ProxySettings::default(),
         }
     }
@@ -324,6 +330,7 @@ mod tests {
             font_size: 15,
             interceptors_enabled: false,
             format_key: "ctrl+shift+f".into(),
+            language: "en".into(),
             proxy: ProxySettings {
                 mode: ProxyMode::Manual,
                 last_test_url: Some("https://example.com/ping".into()),
@@ -345,6 +352,22 @@ mod tests {
             healed.interceptors_enabled,
             "missing field heals to the default (enabled)"
         );
+        assert_eq!(
+            healed.language,
+            "auto",
+            "missing language heals to auto"
+        );
+
+        // An unknown language value is a plain String, so it must not
+        // make the whole settings tree fail to deserialize/reset.
+        std::fs::write(
+            &path,
+            "request_timeout_secs = 7\nlanguage = \"fr\"\n",
+        )
+        .unwrap();
+        let unknown_language = SettingsStore::open(path.clone()).get();
+        assert_eq!(unknown_language.request_timeout_secs, 7);
+        assert_eq!(unknown_language.language, "fr");
 
         // last_test_url persists independently.
         store

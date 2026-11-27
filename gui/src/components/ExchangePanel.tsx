@@ -1,5 +1,6 @@
 import { type CSSProperties, type ReactNode } from "react";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { RequestPanel } from "./RequestPanel";
 import { ResponsePanel } from "./ResponsePanel";
 import { ExecutionSummary } from "./ExecutionSummary";
@@ -43,8 +44,9 @@ function Section({
   actions,
   children,
 }: SectionProps) {
+  const { t } = useTranslation();
   const toggleSection = useLayout((s) => s.toggleSection);
-  const title = which === "request" ? "Request" : "Response";
+  const title = which === "request" ? t("exchange.request") : t("exchange.response");
   return (
     <section
       className={collapsed ? "exchange-sec collapsed" : "exchange-sec"}
@@ -56,7 +58,7 @@ function Section({
           type="button"
           className="sec-header"
           aria-expanded={!collapsed}
-          aria-label={`${title} section`}
+          aria-label={t("exchange.sectionAria", { title })}
           onClick={() => {
             // A drag-select over the URL must copy, not collapse.
             const selection = window.getSelection();
@@ -85,6 +87,7 @@ function Section({
  * fields.
  */
 export function ExchangePanel() {
+  const { t } = useTranslation();
   const entry =
     useStore((s) => s.history.find((h) => h.id === s.selectedHistoryId)) ??
     null;
@@ -123,12 +126,17 @@ export function ExchangePanel() {
 
   const requestInfo = request
     ? [
-        `${formatBytes(bodySize(request.body))} · ${request.headers.length} headers`,
+        t("exchange.requestInfo", {
+          bytes: formatBytes(bodySize(request.body)),
+          count: request.headers.length,
+        }),
         request.flags.no_redirect && "no-redirect",
         request.flags.no_cookie_jar && "no-cookie-jar",
         request.flags.no_auto_encoding && "no-auto-encoding",
         entry?.result.selected_environment &&
-          `env ${entry.result.selected_environment}`,
+          t("exchange.requestEnv", {
+            name: entry.result.selected_environment,
+          }),
       ]
         .filter((part): part is string => Boolean(part))
         .join(" · ")
@@ -169,8 +177,12 @@ export function ExchangePanel() {
               className={
                 copiedKey === "req-url" ? "sec-btn copied" : "sec-btn"
               }
-              title={copiedKey === "req-url" ? "已复制" : "复制请求 URL"}
-              aria-label="复制请求 URL"
+              title={
+                copiedKey === "req-url"
+                  ? t("common.copied")
+                  : t("exchange.copyRequestUrl")
+              }
+              aria-label={t("exchange.copyRequestUrl")}
               onClick={() => void copy(request.url, "req-url")}
             >
               {copiedKey === "req-url" ? (
@@ -191,7 +203,7 @@ export function ExchangePanel() {
           data-split="section"
           role="separator"
           aria-orientation="horizontal"
-          title="拖动调整请求/响应高度（双击复位）"
+          title={t("exchange.sectionSplitter")}
           onPointerDown={(e) => startResize("section", e)}
           onDoubleClick={() => useLayout.getState().clearSectionSize()}
         />
@@ -222,8 +234,12 @@ export function ExchangePanel() {
               className={
                 copiedKey === "resp-body" ? "sec-btn copied" : "sec-btn"
               }
-              title={copiedKey === "resp-body" ? "已复制" : "复制响应正文"}
-              aria-label="复制响应正文"
+              title={
+                copiedKey === "resp-body"
+                  ? t("common.copied")
+                  : t("exchange.copyResponseBody")
+              }
+              aria-label={t("exchange.copyResponseBody")}
               onClick={() => void copy(prettyBody, "resp-body")}
             >
               {copiedKey === "resp-body" ? (

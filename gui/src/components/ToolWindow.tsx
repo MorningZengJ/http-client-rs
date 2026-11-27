@@ -1,6 +1,7 @@
 import { Menu } from "@mantine/core";
 import { IconDotsVertical, IconGripVertical, IconX } from "@tabler/icons-react";
 import { useState, type CSSProperties, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { TOOLS, ZONES, ZONE_LABELS, useLayout, type ToolId, type ZoneId } from "../layout";
 import { startToolMove } from "../layoutDrag";
 
@@ -19,7 +20,9 @@ interface Props {
  * header never start a drag.
  */
 export function ToolWindow({ id, zone, style, children }: Props) {
+  const { t } = useTranslation();
   const meta = TOOLS[id];
+  const title = t(meta.titleKey);
   const moveTool = useLayout((s) => s.moveTool);
   const hideTool = useLayout((s) => s.hideTool);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -29,7 +32,7 @@ export function ToolWindow({ id, zone, style, children }: Props) {
     <div className="tool-window" data-tool={id} style={style}>
       <div
         className="tool-header"
-        aria-label={`${meta.title} tool window header`}
+        aria-label={t("layout.toolHeaderAria", { title })}
         onPointerDown={(e) => startToolMove(id, e)}
         onContextMenu={(e) => {
           e.preventDefault();
@@ -42,12 +45,12 @@ export function ToolWindow({ id, zone, style, children }: Props) {
         <span className="tool-icon" aria-hidden>
           <Icon size={14} />
         </span>
-        <span className="tool-title">{meta.title}</span>
+        <span className="tool-title">{title}</span>
         <button
           type="button"
           className="tool-menu-btn"
-          aria-label={`关闭 ${meta.title}`}
-          title="关闭"
+          aria-label={t("layout.closeTool", { title })}
+          title={t("layout.close")}
           onPointerDown={(e) => e.stopPropagation()}
           onClick={() => hideTool(id)}
         >
@@ -69,7 +72,7 @@ export function ToolWindow({ id, zone, style, children }: Props) {
             <button
               type="button"
               className="tool-menu-btn"
-              aria-label={`${meta.title} options`}
+              aria-label={t("layout.toolOptionsAria", { title })}
               onPointerDown={(e) => e.stopPropagation()}
               onClick={() => setMenuOpen((v) => !v)}
             >
@@ -77,18 +80,18 @@ export function ToolWindow({ id, zone, style, children }: Props) {
             </button>
           </Menu.Target>
           <Menu.Dropdown>
-            <Menu.Label>移动到</Menu.Label>
+            <Menu.Label>{t("layout.moveTo")}</Menu.Label>
             {ZONES.map((target) => (
               <Menu.Item
                 key={target}
                 disabled={target === zone}
                 onClick={() => moveTool(id, target)}
               >
-                {ZONE_LABELS[target]}
+                {t(ZONE_LABELS[target])}
               </Menu.Item>
             ))}
             <Menu.Divider />
-            <Menu.Item onClick={() => hideTool(id)}>隐藏</Menu.Item>
+            <Menu.Item onClick={() => hideTool(id)}>{t("layout.hide")}</Menu.Item>
           </Menu.Dropdown>
         </Menu>
       </div>

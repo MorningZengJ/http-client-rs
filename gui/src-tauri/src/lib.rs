@@ -29,6 +29,7 @@ pub fn run() {
             commands::jump_variable,
             commands::jump_file_reference,
             commands::get_settings,
+            commands::system_locale,
             commands::save_settings,
             commands::test_connection,
             commands::effective_proxy,

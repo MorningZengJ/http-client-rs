@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import type { BodyFormatResult } from "./bodyFormat";
 
 /**
@@ -18,7 +19,7 @@ export async function formatXmlText(
   eol: string,
 ): Promise<BodyFormatResult> {
   if (text.length > MAX_TEXT_FORMAT_CHARS) {
-    return { ok: false, reason: "XML 超过 1 MB，已跳过格式化" };
+    return { ok: false, reason: i18n.t("editor.formatter.xmlTooLarge") };
   }
   xmlModule ??= import("xml-formatter");
   const xmlFormat = (await xmlModule).default;
@@ -34,7 +35,7 @@ export async function formatXmlText(
     };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `XML 解析失败：${reason}` };
+    return { ok: false, reason: i18n.t("editor.formatter.xmlParseFailed", { reason }) };
   }
 }
 
@@ -49,7 +50,7 @@ export async function formatMarkdownText(
   eol: string,
 ): Promise<BodyFormatResult> {
   if (text.length > MAX_TEXT_FORMAT_CHARS) {
-    return { ok: false, reason: "Markdown 超过 1 MB，已跳过格式化" };
+    return { ok: false, reason: i18n.t("editor.formatter.markdownTooLarge") };
   }
   prettierModules ??= Promise.all([
     import("prettier/standalone"),
@@ -66,6 +67,6 @@ export async function formatMarkdownText(
     return { ok: true, text: formatted };
   } catch (error) {
     const reason = error instanceof Error ? error.message : String(error);
-    return { ok: false, reason: `Markdown 解析失败：${reason}` };
+    return { ok: false, reason: i18n.t("editor.formatter.markdownParseFailed", { reason }) };
   }
 }

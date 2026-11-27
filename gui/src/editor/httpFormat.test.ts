@@ -1,10 +1,18 @@
-import { describe, expect, it } from "vitest";
+import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import i18n from "../i18n";
 import { formatFormBody, formatJsonBody } from "./bodyFormat";
 import {
   formatHttpDocument,
   type HttpRunFormatter,
   type HttpSelection,
 } from "./httpFormat";
+
+beforeAll(async () => {
+  await i18n.changeLanguage("zh-CN");
+});
+afterAll(async () => {
+  await i18n.changeLanguage("en");
+});
 
 const formatRun: HttpRunFormatter = (text, kind, eol) => {
   if (kind === "json") return formatJsonBody(text);

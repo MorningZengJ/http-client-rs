@@ -12,7 +12,9 @@ import {
   TextInput,
 } from "@mantine/core";
 import { IconPlugConnected } from "@tabler/icons-react";
+import { Trans, useTranslation } from "react-i18next";
 import { api } from "../../api";
+import { LANGUAGES, type UiLanguage } from "../../i18n/languages";
 import { useStore } from "../../store";
 import { SKINS } from "../../skins";
 import type { AppSettings, ProxyMode, ProxySettings } from "../../types";
@@ -46,6 +48,7 @@ function clampOnBlur(min: number, max: number, apply: (value: number) => void) {
 
 /** "clear cache" control with inline feedback (pure otherwise). */
 function ScriptCacheControl() {
+  const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   return (
@@ -64,7 +67,7 @@ function ScriptCacheControl() {
           setMessage(null);
           try {
             await api.clearScriptCache();
-            setMessage({ text: "已清除", error: false });
+            setMessage({ text: t("settings.general.cache.cleared"), error: false });
           } catch (error) {
             setMessage({ text: String(error).slice(0, 80), error: true });
           } finally {
@@ -72,19 +75,46 @@ function ScriptCacheControl() {
           }
         }}
       >
-        清除缓存
+        {t("settings.general.cache.clear")}
       </Button>
     </Group>
   );
 }
 
 export function GeneralSection({ draft, patch }: SectionProps) {
+  const { t } = useTranslation();
+  const languageValue =
+    draft.language === "auto" ||
+    LANGUAGES.some((entry) => entry.code === draft.language)
+      ? draft.language
+      : "auto";
   return (
     <>
-      <GroupCard title="时序">
+      <GroupCard
+        title={t("settings.general.language.title")}
+        hint={t("settings.general.language.description")}
+      >
+        <Select
+          aria-label={t("settings.general.language.title")}
+          data={[
+            { label: t("settings.general.language.auto"), value: "auto" },
+            ...LANGUAGES.map((entry) => ({
+              label: entry.nativeName,
+              value: entry.code,
+            })),
+          ]}
+          value={languageValue}
+          onChange={(value) =>
+            patch({ language: (value ?? "auto") as UiLanguage })
+          }
+          allowDeselect={false}
+          {...stField}
+        />
+      </GroupCard>
+      <GroupCard title={t("settings.general.timing.title")}>
         <NumberInput
-          label="请求超时（秒）"
-          description="单次请求的整体超时时间"
+          label={t("settings.general.timeout.label")}
+          description={t("settings.general.timeout.description")}
           value={draft.request_timeout_secs}
           min={1}
           max={600}
@@ -96,8 +126,8 @@ export function GeneralSection({ draft, patch }: SectionProps) {
         />
         <SettingsDivider />
         <NumberInput
-          label="自动保存延迟（毫秒）"
-          description="输入停顿多久后自动写盘"
+          label={t("settings.general.autosave.label")}
+          description={t("settings.general.autosave.description")}
           value={draft.auto_save_ms}
           min={100}
           max={5000}
@@ -110,22 +140,22 @@ export function GeneralSection({ draft, patch }: SectionProps) {
         />
       </GroupCard>
       <GroupCard
-        title="拦截器"
-        hint="目录内 *.interceptor.js/ts 在请求前后执行；关闭后完全不加载（连解析都不发生）。"
+        title={t("settings.general.interceptors.title")}
+        hint={t("settings.general.interceptors.hint")}
       >
         <Switch
           classNames={{ label: "st-label" }}
-          label="启用目录拦截器"
-          description="受信任的本地脚本，可发起网络请求（fetch、在线模块导入）"
+          label={t("settings.general.interceptors.enable")}
+          description={t("settings.general.interceptors.enableDescription")}
           checked={draft.interceptors_enabled}
           onChange={(event) => patch({ interceptors_enabled: event.currentTarget.checked })}
         />
         <SettingsDivider />
         <Group justify="space-between" wrap="nowrap">
           <div>
-            <Text size="sm">脚本缓存</Text>
+            <Text size="sm">{t("settings.general.cache.title")}</Text>
             <Text size="xs" c="dimmed">
-              在线模块与 TS 转译结果的磁盘缓存；每天首次运行也会自动清一次
+              {t("settings.general.cache.description")}
             </Text>
           </div>
           <ScriptCacheControl />
@@ -136,10 +166,14 @@ export function GeneralSection({ draft, patch }: SectionProps) {
 }
 
 export function AppearanceSection({ draft, patch }: SectionProps) {
+  const { t } = useTranslation();
   const commitSkin = useStore((s) => s.commitSkin);
   return (
     <>
-      <GroupCard title="皮肤" hint="点选立即生效并保存；三款皮肤共享同一布局，只换色板与质感。">
+      <GroupCard
+        title={t("settings.appearance.skin.title")}
+        hint={t("settings.appearance.skin.hint")}
+      >
         <div className="skin-picker">
           {SKINS.map((skin) => (
             <SkinCard
@@ -154,16 +188,16 @@ export function AppearanceSection({ draft, patch }: SectionProps) {
           ))}
         </div>
       </GroupCard>
-      <GroupCard title="编辑器字体">
+      <GroupCard title={t("settings.appearance.font.title")}>
         <TextInput
-          label="等宽字体"
-          description="CSS font-family 写法"
+          label={t("settings.appearance.font.family")}
+          description={t("settings.appearance.font.familyDescription")}
           value={draft.font_family}
           {...stField}
           onChange={(event) => patch({ font_family: event.currentTarget.value })}
         />
         <NumberInput
-          label="字号"
+          label={t("settings.appearance.font.size")}
           value={draft.font_size}
           min={12}
           max={18}
@@ -177,18 +211,19 @@ export function AppearanceSection({ draft, patch }: SectionProps) {
 }
 
 export function EditorSection({ draft, patch }: SectionProps) {
+  const { t } = useTranslation();
   return (
-    <GroupCard title="编辑行为">
+    <GroupCard title={t("settings.editor.behavior.title")}>
       <Switch
         classNames={{ label: "st-label" }}
-        label="补全前缀忽略大小写"
-        description="输入 ge 也提示 GET、{{HO 也能提示 host"
+        label={t("settings.editor.behavior.ignoreCase")}
+        description={t("settings.editor.behavior.ignoreCaseDescription")}
         checked={draft.completion_ignore_case}
         onChange={(event) => patch({ completion_ignore_case: event.currentTarget.checked })}
       />
       <Switch
         classNames={{ label: "st-label" }}
-        label="自动换行"
+        label={t("settings.editor.behavior.wordWrap")}
         checked={draft.word_wrap}
         onChange={(event) => patch({ word_wrap: event.currentTarget.checked })}
       />
@@ -203,11 +238,12 @@ export function ProxySection({
   setProbe,
   runProbe,
 }: SectionProps) {
+  const { t } = useTranslation();
   return (
     <>
       <GroupCard
-        title="代理模式"
-        hint="自动：跟随系统代理（Windows 注册表；其他平台读环境变量）"
+        title={t("settings.proxy.mode.title")}
+        hint={t("settings.proxy.mode.hint")}
       >
         <SegmentedControl
           fullWidth
@@ -216,18 +252,18 @@ export function ProxySection({
           value={draft.proxy.mode}
           onChange={(value) => patchProxy({ mode: value as ProxyMode })}
           data={[
-            { label: "自动（系统）", value: "system" },
-            { label: "不代理", value: "direct" },
-            { label: "手动", value: "manual" },
+            { label: t("settings.proxy.mode.system"), value: "system" },
+            { label: t("settings.proxy.mode.direct"), value: "direct" },
+            { label: t("settings.proxy.mode.manual"), value: "manual" },
           ]}
         />
       </GroupCard>
 
       {draft.proxy.mode === "manual" && (
-        <GroupCard title="手动服务器">
+        <GroupCard title={t("settings.proxy.manual.title")}>
           <Group align="flex-end" gap="sm">
             <Select
-              label="协议"
+              label={t("settings.proxy.manual.protocol")}
               data={[
                 { label: "HTTP", value: "http" },
                 { label: "SOCKS5", value: "socks5" },
@@ -245,7 +281,7 @@ export function ProxySection({
               {...stField}
             />
             <TextInput
-              label="地址"
+              label={t("settings.proxy.manual.host")}
               value={draft.proxy.manual.host}
               {...stField}
               onChange={(event) =>
@@ -256,7 +292,7 @@ export function ProxySection({
               style={{ flex: 1 }}
             />
             <NumberInput
-              label="端口"
+              label={t("settings.proxy.manual.port")}
               value={draft.proxy.manual.port}
               min={1}
               max={65535}
@@ -273,7 +309,7 @@ export function ProxySection({
           </Group>
           <Group align="flex-end" gap="sm">
             <TextInput
-              label="用户名（可选）"
+              label={t("settings.proxy.manual.username")}
               value={draft.proxy.manual.username ?? ""}
               {...stField}
               onChange={(event) =>
@@ -287,7 +323,7 @@ export function ProxySection({
               style={{ flex: 1 }}
             />
             <TextInput
-              label="密码（可选）"
+              label={t("settings.proxy.manual.password")}
               type="password"
               value={draft.proxy.manual.password ?? ""}
               {...stField}
@@ -306,14 +342,14 @@ export function ProxySection({
       )}
 
       <GroupCard
-        title="连接测试"
-        hint="用当前配置（含未保存的修改）请求下列地址并显示延迟；地址会保存下来，下次打开时回显。"
+        title={t("settings.proxy.test.title")}
+        hint={t("settings.proxy.test.hint")}
       >
         <ProbeInstrument probe={probe} mode={draft.proxy.mode} />
         <div className="probe-row">
           <TextInput
             placeholder="https://example.com"
-            aria-label="测试地址"
+            aria-label={t("settings.proxy.test.addressAria")}
             value={probe.url}
             {...stField}
             style={{ flex: 1 }}
@@ -335,7 +371,9 @@ export function ProxySection({
             onClick={() => void runProbe()}
           >
             <IconPlugConnected size={14} />
-            {probe.loading ? "测试中…" : "测试连接"}
+            {probe.loading
+              ? t("settings.proxy.test.testing")
+              : t("settings.proxy.test.test")}
           </button>
         </div>
         {probe.error && <div className="probe-error">{probe.error}</div>}
@@ -348,11 +386,12 @@ export function ProxySection({
 }
 
 export function SecuritySection({ draft, patch }: SectionProps) {
+  const { t } = useTranslation();
   return (
-    <GroupCard title="证书校验">
+    <GroupCard title={t("settings.security.title")}>
       <Switch
         classNames={{ label: "st-label" }}
-        label="信任所有证书（跳过 TLS 校验）"
+        label={t("settings.security.trustAll")}
         checked={draft.trust_all_certs}
         onChange={(event) => patch({ trust_all_certs: event.currentTarget.checked })}
       />
@@ -360,14 +399,16 @@ export function SecuritySection({ draft, patch }: SectionProps) {
         className="settings-alert"
         color="red"
         variant="light"
-        title="安全警告"
+        title={t("settings.security.warningTitle")}
         classNames={{ title: "st-alert-title" }}
       >
-        开启后接受任何服务器证书（含主机名不匹配），可能被中间人攻击。
-        仅用于证书异常的内网环境。
+        {t("settings.security.warningBody")}
       </Alert>
       <Text size="sm" c="dimmed">
-        对应 CLI 的 <code>--insecure</code>；仅影响本应用发出的请求。
+        <Trans
+          i18nKey="settings.security.insecureNote"
+          components={{ code: <code /> }}
+        />
       </Text>
     </GroupCard>
   );
@@ -377,10 +418,11 @@ export function WorkspaceSection({ ignoredText, setIgnoredText }: {
   ignoredText: string;
   setIgnoredText: (value: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <GroupCard
-      title="扫描忽略的目录"
-      hint="每行一个目录名；工作区扫描时跳过同名目录，保存后立即重新扫描。"
+      title={t("settings.workspace.title")}
+      hint={t("settings.workspace.hint")}
     >
       <Textarea
         rows={6}
@@ -393,31 +435,31 @@ export function WorkspaceSection({ ignoredText, setIgnoredText }: {
 }
 
 export function ShortcutsSection({ draft, patch }: SectionProps) {
+  const { t } = useTranslation();
   return (
-    <GroupCard title="编辑器快捷键">
+    <GroupCard title={t("settings.shortcuts.title")}>
       <KeyBindingInput
-        label="运行当前请求"
+        label={t("settings.shortcuts.runRequest")}
         value={draft.run_request_key}
         onChange={(binding) => patch({ run_request_key: binding })}
       />
       <KeyBindingInput
-        label="运行全部请求"
+        label={t("settings.shortcuts.runAll")}
         value={draft.run_all_key}
         onChange={(binding) => patch({ run_all_key: binding })}
       />
       <KeyBindingInput
-        label="触发代码提示"
+        label={t("settings.shortcuts.suggest")}
         value={draft.trigger_suggest_key}
         onChange={(binding) => patch({ trigger_suggest_key: binding })}
       />
       <KeyBindingInput
-        label="格式化（选中或整篇）"
+        label={t("settings.shortcuts.format")}
         value={draft.format_key}
         onChange={(binding) => patch({ format_key: binding })}
       />
       <Text size="sm" c="dimmed">
-        固定键位：Ctrl+S 保存 · Ctrl+点击 跳转定义 · 中键关闭标签 ·
-        行号区 ▶ 运行单请求
+        {t("settings.shortcuts.fixed")}
       </Text>
     </GroupCard>
   );

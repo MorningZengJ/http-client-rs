@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
+import { useTranslation } from "react-i18next";
 import { activeTab, useStore } from "../store";
 import { api } from "../api";
 import { TabBar } from "./TabBar";
@@ -36,6 +37,7 @@ const DEFAULT_FONT_SIZE = 13;
 registerHttpLanguage();
 
 export function EditorPane() {
+  const { t } = useTranslation();
   const tab = useStore(activeTab);
   const setContent = useStore((s) => s.setContent);
   const settings = useStore((s) => s.settings);
@@ -71,7 +73,9 @@ export function EditorPane() {
         options: {
           glyphMarginClassName: "run-glyph",
           glyphMarginHoverMessage: {
-            value: `Run **${request.name ?? request.url}**`,
+            value: t("editor.runHover", {
+              name: request.name ?? request.url,
+            }),
           },
         },
       })),
@@ -106,7 +110,7 @@ export function EditorPane() {
           options: {
             inlineClassName: "jump-link",
             hoverMessage: {
-              value: "**Ctrl+Click** to go to definition",
+              value: t("editor.jumpHover"),
             },
           },
         })),
@@ -192,13 +196,18 @@ export function EditorPane() {
     if (issues.length === 0) return;
     const shown = issues
       .slice(0, 3)
-      .map((issue) => `第 ${issue.line} 行：${issue.reason}`);
-    const suffix = issues.length > 3 ? `；等 ${issues.length} 处` : "";
+      .map((issue) =>
+        t("editor.format.line", { line: issue.line, reason: issue.reason }),
+      );
+    const suffix =
+      issues.length > 3
+        ? t("editor.format.moreIssues", { count: issues.length - 3 })
+        : "";
     notify({
       level: "warning",
-      title: "部分内容未格式化",
-      detail: `${shown.join("；")}${suffix}`,
-      source: "Format",
+      title: t("editor.format.partiallyFormatted"),
+      detail: `${shown.join(t("editor.format.issueSeparator"))}${suffix}`,
+      source: t("source.format"),
     });
   };
 
@@ -227,9 +236,9 @@ export function EditorPane() {
     const fail = (message: string) => {
       notify({
         level: "error",
-        title: "格式化失败",
+        title: t("editor.format.failed"),
         detail: message,
-        source: "Format",
+        source: t("source.format"),
       });
     };
     const selection = editor.getSelection();
@@ -255,9 +264,9 @@ export function EditorPane() {
       if (model.getVersionId() !== version) {
         notify({
           level: "info",
-          title: "格式化已取消",
-          detail: "格式化期间文档有改动",
-          source: "Format",
+          title: t("editor.format.cancelled"),
+          detail: t("editor.format.documentChanged"),
+          source: t("source.format"),
         });
         return;
       }
@@ -306,7 +315,11 @@ export function EditorPane() {
         action = editor.getAction(actionId);
       }
       if (!action?.isSupported()) {
-        fail(`当前文件类型（${displayLanguageForPath(current.path)}）暂不支持格式化。`);
+        fail(
+          t("editor.format.unsupportedType", {
+            language: displayLanguageForPath(current.path),
+          }),
+        );
         return;
       }
       try {
@@ -329,9 +342,9 @@ export function EditorPane() {
       if (model.getVersionId() !== version) {
         notify({
           level: "info",
-          title: "格式化已取消",
-          detail: "格式化期间文档有改动",
-          source: "Format",
+          title: t("editor.format.cancelled"),
+          detail: t("editor.format.documentChanged"),
+          source: t("source.format"),
         });
         return;
       }
@@ -357,7 +370,11 @@ export function EditorPane() {
       return;
     }
 
-    fail(`当前文件类型（${displayLanguageForPath(current.path)}）暂不支持格式化。`);
+    fail(
+      t("editor.format.unsupportedType", {
+        language: displayLanguageForPath(current.path),
+      }),
+    );
   };
 
   // The status bar's 格式化 button drives `formatBuffer` above; the
@@ -645,10 +662,8 @@ export function EditorPane() {
         <TabBar />
         <div className="editor-empty">
           <div className="mark">httpc</div>
-          <p>Open a .http file to start sending requests.</p>
-          <div className="hint">
-            Add a folder in the workspace, or use ＋ to create a file
-          </div>
+          <p>{t("editor.emptyTitle")}</p>
+          <div className="hint">{t("editor.emptyHint")}</div>
         </div>
       </main>
     );
@@ -691,7 +706,7 @@ export function EditorPane() {
               horizontalScrollbarSize: 10,
             },
           }}
-          loading={<div className="editor-empty">Loading editor…</div>}
+          loading={<div className="editor-empty">{t("editor.loading")}</div>}
         />
       </div>
     </main>

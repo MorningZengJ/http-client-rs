@@ -1,3 +1,5 @@
+import i18n from "./i18n";
+
 /** Human byte size for the editor status row and response meta (`2.1 KB`). */
 export function formatBytes(bytes: number): string {
   if (bytes < 1024) return `${bytes} B`;
@@ -24,7 +26,7 @@ export function statusClass(status: number): string {
 
 /** Epoch ms → `14:32:05` for the execution-summary clock. */
 export function formatClock(ms: number): string {
-  return new Date(ms).toLocaleTimeString();
+  return new Date(ms).toLocaleTimeString(i18n.language);
 }
 
 /**

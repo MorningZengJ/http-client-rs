@@ -6,6 +6,7 @@ import {
   IconTerminal,
 } from "@tabler/icons-react";
 import type { ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 import { toCurl } from "../curl";
 import { copyText } from "../clipboard";
 import { useStore } from "../store";
@@ -38,6 +39,7 @@ export async function jumpToEntry(entry: HistoryEntry): Promise<void> {
  * ExecutionSummary's ⋮ menu, so the two stay in sync.
  */
 export function RequestActionItems({ entry }: { entry: HistoryEntry }): ReactNode {
+  const { t } = useTranslation();
   const running = useStore((s) => s.running);
   const request = entry.result.request;
   return (
@@ -46,27 +48,27 @@ export function RequestActionItems({ entry }: { entry: HistoryEntry }): ReactNod
         leftSection={<IconArrowUpRight size={14} />}
         onClick={() => void jumpToEntry(entry)}
       >
-        跳转到文件位置
+        {t("requestActions.jump")}
       </Menu.Item>
       <Menu.Item
         leftSection={<IconPlayerPlay size={14} />}
         disabled={running}
         onClick={() => void useStore.getState().rerunHistory(entry.id)}
       >
-        再次运行
+        {t("common.runAgain")}
       </Menu.Item>
       <Menu.Divider />
       <Menu.Item
         leftSection={<IconTerminal size={14} />}
         onClick={() => void copyText(toCurl(request))}
       >
-        复制 cURL
+        {t("requestActions.copyCurl")}
       </Menu.Item>
       <Menu.Item
         leftSection={<IconCopy size={14} />}
         onClick={() => void copyText(request.url)}
       >
-        复制 URL
+        {t("requestActions.copyUrl")}
       </Menu.Item>
     </>
   );

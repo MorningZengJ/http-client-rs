@@ -1,6 +1,7 @@
 import { Menu } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
 import { useState } from "react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import type { HistoryEntry } from "../types";
 import { RequestActionItems } from "./RequestActions";
@@ -43,6 +44,7 @@ function HistoryRow({
   entry: HistoryEntry;
   selected: boolean;
 }) {
+  const { t, i18n } = useTranslation();
   const selectHistory = useStore((s) => s.selectHistory);
   const deleteHistory = useStore((s) => s.deleteHistory);
   const [menuOpen, setMenuOpen] = useState(false);
@@ -50,7 +52,7 @@ function HistoryRow({
   const title = request.name ?? request.url;
   const sub = [
     request.name ? request.url : null,
-    new Date(entry.ranAt).toLocaleTimeString(),
+    new Date(entry.ranAt).toLocaleTimeString(i18n.language),
   ]
     .filter(Boolean)
     .join(" · ");
@@ -110,7 +112,7 @@ function HistoryRow({
           <button
             type="button"
             className="hist-remove"
-            title="Remove from history"
+            title={t("history.remove")}
             onClick={(ev) => {
               ev.stopPropagation();
               deleteHistory(entry.id);
@@ -134,6 +136,7 @@ function HistoryRow({
  * a stale path after a rename is harmless).
  */
 export function HistoryPanel() {
+  const { t } = useTranslation();
   const history = useStore((s) => s.history);
   const selectedId = useStore((s) => s.selectedHistoryId);
   const groups = groupHistory(history);
@@ -141,9 +144,7 @@ export function HistoryPanel() {
   return (
     <aside className="request-rail history-panel">
       {history.length === 0 && (
-        <div className="rail-empty">
-          No request history yet. Run a request and it shows up here.
-        </div>
+        <div className="rail-empty">{t("history.empty")}</div>
       )}
       {groups.map((group) => (
         <div key={group.path}>

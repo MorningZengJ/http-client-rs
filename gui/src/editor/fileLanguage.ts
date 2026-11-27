@@ -70,6 +70,8 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   ".yml": "yaml",
 };
 
+import i18n from "../i18n";
+
 /** Monaco language id for a path; custom `.http` language for request files. */
 export function languageIdForPath(path: string): string {
   if (isHttpPath(path)) return "http";
@@ -81,7 +83,7 @@ export function languageIdForPath(path: string): string {
 /** Short status-bar label for the current file. */
 export function displayLanguageForPath(path: string): string {
   if (isHttpPath(path)) return "HTTP";
-  if (isInterceptorPath(path)) return "拦截器";
+  if (isInterceptorPath(path)) return i18n.t("editor.languageInterceptor");
   if (isEnvPath(path)) return "JSON";
   const language = languageIdForPath(path);
   const labels: Record<string, string> = {

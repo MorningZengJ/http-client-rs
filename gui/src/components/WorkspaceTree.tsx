@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { Button, ScrollArea, Text } from "@mantine/core";
+import { useTranslation } from "react-i18next";
 import {
   IconBraces,
   IconChevronDown,
@@ -29,6 +30,7 @@ interface NodeRowProps {
 }
 
 function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
+  const { t } = useTranslation();
   const openPath = useStore((s) => s.openPath);
   const removeFolder = useStore((s) => s.removeFolder);
   const [newOpen, setNewOpen] = useState(false);
@@ -40,13 +42,13 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
         <div
           className="tree-row dir"
           style={{ paddingLeft: 8 + depth * 14 }}
-          title={`${node.path} — hover ＋ to create a file here`}
+          title={t("workspace.folderHint", { path: node.path })}
         >
           <button
             type="button"
             className="tree-chevron"
             onClick={() => toggle(node.path)}
-            aria-label={isOpen ? "Collapse" : "Expand"}
+            aria-label={isOpen ? t("common.collapse") : t("common.expand")}
           >
             {isOpen ? (
               <IconChevronDown size={14} />
@@ -64,8 +66,8 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
           <button
             type="button"
             className="tree-new"
-            title={`New file in ${node.name}`}
-            aria-label={`New file in ${node.name}`}
+            title={t("workspace.newFileIn", { name: node.name })}
+            aria-label={t("workspace.newFileIn", { name: node.name })}
             onClick={(e) => {
               e.stopPropagation();
               setNewOpen(true);
@@ -77,7 +79,7 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
             <button
               type="button"
               className="tree-remove"
-              title="Remove from workspace"
+              title={t("workspace.removeRoot")}
               onClick={(e) => {
                 e.stopPropagation();
                 void removeFolder(node.path);
@@ -146,6 +148,7 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
 }
 
 export function WorkspaceTree() {
+  const { t } = useTranslation();
   const roots = useStore((s) => s.workspaceRoots);
   const workspace = useStore((s) => s.workspace);
   const activePath = useStore((s) => s.activePath);
@@ -217,7 +220,7 @@ export function WorkspaceTree() {
           <button
             type="button"
             className="panel-btn"
-            title="Open file…"
+            title={t("workspace.openFile")}
             onClick={() => void openFilePicker()}
           >
             <IconFileImport size={16} />
@@ -225,7 +228,7 @@ export function WorkspaceTree() {
           <button
             type="button"
             className="panel-btn"
-            title="Rescan workspace"
+            title={t("workspace.rescan")}
             onClick={() => void rescan()}
             disabled={!hasRoots}
           >
@@ -234,7 +237,7 @@ export function WorkspaceTree() {
           <button
             type="button"
             className="panel-btn"
-            title="Add folder"
+            title={t("workspace.addFolder")}
             onClick={() => void addFolder()}
           >
             <IconFolderPlus size={16} />
@@ -242,7 +245,7 @@ export function WorkspaceTree() {
           <button
             type="button"
             className="panel-btn"
-            title="Settings"
+            title={t("common.settings")}
             onClick={() => useStore.getState().openSettings()}
           >
             <IconSettings size={16} />
@@ -252,10 +255,10 @@ export function WorkspaceTree() {
 
       {!hasRoots ? (
         <div className="rail-empty">
-          Add a folder to browse its request and code files here.
+          {t("workspace.empty")}
           <div style={{ marginTop: 10 }}>
             <Button size="xs" variant="default" onClick={() => void addFolder()}>
-              Add folder…
+              {t("workspace.addFolderButton")}
             </Button>
           </div>
         </div>
@@ -273,8 +276,7 @@ export function WorkspaceTree() {
           ))}
           {fileCount === 0 && (
             <Text size="xs" c="dimmed" p="sm">
-              No supported files found in the mounted folders. Hover a folder
-              and click ＋ to create a request.
+              {t("workspace.noFiles")}
             </Text>
           )}
         </ScrollArea.Autosize>

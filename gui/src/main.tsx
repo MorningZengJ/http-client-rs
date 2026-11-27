@@ -8,6 +8,9 @@ import "@fontsource/ibm-plex-sans/400.css";
 import "@fontsource/ibm-plex-sans/500.css";
 import "@fontsource/ibm-plex-sans/600.css";
 import "@mantine/core/styles.css";
+// Side-effect init: must run before App's module graph evaluates so the
+// first render is already translated.
+import "./i18n";
 import App from "./App";
 // After App so skin CSS lands after App.css (belt-and-braces: the
 // `:root[data-skin]` blocks already win on specificity).

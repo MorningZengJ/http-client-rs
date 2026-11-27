@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import {
   classifyBody,
   type BodyFormatResult,
@@ -200,7 +201,10 @@ function parseBlock(
       continue;
     }
     if (isMisplacedInHeader(lines[i])) {
-      block.error = `第 ${i + 1} 行：请求行前出现不支持的文件引用/脚本`;
+      block.error = i18n.t("editor.format.line", {
+        line: i + 1,
+        reason: i18n.t("editor.formatter.misplacedFileRefBeforeRequest"),
+      });
       return block;
     }
     break;
@@ -220,13 +224,19 @@ function parseBlock(
       continue;
     }
     if (isMisplacedInHeader(lines[i])) {
-      block.error = `第 ${i + 1} 行：header 区出现不支持的文件引用/脚本`;
+      block.error = i18n.t("editor.format.line", {
+        line: i + 1,
+        reason: i18n.t("editor.formatter.misplacedFileRefInHeader"),
+      });
       return block;
     }
     const colon = lines[i].indexOf(":");
     const name = colon < 0 ? "" : lines[i].slice(0, colon).trim();
     if (colon < 0 || name === "") {
-      block.error = `第 ${i + 1} 行：header 缺少 'Name: Value'`;
+      block.error = i18n.t("editor.format.line", {
+        line: i + 1,
+        reason: i18n.t("editor.formatter.missingHeader"),
+      });
       return block;
     }
     block.headerLines.push(i);
@@ -241,7 +251,10 @@ function parseBlock(
   }
   if (bodyFirst >= end) return block;
   if (startsWithUnsupportedDirective(lines[bodyFirst])) {
-    block.error = `第 ${bodyFirst + 1} 行：body 起始处不支持 > 脚本/非法指令`;
+    block.error = i18n.t("editor.format.line", {
+      line: bodyFirst + 1,
+      reason: i18n.t("editor.formatter.unsupportedDirective"),
+    });
     return block;
   }
   block.bodyStart = bodyFirst;
@@ -265,7 +278,7 @@ function parseBlock(
     const rawLines = lines.slice(from, to + 1);
     const fileRef = rawLines.some(isFileRefLine);
     const classified = fileRef
-      ? { kind: "unknown" as const, skip: "body 含 `< file` 引用，已跳过" }
+      ? { kind: "unknown" as const, skip: i18n.t("editor.formatter.fileRefSkipped") }
       : classifyBody(rawLines.join("\n"), contentTypes);
     block.runs.push({
       start: from,
@@ -487,11 +500,11 @@ export async function formatHttpDocument(
   const { lines, finalNewline } = splitLines(
     bom === "" ? content : content.slice(1),
   );
-  if (lines.length === 0) return none("文件为空");
+  if (lines.length === 0) return none(i18n.t("editor.formatter.emptyFile"));
 
   const blocks = parseBlocks(lines);
   if (!blocks.some((block) => block.requestLine !== null)) {
-    return none("未找到请求块");
+    return none(i18n.t("editor.formatter.noRequestBlocks"));
   }
 
   const errorsFor = (targets: RawBlock[]): HttpSkip[] =>
@@ -514,7 +527,7 @@ export async function formatHttpDocument(
         block.requestLine !== null &&
         overlapsSelection(block, startLine, endLine),
     );
-    if (hits.length === 0) return none("选中区域不包含可格式化的请求");
+    if (hits.length === 0) return none(i18n.t("editor.formatter.selectionNoRequest"));
 
     if (hits.length === 1) {
       const candidates = hits[0].runs.filter(
@@ -538,7 +551,7 @@ export async function formatHttpDocument(
     if (blocked.length > 0) return none(blocked[0].reason);
     if (bodyTarget.skip !== null) return none(bodyTarget.skip);
     if (bodyTarget.kind === "unknown") {
-      return none("该 body 类型暂不支持格式化");
+      return none(i18n.t("editor.formatter.unsupportedBodyType"));
     }
     const rawText = bodyTarget.rawLines.join("\n");
     const result = await formatRun(rawText, bodyTarget.kind, eol);
@@ -590,7 +603,10 @@ export async function formatHttpDocument(
         continue;
       }
       if (run.kind === "unknown") {
-        skipped.push({ line: run.start + 1, reason: "该 body 类型暂不支持格式化" });
+        skipped.push({
+          line: run.start + 1,
+          reason: i18n.t("editor.formatter.unsupportedBodyType"),
+        });
         continue;
       }
       const result = await formatRun(run.rawLines.join("\n"), run.kind, eol);

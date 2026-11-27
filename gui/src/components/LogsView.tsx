@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState, type MouseEvent } from "react";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { basename } from "../path";
 import { useCopyFeedback } from "./ExchangeParts";
 import {
@@ -28,12 +29,9 @@ const KIND_LABEL: Record<Exclude<LogAnalysis["kind"], "text">, string> = {
  * back to the exact original message.
  */
 export function LogsView({ logs }: { logs: ScriptLog[] }) {
+  const { t } = useTranslation();
   if (logs.length === 0) {
-    return (
-      <div className="resp-empty">
-        No console output from interceptors in this run.
-      </div>
-    );
+    return <div className="resp-empty">{t("logs.empty")}</div>;
   }
   return (
     <div className="logs-list">
@@ -45,6 +43,7 @@ export function LogsView({ logs }: { logs: ScriptLog[] }) {
 }
 
 function LogEntry({ entry }: { entry: ScriptLog }) {
+  const { t } = useTranslation();
   const analysis = useMemo(
     () => analyzeLogMessage(entry.message),
     [entry.message],
@@ -76,8 +75,10 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
           type="button"
           className="log-chevron"
           aria-expanded={expanded}
-          aria-label={expanded ? "折叠日志" : "展开日志"}
-          title={expanded ? "折叠" : "展开"}
+          aria-label={
+            expanded ? t("logs.collapseAria") : t("logs.expandAria")
+          }
+          title={expanded ? t("common.collapse") : t("common.expand")}
           onClick={toggleExpanded}
         >
           {expanded ? "▾" : "▸"}
@@ -94,14 +95,18 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
         )}
         <span className="toolbar-spacer" />
         {analysis.canToggle && (
-          <div className="body-seg" role="group" aria-label="日志显示格式">
+          <div
+            className="body-seg"
+            role="group"
+            aria-label={t("logs.formatAria")}
+          >
             <button
               type="button"
               className={showFormatted ? "on" : ""}
               aria-pressed={showFormatted}
               onClick={() => setShowFormatted(true)}
             >
-              格式化
+              {t("common.format")}
             </button>
             <button
               type="button"
@@ -109,15 +114,15 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
               aria-pressed={!showFormatted}
               onClick={() => setShowFormatted(false)}
             >
-              原文
+              {t("common.raw")}
             </button>
           </div>
         )}
         <button
           type="button"
           className={copiedKey === "log" ? "sec-btn copied" : "sec-btn"}
-          title={copiedKey === "log" ? "已复制" : "复制原始输出"}
-          aria-label="复制原始输出"
+          title={copiedKey === "log" ? t("common.copied") : t("logs.copyRaw")}
+          aria-label={t("logs.copyRaw")}
           onClick={() => void copy(entry.message, "log")}
         >
           {copiedKey === "log" ? (
@@ -138,7 +143,7 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
         {analysis.tooLarge ? (
           <>
             <div className="log-note">
-              消息超过 {Math.round(MAX_FORMAT_CHARS / 1024)} KB，仅显示原文。
+              {t("logs.tooLarge", { kb: Math.round(MAX_FORMAT_CHARS / 1024) })}
             </div>
             <RawText text={entry.message} />
           </>
@@ -234,6 +239,7 @@ function stripTrailingBreak(html: string): string {
 }
 
 function FormRows({ pairs }: { pairs: [string, string][] }) {
+  const { t } = useTranslation();
   return (
     <div className="log-scroll">
       <div className="log-form">
@@ -242,7 +248,7 @@ function FormRows({ pairs }: { pairs: [string, string][] }) {
             <span className="log-form-key">{key}</span>
             <span className="log-form-value">
               {value === "" ? (
-                <span className="log-form-empty">(空)</span>
+                <span className="log-form-empty">{t("logs.emptyValue")}</span>
               ) : (
                 value
               )}
@@ -255,23 +261,20 @@ function FormRows({ pairs }: { pairs: [string, string][] }) {
 }
 
 function ImagePreview({ src }: { src: string }) {
+  const { t } = useTranslation();
   const [failed, setFailed] = useState(false);
   useEffect(() => {
     setFailed(false);
   }, [src]);
 
   if (failed) {
-    return (
-      <div className="log-note">
-        图片无法解码；切到“原文”可查看 data URI。
-      </div>
-    );
+    return <div className="log-note">{t("logs.imageDecodeFailed")}</div>;
   }
   return (
     <div className="log-image">
       <img
         src={src}
-        alt="日志中的图片"
+        alt={t("logs.imageAlt")}
         loading="lazy"
         decoding="async"
         onError={() => setFailed(true)}

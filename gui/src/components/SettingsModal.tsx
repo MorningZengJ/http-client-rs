@@ -1,7 +1,13 @@
 import { useEffect, useRef, useState } from "react";
 import { Button, Group, Modal, Text } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { api } from "../api";
+import {
+  applyLanguage,
+  getCachedSystemLocale,
+  rememberSystemLocale,
+} from "../i18n";
 import { useStore } from "../store";
 import type { AppSettings, ProxySettings } from "../types";
 import { categoryMeta } from "./settings/catalog";
@@ -28,6 +34,7 @@ import type { ProbeState } from "./settings/widgets";
  * `./settings/*`; this file owns state and composition only.
  */
 export function SettingsModal() {
+  const { t } = useTranslation();
   const opened = useStore((s) => s.settingsOpen);
   const close = useStore((s) => s.closeSettings);
   const saved = useStore((s) => s.settings);
@@ -109,6 +116,13 @@ export function SettingsModal() {
     try {
       await api.saveSettings(next);
       useStore.getState().setSettings(next);
+      const osLocale =
+        next.language === "auto"
+          ? (getCachedSystemLocale() ??
+            (await api.systemLocale().catch(() => null)))
+          : null;
+      rememberSystemLocale(osLocale);
+      applyLanguage(next.language, osLocale);
       if (ignoreListChanged) void useStore.getState().rescanWorkspace();
       // Light confirmation before the dialog retires.
       setSaving(false);
@@ -126,7 +140,7 @@ export function SettingsModal() {
     if (!draft) return;
     const url = probe.url.trim();
     if (!url) {
-      setProbe((current) => ({ ...current, error: "请先输入测试地址" }));
+      setProbe((current) => ({ ...current, error: t("settings.testUrlRequired") }));
       return;
     }
     setProbe((current) => ({ ...current, loading: true, error: null, result: null }));
@@ -153,7 +167,7 @@ export function SettingsModal() {
     if (!draft) {
       return (
         <Text size="sm" c="dimmed">
-          加载设置中…
+          {t("settings.loading")}
         </Text>
       );
     }
@@ -168,7 +182,11 @@ export function SettingsModal() {
     };
     return (
       <>
-        <PanelHead eyebrow={meta.eyebrow} title={meta.label} desc={meta.desc} />
+        <PanelHead
+          eyebrow={meta.eyebrow}
+          title={t(meta.labelKey)}
+          desc={t(meta.descKey)}
+        />
         <div className="settings-groups">
           {category === "general" && <GeneralSection {...props} />}
           {category === "appearance" && <AppearanceSection {...props} />}
@@ -188,7 +206,7 @@ export function SettingsModal() {
     <Modal
       opened={opened}
       onClose={close}
-      title="设置"
+      title={t("settings.title")}
       // Mantine derives `size` as rem (51.25rem → 666px under this
       // app's 13px root) and pins it as BOTH flex-basis and max-width —
       // flex-basis beats `width`. All three are pinned here in px, and
@@ -196,7 +214,7 @@ export function SettingsModal() {
       size="820px"
       centered
       closeOnClickOutside={false}
-      closeButtonProps={{ className: "settings-close", "aria-label": "Close settings" }}
+      closeButtonProps={{ className: "settings-close", "aria-label": t("settings.closeAria") }}
       styles={{
         content: {
           flexBasis: "min(820px, calc(100vw - 40px))",
@@ -256,7 +274,7 @@ export function SettingsModal() {
       <Group justify="flex-end" gap={10} className="settings-footer">
         {saveError && (
           <Text size="sm" className="st-save-error" style={{ flex: 1 }}>
-            保存失败：{saveError}
+            {t("settings.saveFailed", { error: saveError })}
           </Text>
         )}
         <Button
@@ -265,7 +283,7 @@ export function SettingsModal() {
           onClick={close}
           disabled={saving}
         >
-          取消
+          {t("common.cancel")}
         </Button>
         <Button
           className="st-btn-save"
@@ -275,10 +293,10 @@ export function SettingsModal() {
         >
           {savedFlash ? (
             <>
-              <IconCheck size={14} /> 已保存
+              <IconCheck size={14} /> {t("settings.saved")}
             </>
           ) : (
-            "保存"
+            t("common.save")
           )}
         </Button>
       </Group>

@@ -1,5 +1,6 @@
 import { useEffect, useRef } from "react";
 import { IconFileCode, IconSparkles } from "@tabler/icons-react";
+import { Trans, useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { decodeBody } from "../bytes";
@@ -9,14 +10,13 @@ import type { ExecResponse, RunResult } from "../types";
 
 /** Response `Set-Cookie` headers as `name=value` rows with attributes. */
 function CookiesList({ response }: { response: ExecResponse }) {
+  const { t } = useTranslation();
   const cookies = response.headers.filter(
     ([name]) => name.toLowerCase() === "set-cookie",
   );
   if (cookies.length === 0) {
     return (
-      <div className="resp-empty">
-        No cookies were returned in this response.
-      </div>
+      <div className="resp-empty">{t("responsePanel.noCookies")}</div>
     );
   }
   return (
@@ -49,6 +49,7 @@ interface TabsProps {
 }
 
 function ResponseTabs({ result, running }: TabsProps) {
+  const { t } = useTranslation();
   const view = useLayout((s) => s.respView);
   const setView = useLayout((s) => s.setRespView);
   const { response } = result;
@@ -56,20 +57,25 @@ function ResponseTabs({ result, running }: TabsProps) {
   return (
     <>
       <TabRow
-        label="Response views"
+        label={t("responsePanel.viewsAria")}
         value={view}
         onChange={setView}
         tabs={[
-          { value: "body", label: "Body" },
-          { value: "headers", label: `Headers ${response.headers.length}` },
-          { value: "cookies", label: "Cookies" },
-          { value: "logs", label: "Logs" },
+          { value: "body", label: t("responsePanel.body") },
+          {
+            value: "headers",
+            label: t("responsePanel.headers", {
+              count: response.headers.length,
+            }),
+          },
+          { value: "cookies", label: t("responsePanel.cookies") },
+          { value: "logs", label: t("responsePanel.logs") },
         ]}
       />
       <div className="resp-panes">
         <Pane active={view === "body"}>
           {response.body.length === 0 ? (
-            <div className="resp-empty">The response has no body.</div>
+            <div className="resp-empty">{t("responsePanel.noBody")}</div>
           ) : (
             <BodyView raw={decodeBody(response.body)} />
           )}
@@ -77,7 +83,7 @@ function ResponseTabs({ result, running }: TabsProps) {
         <Pane active={view === "headers"}>
           <HeaderTable
             headers={response.headers}
-            emptyText="This response has no headers."
+            emptyText={t("responsePanel.noHeaders")}
           />
         </Pane>
         <Pane active={view === "cookies"}>
@@ -89,7 +95,8 @@ function ResponseTabs({ result, running }: TabsProps) {
         {running && (
           <div className="resp-overlay">
             <div className="resp-empty">
-              Sending request<span className="k">…</span>
+              {t("responsePanel.sendingPrefix")}
+              <span className="k">…</span>
             </div>
           </div>
         )}
@@ -104,6 +111,7 @@ function ResponseTabs({ result, running }: TabsProps) {
  * Requests-list clicks cannot disturb what is shown here).
  */
 export function ResponsePanel() {
+  const { t } = useTranslation();
   const entry = useStore((s) =>
     s.history.find((h) => h.id === s.selectedHistoryId),
   );
@@ -133,7 +141,8 @@ export function ResponsePanel() {
 
       {!entry && running && (
         <div className="resp-empty">
-          Sending request<span className="k">…</span>
+          {t("responsePanel.sendingPrefix")}
+          <span className="k">…</span>
         </div>
       )}
 
@@ -143,8 +152,10 @@ export function ResponsePanel() {
             <IconFileCode size={56} strokeWidth={1.25} />
             <IconSparkles size={18} className="spark" />
           </div>
-          Select a <span className="k">history</span> entry to see its
-          status, timing and body here.
+          <Trans
+            i18nKey="responsePanel.selectHistory"
+            components={{ k: <span className="k" /> }}
+          />
         </div>
       )}
     </aside>

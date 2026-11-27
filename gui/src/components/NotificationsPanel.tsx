@@ -1,4 +1,5 @@
 import { useId, useLayoutEffect, type ReactElement } from "react";
+import { useTranslation } from "react-i18next";
 import {
   IconAlertTriangle,
   IconChevronDown,
@@ -25,6 +26,7 @@ const LEVEL_ICON: Record<NotifyLevel, ReactElement> = {
 };
 
 function NotificationRow({ entry }: { entry: NotificationEntry }) {
+  const { t } = useTranslation();
   const dismiss = useNotifications((s) => s.dismiss);
   const toggleExpanded = useNotifications((s) => s.toggleExpanded);
   const detailId = useId();
@@ -54,15 +56,25 @@ function NotificationRow({ entry }: { entry: NotificationEntry }) {
         <span className="notify-source">{entry.source}</span>
       )}
       <span className="notify-time">{formatClock(entry.at)}</span>
-      {!entry.read && <span className="notify-dot" aria-label="Unread" />}
+      {!entry.read && (
+        <span className="notify-dot" aria-label={t("common.unread")} />
+      )}
       {hasDetail && (
         <button
           type="button"
           className="notify-expand"
           aria-expanded={entry.expanded}
           aria-controls={detailId}
-          aria-label={entry.expanded ? "收起详情" : "展开详情"}
-          title={entry.expanded ? "收起详情" : "展开详情"}
+          aria-label={
+            entry.expanded
+              ? t("notifications.collapseDetails")
+              : t("notifications.expandDetails")
+          }
+          title={
+            entry.expanded
+              ? t("notifications.collapseDetails")
+              : t("notifications.expandDetails")
+          }
           onClick={(e) => {
             e.stopPropagation();
             toggleExpanded(entry.id);
@@ -78,7 +90,7 @@ function NotificationRow({ entry }: { entry: NotificationEntry }) {
       <button
         type="button"
         className="notify-remove"
-        title="Dismiss"
+        title={t("common.dismiss")}
         onClick={(e) => {
           e.stopPropagation();
           dismiss(entry.id);
@@ -110,6 +122,7 @@ function NotificationRow({ entry }: { entry: NotificationEntry }) {
  * chevron for the full multi-line text.
  */
 export function NotificationsPanel() {
+  const { t } = useTranslation();
   const entries = useNotifications((s) => s.entries);
   const markAllRead = useNotifications((s) => s.markAllRead);
   const clearAll = useNotifications((s) => s.clearAll);
@@ -127,7 +140,7 @@ export function NotificationsPanel() {
           <button
             type="button"
             className="panel-btn"
-            title="Clear all"
+            title={t("common.clearAll")}
             disabled={entries.length === 0}
             onClick={() => clearAll()}
           >
@@ -136,9 +149,7 @@ export function NotificationsPanel() {
         </div>
       </div>
       {entries.length === 0 ? (
-        <div className="rail-empty">
-          No notifications yet. Failures and warnings show up here.
-        </div>
+        <div className="rail-empty">{t("notifications.empty")}</div>
       ) : (
         <div className="notify-list" role="log">
           {entries.map((entry) => (

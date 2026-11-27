@@ -333,6 +333,14 @@ pub fn get_settings(settings: tauri::State<'_, SettingsStore>) -> AppSettings {
     settings.get()
 }
 
+/// OS locale as a BCP-47 tag (e.g. `zh-CN`); the frontend uses it when
+/// the persisted UI language is `auto`. `None` when the platform cannot
+/// report one — the frontend then falls back to the webview language.
+#[tauri::command]
+pub fn system_locale() -> Option<String> {
+    sys_locale::get_locale()
+}
+
 /// The proxy URL the saved settings actually resolve to (status bar
 /// readout); `None` when traffic goes out directly or follows the
 /// shell environment.

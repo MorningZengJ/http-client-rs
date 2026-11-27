@@ -1,5 +1,6 @@
 import { ActionIcon, TextInput } from "@mantine/core";
 import { IconCheck, IconX } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { bindingFromEvent, formatBinding } from "../../editor/shortcuts";
 import type { SkinMeta } from "../../skins";
 import type { ProbeResult, ProxyMode, SkinKind } from "../../types";
@@ -32,6 +33,17 @@ function probeStatusClass(result: ProbeResult | null): string {
   return "status-4xx"; // transport failure reads in the alert hue
 }
 
+/** Probe `error_kind` values from the Rust transport classifier. */
+const ERROR_KIND_KEYS = {
+  timeout: "settings.probe.errorKinds.timeout",
+  dns: "settings.probe.errorKinds.dns",
+  connection_refused: "settings.probe.errorKinds.connection_refused",
+  auth_failed: "settings.probe.errorKinds.auth_failed",
+  tls_error: "settings.probe.errorKinds.tls_error",
+  http_error: "settings.probe.errorKinds.http_error",
+  unknown: "settings.probe.errorKinds.unknown",
+} as const;
+
 /**
  * The dialog's signature: a connection probe rendered as the response
  * panel's instrument — status strip, big glowing latency, mono meta.
@@ -45,8 +57,20 @@ export function ProbeInstrument({
   probe: ProbeState;
   mode: ProxyMode;
 }) {
+  const { t } = useTranslation();
   const result = probe.result;
   const host = hostOf(probe.url);
+  const modeLabel =
+    mode === "system"
+      ? t("settings.proxy.mode.system")
+      : mode === "direct"
+        ? t("settings.proxy.mode.direct")
+        : t("settings.proxy.mode.manual");
+  const kindKey =
+    result?.error_kind != null &&
+    result.error_kind in ERROR_KIND_KEYS
+      ? ERROR_KIND_KEYS[result.error_kind as keyof typeof ERROR_KIND_KEYS]
+      : ERROR_KIND_KEYS.unknown;
   return (
     <div
       className={`readout probe-instrument ${probeStatusClass(result)}`}
@@ -62,16 +86,24 @@ export function ProbeInstrument({
             result.success ? (
               <>
                 <IconCheck size={12} className="probe-meta-icon" />
-                {` 可连接 · HTTP ${result.status_code} · ${mode} · ${host}`}
+                {t("settings.probe.connected", {
+                  status: result.status_code,
+                  mode: modeLabel,
+                  host,
+                })}
               </>
             ) : (
               <>
                 <IconX size={12} className="probe-meta-icon" />
-                {` ${result.error_kind ?? "failed"} · ${mode} · ${host}`}
+                {t("settings.probe.failed", {
+                  kind: t(kindKey),
+                  mode: modeLabel,
+                  host,
+                })}
               </>
             )
           ) : (
-            "输入地址，测试当前代理能否出站"
+            t("settings.probe.idle")
           )}
         </span>
       </div>
@@ -94,6 +126,7 @@ export function SkinCard({
   active: boolean;
   onSelect: (id: SkinKind) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <button
       type="button"
@@ -120,12 +153,12 @@ export function SkinCard({
       </div>
       <div className="skin-card-meta">
         <span className="skin-card-slug">{skin.slug}</span>
-        <span className="skin-card-name">{skin.name}</span>
+        <span className="skin-card-name">{t(skin.nameKey)}</span>
         <span className="skin-card-check">
           <IconCheck size={14} />
         </span>
       </div>
-      <div className="skin-card-desc">{skin.desc}</div>
+      <div className="skin-card-desc">{t(skin.descKey)}</div>
     </button>
   );
 }
@@ -140,12 +173,13 @@ export function KeyBindingInput({
   value: string;
   onChange: (binding: string) => void;
 }) {
+  const { t } = useTranslation();
   return (
     <TextInput
       label={label}
-      description={value ? undefined : "点击输入框后按下组合键"}
+      description={value ? undefined : t("settings.widgets.keyBindingDescription")}
       value={formatBinding(value)}
-      placeholder="未设置"
+      placeholder={t("settings.widgets.keyBindingPlaceholder")}
       readOnly
       {...stField}
       onKeyDown={(event) => {
@@ -159,7 +193,7 @@ export function KeyBindingInput({
           <ActionIcon
             variant="subtle"
             size="sm"
-            aria-label="清除快捷键"
+            aria-label={t("settings.widgets.keyBindingClearAria")}
             onClick={() => onChange("")}
           >
             <IconX size={14} />

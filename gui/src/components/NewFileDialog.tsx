@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Modal, Stack, TextInput } from "@mantine/core";
 import { IconCode, IconFileText } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 
 /** Kinds this dialog offers — env files are created from the Run-with row. */
@@ -13,30 +14,31 @@ const DEFAULT_NAMES: Record<DialogKind, string> = {
 
 const KINDS: {
   kind: DialogKind;
-  label: string;
+  labelKey: "newFile.http" | "newFile.interceptor";
   Icon: typeof IconFileText;
   iconCls: string;
 }[] = [
-  { kind: "http", label: "请求 .http", Icon: IconFileText, iconCls: "k-http" },
+  {
+    kind: "http",
+    labelKey: "newFile.http",
+    Icon: IconFileText,
+    iconCls: "k-http",
+  },
   {
     kind: "interceptor",
-    label: "拦截器",
+    labelKey: "newFile.interceptor",
     Icon: IconCode,
     iconCls: "k-interceptor",
   },
 ];
 
-const KIND_TITLES: Record<DialogKind, string> = {
-  http: "New File",
-  interceptor: "New Interceptor",
+const KIND_TITLES: Record<
+  DialogKind,
+  "newFile.titleHttp" | "newFile.titleInterceptor"
+> = {
+  http: "newFile.titleHttp",
+  interceptor: "newFile.titleInterceptor",
 };
-
-function descriptionFor(kind: DialogKind, dirName: string): string {
-  const inDir = `Creates in ${dirName}`;
-  return kind === "interceptor"
-    ? `${inDir}；*.interceptor.js/ts 对该目录所有 .http 生效`
-    : inDir;
-}
 
 /**
  * IDEA-style "New File" popup (à la New Java Class): name field on
@@ -58,9 +60,14 @@ export function NewFileDialog({
   opened: boolean;
   onClose: () => void;
 }) {
+  const { t } = useTranslation();
   const createNewFile = useStore((s) => s.createNewFile);
   const [selectedKind, setSelectedKind] = useState<DialogKind>(kind);
   const defaultName = DEFAULT_NAMES[selectedKind];
+  const description =
+    selectedKind === "interceptor"
+      ? t("newFile.interceptorDescription", { dir: dirName })
+      : t("newFile.description", { dir: dirName });
   const [name, setName] = useState(defaultName);
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
@@ -110,7 +117,7 @@ export function NewFileDialog({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={KIND_TITLES[selectedKind]}
+      title={t(KIND_TITLES[selectedKind])}
       withCloseButton={false}
       centered
       size="sm"
@@ -118,8 +125,8 @@ export function NewFileDialog({
     >
       <Stack gap="sm">
         <TextInput
-          label="Name"
-          description={descriptionFor(selectedKind, dirName)}
+          label={t("newFile.name")}
+          description={description}
           value={name}
           data-autofocus
           onChange={(e) => {
@@ -140,7 +147,7 @@ export function NewFileDialog({
           error={error}
         />
         <div className="newfile-kinds">
-          {KINDS.map(({ kind: k, label, Icon, iconCls }) => (
+          {KINDS.map(({ kind: k, labelKey, Icon, iconCls }) => (
             <button
               key={k}
               type="button"
@@ -150,7 +157,7 @@ export function NewFileDialog({
               onClick={() => setSelectedKind(k)}
             >
               <Icon size={16} className={`newfile-kind-icon ${iconCls}`} />
-              <span>{label}</span>
+              <span>{t(labelKey)}</span>
             </button>
           ))}
         </div>

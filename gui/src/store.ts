@@ -1,6 +1,7 @@
 import { create } from "zustand";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
+import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
 import { monaco } from "./editor/setup";
 import {
   kindForPath,
@@ -464,9 +465,9 @@ export const useStore = create<AppState>((set, get) => {
     } catch (error) {
       notify({
         level: "error",
-        title: "Save failed",
+        title: i18n.t("store.saveFailedTitle"),
         detail: `${basename(path)} — ${String(error)}`,
-        source: "Save",
+        source: i18n.t("source.save"),
       });
       return false;
     }
@@ -495,9 +496,9 @@ export const useStore = create<AppState>((set, get) => {
     if (offline) {
       notify({
         level: "error",
-        title: "Offline",
-        detail: "已断网：点击状态栏 Offline 可恢复网络",
-        source: "Run",
+        title: i18n.t("store.offlineTitle"),
+        detail: i18n.t("store.offlineDetail"),
+        source: i18n.t("source.run"),
       });
       return;
     }
@@ -548,9 +549,9 @@ export const useStore = create<AppState>((set, get) => {
           // match the buffer, so skip rather than insert at a wrong spot.
           notify({
             level: "info",
-            title: "已跳过 <> 引用插入",
-            detail: "请求运行期间编辑器内容有改动",
-            source: "Run",
+            title: i18n.t("store.skippedRefsTitle"),
+            detail: i18n.t("store.skippedRefsDetail"),
+            source: i18n.t("source.run"),
           });
         }
         // Tab closed mid-flight → silently skip.
@@ -574,13 +575,13 @@ export const useStore = create<AppState>((set, get) => {
       // the Exchange/History panels).
       const text = String(error);
       const title = text.startsWith("interceptor ")
-        ? "拦截器错误"
-        : "Request failed";
+        ? i18n.t("store.interceptorErrorTitle")
+        : i18n.t("store.requestFailedTitle");
       notify({
         level: "error",
         title,
         detail: text,
-        source: "Run",
+        source: i18n.t("source.run"),
       });
     } finally {
       set({ running: false });
@@ -599,9 +600,9 @@ export const useStore = create<AppState>((set, get) => {
     } catch (error) {
       notify({
         level: "error",
-        title: "扫描工作区失败",
+        title: i18n.t("store.scanFailedTitle"),
         detail: String(error),
-        source: "Scan",
+        source: i18n.t("source.scan"),
       });
     }
   }
@@ -641,9 +642,9 @@ export const useStore = create<AppState>((set, get) => {
       } catch (error) {
         notify({
           level: "error",
-          title: "设置保存失败",
+          title: i18n.t("store.settingsSaveFailedTitle"),
           detail: String(error),
-          source: "Settings",
+          source: i18n.t("source.settings"),
         });
       }
     },
@@ -665,6 +666,12 @@ export const useStore = create<AppState>((set, get) => {
         set({ settings });
         // settings.toml is the source of truth over localStorage.
         applySkin(settings.skin);
+        const osLocale =
+          settings.language === "auto"
+            ? await api.systemLocale().catch(() => null)
+            : null;
+        rememberSystemLocale(osLocale);
+        applyLanguage(settings.language, osLocale);
       } catch {
         // Leave null; UI fallbacks mirror the backend defaults.
       }
@@ -782,9 +789,9 @@ export const useStore = create<AppState>((set, get) => {
       } catch (error) {
         notify({
           level: "error",
-          title: "无法打开文件",
+          title: i18n.t("store.openFailedTitle"),
           detail: `${basename(path)} — ${String(error)}`,
-          source: "Open",
+          source: i18n.t("source.open"),
         });
       } finally {
         openingPaths.delete(path);
@@ -806,11 +813,15 @@ export const useStore = create<AppState>((set, get) => {
       cancelAutoSave(path);
       if (tab.dirty) {
         const choice = await message(
-          `Save changes to ${tab.fileName} before closing?`,
+          i18n.t("store.closeTabMessage", { file: tab.fileName }),
           {
-            title: "Unsaved changes",
+            title: i18n.t("store.closeTabTitle"),
             kind: "warning",
-            buttons: { yes: "Save", no: "Discard", cancel: "Cancel" },
+            buttons: {
+              yes: i18n.t("store.closeTabSave"),
+              no: i18n.t("store.closeTabDiscard"),
+              cancel: i18n.t("store.closeTabCancel"),
+            },
           },
         );
         if (choice !== "Save" && choice !== "Discard") {
@@ -838,7 +849,7 @@ export const useStore = create<AppState>((set, get) => {
 
     async createNewFile(kind, dir, fileName) {
       const raw = fileName.trim();
-      if (!raw) return "File name is required";
+      if (!raw) return i18n.t("store.fileNameRequired");
       // `a/b/name` creates intermediate directories; only the final
       // segment gets the canonical extension. Split WITHOUT a `+`
       // quantifier so doubled separators yield empty segments —
@@ -846,10 +857,10 @@ export const useStore = create<AppState>((set, get) => {
       // as are `.`/`..`, so the name cannot escape `dir`.
       const segments = raw.split(/[\\/]/).map((s) => s.trim());
       if (segments.some((s) => s === "" || s === "." || s === "..")) {
-        return "Invalid file name";
+        return i18n.t("store.fileNameInvalid");
       }
       const lastRaw = segments.pop();
-      if (lastRaw === undefined) return "Invalid file name";
+      if (lastRaw === undefined) return i18n.t("store.fileNameInvalid");
       const last = normalizeNewFileName(kind, lastRaw);
       const nestedDir = segments.reduce((acc, seg) => joinPath(acc, seg), dir);
       const path = joinPath(nestedDir, last);
@@ -891,9 +902,9 @@ export const useStore = create<AppState>((set, get) => {
       if (failure) {
         notify({
           level: "error",
-          title: "创建环境文件失败",
+          title: i18n.t("store.createEnvFailedTitle"),
           detail: failure,
-          source: "Create",
+          source: i18n.t("source.create"),
         });
       }
     },
@@ -903,18 +914,21 @@ export const useStore = create<AppState>((set, get) => {
         const selected = await openDialog({
           multiple: false,
           filters: [
-            { name: "HTTP request files", extensions: ["http", "rest"] },
-            { name: "Code & docs", extensions: SUPPORTED_OPEN_EXTENSIONS },
-            { name: "All files", extensions: ["*"] },
+            { name: i18n.t("store.filterHttp"), extensions: ["http", "rest"] },
+            {
+              name: i18n.t("store.filterCode"),
+              extensions: SUPPORTED_OPEN_EXTENSIONS,
+            },
+            { name: i18n.t("store.filterAll"), extensions: ["*"] },
           ],
         });
         if (typeof selected === "string") await get().openPath(selected);
       } catch (error) {
         notify({
           level: "error",
-          title: "打开文件失败",
+          title: i18n.t("store.openFailedTitle"),
           detail: String(error),
-          source: "Open",
+          source: i18n.t("source.open"),
         });
       }
     },
@@ -924,7 +938,7 @@ export const useStore = create<AppState>((set, get) => {
         const selected = await openDialog({
           directory: true,
           multiple: false,
-          title: "Add workspace folder",
+          title: i18n.t("store.addFolderDialogTitle"),
         });
         if (typeof selected !== "string") return;
         const roots = get().workspaceRoots;
@@ -936,9 +950,9 @@ export const useStore = create<AppState>((set, get) => {
       } catch (error) {
         notify({
           level: "error",
-          title: "添加文件夹失败",
+          title: i18n.t("store.addFolderFailedTitle"),
           detail: String(error),
-          source: "Workspace",
+          source: i18n.t("source.workspace"),
         });
       }
     },
@@ -1012,9 +1026,9 @@ export const useStore = create<AppState>((set, get) => {
       if (offline) {
         notify({
           level: "error",
-          title: "Offline",
-          detail: "已断网：点击状态栏 Offline 可恢复网络",
-          source: "Run",
+          title: i18n.t("store.offlineTitle"),
+          detail: i18n.t("store.offlineDetail"),
+          source: i18n.t("source.run"),
         });
         return;
       }
@@ -1039,9 +1053,9 @@ export const useStore = create<AppState>((set, get) => {
         } catch (error) {
           notify({
             level: "error",
-            title: "无法读取源文件",
+            title: i18n.t("store.sourceUnreadableTitle"),
             detail: String(error),
-            source: "Run",
+            source: i18n.t("source.run"),
           });
           return;
         }
@@ -1070,9 +1084,9 @@ export const useStore = create<AppState>((set, get) => {
       if (!match) {
         notify({
           level: "error",
-          title: "源文件中未找到该请求",
+          title: i18n.t("store.requestNotFoundTitle"),
           detail: `${request.method} ${request.url}`,
-          source: "Run",
+          source: i18n.t("source.run"),
         });
         return;
       }

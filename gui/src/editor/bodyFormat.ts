@@ -1,3 +1,4 @@
+import i18n from "../i18n";
 import { tryPrettyJson } from "../format";
 
 /**
@@ -18,7 +19,7 @@ export function formatJsonBody(text: string): BodyFormatResult {
   if (!parsed.ok) {
     return {
       ok: false,
-      reason: "body 不是有效 JSON（变量需用引号包裹）",
+      reason: i18n.t("editor.formatter.invalidJson"),
     };
   }
   return { ok: true, text: parsed.pretty };
@@ -38,7 +39,7 @@ export function formatFormBody(text: string, eol: string): BodyFormatResult {
     .map((segment) => segment.trim())
     .filter((segment) => segment !== "");
   if (segments.length === 0) {
-    return { ok: false, reason: "表单 body 为空" };
+    return { ok: false, reason: i18n.t("editor.formatter.emptyForm") };
   }
   const lines = segments.map((segment) => {
     const eq = segment.indexOf("=");
@@ -79,7 +80,7 @@ export function classifyBody(
   if (types.some(isJsonType)) return { kind: "json", skip: null };
   if (types.some(isXmlType)) return { kind: "xml", skip: null };
   if (types.some((type) => type === "text/html" || type === "application/xhtml+xml")) {
-    return { kind: "unknown", skip: "HTML body 暂不支持格式化" };
+    return { kind: "unknown", skip: i18n.t("editor.formatter.htmlUnsupported") };
   }
 
   const trimmed = text.trim();
@@ -88,5 +89,5 @@ export function classifyBody(
   }
   if (trimmed.startsWith("<")) return { kind: "xml", skip: null };
   if (FORM_RE.test(trimmed)) return { kind: "form", skip: null };
-  return { kind: "unknown", skip: "无法识别的 body 类型" };
+  return { kind: "unknown", skip: i18n.t("editor.formatter.unknownBody") };
 }

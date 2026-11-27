@@ -4,6 +4,7 @@ import {
   IconPlayerPlay,
   IconPlus,
 } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { activeTab, useStore } from "../store";
 import { parentDir } from "../path";
 
@@ -17,6 +18,7 @@ const NEW_ENV = "__new_env__";
  * saving is automatic (debounced), Ctrl+S flushes.
  */
 export function EditorToolbar() {
+  const { t } = useTranslation();
   const tab = useStore(activeTab);
   const running = useStore((s) => s.running);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
@@ -32,15 +34,15 @@ export function EditorToolbar() {
 
   const envData = [
     ...tab.environments.map((env) => ({ value: env, label: env })),
-    { value: NEW_ENV, label: "New environment file…" },
+    { value: NEW_ENV, label: t("toolbar.newEnv") },
   ];
 
   return (
     <div className="editor-toolbar">
-      <span className="run-with">Run with:</span>
+      <span className="run-with">{t("toolbar.runWith")}</span>
       <Select
         className="env-select"
-        placeholder="environment"
+        placeholder={t("toolbar.placeholder")}
         allowDeselect
         size="xs"
         data={envData}
@@ -77,7 +79,7 @@ export function EditorToolbar() {
         onClick={() => void runAll()}
         disabled={runDisabled}
       >
-        Run all
+        {t("toolbar.runAll")}
       </Button>
     </div>
   );

@@ -1,4 +1,5 @@
 import {
+  EDGE_LABELS,
   EDGE_ZONES,
   TOOLS,
   useLayout,
@@ -7,6 +8,7 @@ import {
 } from "../layout";
 import { useUnreadCount } from "../notifications";
 import { consumeDragSuppress, startToolMove } from "../layoutDrag";
+import { useTranslation } from "react-i18next";
 
 interface Props {
   edge: EdgeId;
@@ -22,6 +24,7 @@ interface Props {
  * drag re-docks (the paired click after a real drag is suppressed).
  */
 export function ToolStripe({ edge }: Props) {
+  const { t } = useTranslation();
   const zones = useLayout((s) => s.zones);
   const visible = useLayout((s) => s.visible);
   const toggleTool = useLayout((s) => s.toggleTool);
@@ -33,6 +36,7 @@ export function ToolStripe({ edge }: Props) {
       const meta = TOOLS[id];
       const Icon = meta.icon;
       const shown = visible[id];
+      const title = t(meta.titleKey);
       return (
         <button
           key={id}
@@ -41,8 +45,8 @@ export function ToolStripe({ edge }: Props) {
           data-tool={id}
           data-zone={zone}
           data-visible={shown}
-          title={`${meta.title} (Alt+${meta.alt}) — 拖动可重新停靠`}
-          aria-label={meta.title}
+          title={t("layout.stripeDragHint", { title, alt: meta.alt })}
+          aria-label={title}
           aria-pressed={shown}
           onPointerDown={(e) => startToolMove(id, e)}
           onClick={() => {
@@ -67,7 +71,7 @@ export function ToolStripe({ edge }: Props) {
       className={`stripe stripe-${edge}`}
       role="toolbar"
       aria-orientation={edge === "bottom" ? "horizontal" : "vertical"}
-      aria-label={`${edge} tool window bar`}
+      aria-label={t("layout.stripeAria", { edge: t(EDGE_LABELS[edge]) })}
     >
       <div className="stripe-group">{first}</div>
       <div className="stripe-spacer" />
