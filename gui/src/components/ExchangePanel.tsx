@@ -8,6 +8,7 @@ import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { startResize } from "../layoutDrag";
 import { formatBytes, tryPrettyJson } from "../format";
+import { decodeBody } from "../bytes";
 
 function bodySize(body: string | null): number {
   if (body == null) return 0;
@@ -117,9 +118,7 @@ export function ExchangePanel() {
   const response = entry?.result.response ?? null;
   const prettyBody =
     response != null
-      ? tryPrettyJson(
-          new TextDecoder().decode(new Uint8Array(response.body)),
-        ).pretty
+      ? tryPrettyJson(decodeBody(response.body)).pretty
       : "";
 
   const requestInfo = request

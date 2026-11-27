@@ -8,6 +8,7 @@ import {
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore } from "../store";
 import { formatBytes, formatClock, formatElapsed, statusClass, tryPrettyJson } from "../format";
+import { decodeBody } from "../bytes";
 import { copyText } from "../clipboard";
 import { useCopyFeedback } from "./ExchangeParts";
 import { RequestActionItems } from "./RequestActions";
@@ -53,9 +54,7 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
   }
 
   const { request, response } = entry.result;
-  const bodyText = tryPrettyJson(
-    new TextDecoder().decode(new Uint8Array(response.body)),
-  ).pretty;
+  const bodyText = tryPrettyJson(decodeBody(response.body)).pretty;
 
   return (
     <div className="exec-summary" aria-label="执行摘要">

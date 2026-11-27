@@ -364,8 +364,11 @@ export function EditorPane() {
   };
 
   // Re-highlight jumpable tokens whenever the buffer or tab changes.
+  // Debounced: fast typing would otherwise rescan the whole buffer and
+  // rebuild decorations on every keystroke.
   useEffect(() => {
-    applyLinkDecorations();
+    const timer = window.setTimeout(applyLinkDecorations, 150);
+    return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [tab?.content, tab?.path]);
 

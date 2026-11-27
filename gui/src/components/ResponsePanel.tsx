@@ -3,12 +3,9 @@ import { IconFileCode, IconSparkles } from "@tabler/icons-react";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { basename } from "../path";
+import { decodeBody } from "../bytes";
 import { BodyView, HeaderTable, Pane, TabRow } from "./ExchangeParts";
 import type { ExecResponse, RunResult } from "../types";
-
-function decodeBody(body: number[]): string {
-  return new TextDecoder().decode(new Uint8Array(body));
-}
 
 /** Response `Set-Cookie` headers as `name=value` rows with attributes. */
 function CookiesList({ response }: { response: ExecResponse }) {
