@@ -76,10 +76,14 @@ impl Session {
 
     /// Values recorded for `env_key` (see [`env_key`]).
     pub fn values(&self, env_key: &str) -> VarMap {
-        self.environments
-            .get(env_key)
-            .cloned()
-            .unwrap_or_default()
+        self.values_ref(env_key).cloned().unwrap_or_default()
+    }
+
+    /// Borrowed view of the values recorded for `env_key`; `None` when
+    /// the block is absent. Merge paths use this to avoid cloning the
+    /// whole block through [`Session::values`].
+    pub fn values_ref(&self, env_key: &str) -> Option<&VarMap> {
+        self.environments.get(env_key)
     }
 
     /// Merge `updates` into the block for `env_key`.

@@ -5,7 +5,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::env;
+use crate::parser;
 use crate::session;
+use crate::text::json_block_end;
 use crate::vars::{self, PLACEHOLDER, VarMap};
 
 /// Destination of a variable-definition jump: the file that defines the
@@ -38,26 +40,26 @@ pub fn variable_definition(
         return None;
     }
 
-    // 1. In-file extract rule `> name = source` (skip `>>` save lines).
+    // 1. In-file extract rule `> name = source`. Reuse the parser's rule
+    // semantics so `>>` save lines and `> {%` scripts are skipped exactly
+    // as the executor skips them.
     for (idx, line) in content.lines().enumerate() {
-        let trimmed = line.trim_start();
-        if !trimmed.starts_with('>') || trimmed.starts_with(">>") {
-            continue;
-        }
-        let Some((lhs, _)) = trimmed[1..].split_once('=') else {
+        let Some(rule) = parser::parse_extract_directive(line) else {
             continue;
         };
-        if lhs.trim() == name {
-            // Column of the name itself (UTF-16, Monaco-style).
-            let prefix = line.len() - trimmed.len(); // leading indent
-            let after_gt = &trimmed[1..];
-            let name_col = prefix + 1 + (after_gt.len() - after_gt.trim_start().len());
-            return Some(Definition {
-                file: http_path.to_path_buf(),
-                line: idx,
-                column: line[..name_col].encode_utf16().count(),
-            });
+        if rule.name != name {
+            continue;
         }
+        // Column of the name itself (UTF-16, Monaco-style).
+        let trimmed = line.trim_start();
+        let after_gt = trimmed.strip_prefix('>').unwrap_or(trimmed);
+        let name_col =
+            (line.len() - trimmed.len()) + 1 + (after_gt.len() - after_gt.trim_start().len());
+        return Some(Definition {
+            file: http_path.to_path_buf(),
+            line: idx,
+            column: line[..name_col].encode_utf16().count(),
+        });
     }
 
     // 2. Environment file.
@@ -120,38 +122,6 @@ fn find_session_key(text: &str, env_block: &str, name: &str) -> Option<(usize, u
     let line = text[..offset].matches('\n').count();
     let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
     Some((line, text[line_start..offset].encode_utf16().count()))
-}
-
-/// Index just past the `}` matching the `{` before `open` (string- and
-/// escape-aware); end of text when unbalanced.
-fn json_block_end(text: &str, open: usize) -> usize {
-    let mut depth = 1usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (i, ch) in text[open..].char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return open + i;
-                }
-            }
-            _ => {}
-        }
-    }
-    text.len()
 }
 
 /// Names of every jumpable `{{…}}` placeholder in `content` (for the

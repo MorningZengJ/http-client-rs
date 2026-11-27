@@ -275,9 +275,10 @@ fn color_name() -> String {
 /// against [`FAKER_METHODS`]; `None` when the path is unknown.
 pub fn resolve(name: &str) -> Option<String> {
     let bare = name.strip_suffix("()").unwrap_or(name);
+    let path = bare.strip_prefix("$random.")?;
     FAKER_METHODS
         .iter()
-        .find(|(path, _, _)| format!("$random.{path}") == bare)
+        .find(|(candidate, _, _)| *candidate == path)
         .map(|(_, _, generate)| generate())
 }
 

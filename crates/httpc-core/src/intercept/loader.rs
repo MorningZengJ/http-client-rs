@@ -324,7 +324,7 @@ impl InterceptorLoader {
         let source = String::from_utf8(bytes)
             .map_err(|err| format!("{} is not valid UTF-8: {err}", path.display()))?;
         // Tolerate a BOM (editors write one on Windows).
-        let source = source.strip_prefix('\u{feff}').unwrap_or(&source).to_string();
+        let source = crate::text::strip_bom(&source).to_string();
 
         let is_ts = path
             .extension()

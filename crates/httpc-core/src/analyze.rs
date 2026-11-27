@@ -83,7 +83,6 @@ pub fn diagnostics(content: &str, path: &Path, vars: &VarMap) -> Vec<Diagnostic>
 fn parse_error_diagnostic(error: &HttpcError, content: &str) -> Option<Diagnostic> {
     let (line_1_based, message) = match error {
         HttpcError::Parse { line, message, .. }
-        | HttpcError::InvalidRequestLine { line, message, .. }
         | HttpcError::InvalidHeader { line, message, .. } => (*line, message.clone()),
         HttpcError::Unsupported { line, feature, .. } => {
             (*line, format!("unsupported: {feature}"))
@@ -152,7 +151,7 @@ pub fn completions(
     vars: &VarMap,
     ignore_case: bool,
 ) -> Vec<CompletionItem> {
-    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let normalized = crate::text::normalize_line_endings(content);
     let lines: Vec<&str> = normalized.split('\n').collect();
     let Some(current) = lines.get(line) else {
         return Vec::new();

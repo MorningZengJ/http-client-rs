@@ -68,22 +68,6 @@ impl ReqwestFetcher {
     }
 }
 
-/// Render a reqwest error with its full cause chain — a bare
-/// `Display` would hide the transport root (TLS, DNS, proxy…).
-fn chain_text(error: &reqwest::Error) -> String {
-    let mut text = error.to_string();
-    let mut current = std::error::Error::source(error);
-    while let Some(cause) = current {
-        let part = cause.to_string();
-        if !part.is_empty() && !text.contains(&part) {
-            text.push_str(": ");
-            text.push_str(&part);
-        }
-        current = cause.source();
-    }
-    text
-}
-
 impl HttpFetcher for ReqwestFetcher {
     fn fetch(&self, request: FetchRequest) -> std::result::Result<FetchResponse, String> {
         // Synchronous boundary: called from QuickJS module loading or
@@ -104,7 +88,7 @@ impl HttpFetcher for ReqwestFetcher {
                     builder = builder.body(body);
                 }
 
-                let response = builder.send().await.map_err(|err| chain_text(&err))?;
+                let response = builder.send().await.map_err(|err| crate::error::display_chain(&err))?;
                 let status = response.status();
                 let final_url = response.url().to_string();
                 let headers = response
@@ -117,7 +101,7 @@ impl HttpFetcher for ReqwestFetcher {
                         )
                     })
                     .collect();
-                let body = response.text().await.map_err(|err| chain_text(&err))?;
+                let body = response.text().await.map_err(|err| crate::error::display_chain(&err))?;
                 Ok(FetchResponse {
                     status: status.as_u16(),
                     status_text: status.canonical_reason().unwrap_or("").to_string(),

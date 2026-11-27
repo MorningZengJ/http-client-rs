@@ -64,3 +64,14 @@ pub enum InterceptorMode {
     /// Skip discovery and loading entirely (no file is even parsed).
     Disabled,
 }
+
+impl InterceptorMode {
+    /// Map a boolean on/off switch (CLI flag or GUI setting) to the mode.
+    pub fn from_enabled(enabled: bool) -> Self {
+        if enabled {
+            Self::Enabled
+        } else {
+            Self::Disabled
+        }
+    }
+}

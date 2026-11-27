@@ -65,13 +65,6 @@ pub enum HttpcError {
         source: serde_json::Error,
     },
 
-    #[error("invalid request line at {path}:{line}: {message}")]
-    InvalidRequestLine {
-        path: PathBuf,
-        line: usize,
-        message: String,
-    },
-
     #[error("invalid header at {path}:{line}: {message}")]
     InvalidHeader {
         path: PathBuf,

@@ -160,11 +160,7 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
             // the three-mode proxy setting belongs to the GUI config.
             proxy: Default::default(),
         },
-        interceptors: if args.no_interceptor {
-            httpc_core::intercept::InterceptorMode::Disabled
-        } else {
-            httpc_core::intercept::InterceptorMode::Enabled
-        },
+        interceptors: httpc_core::intercept::InterceptorMode::from_enabled(!args.no_interceptor),
         // One-shot CLI runs keep any module/TS cache in-memory only.
         script_cache_dir: None,
         // The CLI never auto-saves — `>>` is its only save channel.

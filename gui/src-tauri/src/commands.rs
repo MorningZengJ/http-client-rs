@@ -9,7 +9,6 @@
 use std::path::{Path, PathBuf};
 
 use httpc_core::analyze::{self, CompletionItem, Diagnostic};
-use httpc_core::vars::VarMap;
 use httpc_core::{RunOptions, RunResult, env, parser};
 
 use crate::settings::{AppSettings, SettingsStore};
@@ -31,6 +30,12 @@ fn script_cache_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
         .app_cache_dir()
         .map_err(to_string)?
         .join("httpc-script-cache"))
+}
+
+/// `<app_config_dir>` — shared by the history store and the settings file.
+fn app_config_dir(app: &tauri::AppHandle) -> Result<PathBuf, String> {
+    use tauri::Manager;
+    app.path().app_config_dir().map_err(to_string)
 }
 
 /// One entry of the request list.
@@ -69,61 +74,44 @@ fn summarize(file: &parser::HttpFile) -> Vec<RequestSummary> {
         .collect()
 }
 
-/// Variable set for analysis. Uses the selected environment when it
-/// resolves; otherwise falls back to the union of every environment so
-/// that unfinished environment selection does not produce a storm of
-/// false "undefined variable" warnings.
-fn analysis_vars(path: &Path, environment: Option<&str>) -> VarMap {
-    if let Ok((_, vars)) = httpc_core::context_vars(path, environment) {
-        return vars;
-    }
-    let mut vars = VarMap::new();
-    if let Ok(environments) = env::load_environments(path) {
-        for env_vars in environments.environments.values() {
-            vars.extend(env_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-    }
-    vars.insert(
-        "$historyFolder".to_string(),
-        ".httpc-history".to_string(),
-    );
-    vars
-}
-
 /// Open a `.http` file: content plus enough context to populate the UI.
 ///
 /// Parse failures do not fail the open (the file may be mid-edit);
 /// `requests` is then empty and diagnostics explain what is wrong.
 #[tauri::command]
-pub fn open_file(path: String) -> Result<OpenedFile, String> {
-    let file_path = PathBuf::from(&path);
-    let content = std::fs::read_to_string(&file_path).map_err(to_string)?;
+pub async fn open_file(path: String) -> Result<OpenedFile, String> {
+    tokio::task::spawn_blocking(move || {
+        let file_path = PathBuf::from(&path);
+        let content = std::fs::read_to_string(&file_path).map_err(to_string)?;
 
-    let environments: Vec<String> = env::load_environments(&file_path)
-        .map(|envs| {
-            envs.names()
-                .into_iter()
-                .map(str::to_string)
-                .collect::<Vec<String>>()
+        let environments: Vec<String> = env::load_environments(&file_path)
+            .map(|envs| {
+                envs.names()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect::<Vec<String>>()
+            })
+            .unwrap_or_default();
+        let active_environment = match environments.len() {
+            1 => environments.first().cloned(),
+            _ => None,
+        };
+
+        let requests = match parser::parse_str(&content, &file_path) {
+            Ok(file) => summarize(&file),
+            Err(_) => Vec::new(),
+        };
+
+        Ok(OpenedFile {
+            path,
+            content,
+            requests,
+            environments,
+            active_environment,
         })
-        .unwrap_or_default();
-    let active_environment = match environments.len() {
-        1 => environments.first().cloned(),
-        _ => None,
-    };
-
-    let requests = match parser::parse_str(&content, &file_path) {
-        Ok(file) => summarize(&file),
-        Err(_) => Vec::new(),
-    };
-
-    Ok(OpenedFile {
-        path,
-        content,
-        requests,
-        environments,
-        active_environment,
     })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Re-parse the editor buffer to refresh the request list. Returns an
@@ -151,7 +139,7 @@ pub fn diagnostics(
     content: String,
     environment: Option<String>,
 ) -> Result<Vec<Diagnostic>, String> {
-    let vars = analysis_vars(Path::new(&path), environment.as_deref());
+    let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
     Ok(analyze::diagnostics(&content, Path::new(&path), &vars))
 }
 
@@ -167,8 +155,8 @@ pub fn completions(
     environment: Option<String>,
     settings: tauri::State<'_, SettingsStore>,
 ) -> Result<Vec<CompletionItem>, String> {
-    let vars = analysis_vars(Path::new(&path), environment.as_deref());
-    let ignore_case = settings.get().completion_ignore_case;
+    let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
+    let ignore_case = settings.get_ref().completion_ignore_case;
     Ok(analyze::completions(&content, line, column, &vars, ignore_case))
 }
 
@@ -205,18 +193,20 @@ pub async fn run(
         vars,
     } = request;
     let cli_vars = env::parse_var_assignments(&vars).map_err(to_string)?;
-    let settings_snapshot = settings.get();
-    let interceptors = if settings_snapshot.interceptors_enabled {
-        httpc_core::intercept::InterceptorMode::Enabled
-    } else {
-        httpc_core::intercept::InterceptorMode::Disabled
+    // Copy just the transport-relevant bits before any await; the full
+    // AppSettings (including `ignored_dirs`) need not be cloned here.
+    let (exec, interceptors) = {
+        let snapshot = settings.get_ref();
+        let interceptors =
+            httpc_core::intercept::InterceptorMode::from_enabled(snapshot.interceptors_enabled);
+        (snapshot.exec_options(), interceptors)
     };
     let options = RunOptions {
         env_name: environment,
         cli_vars,
         // Timeout, TLS policy and proxy come from settings — a
         // snapshot taken before any await, so later saves don't race.
-        exec: settings_snapshot.exec_options(),
+        exec,
         interceptors,
         script_cache_dir: Some(script_cache_dir(&app)?),
         // Auto-save every response body beside the .http file; the
@@ -240,8 +230,10 @@ pub async fn run(
 
 /// Write the editor buffer back to disk.
 #[tauri::command]
-pub fn save_file(path: String, content: String) -> Result<(), String> {
-    std::fs::write(&path, content).map_err(to_string)
+pub async fn save_file(path: String, content: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || std::fs::write(&path, content).map_err(to_string))
+        .await
+        .map_err(|e| e.to_string())?
 }
 
 /// Wipe the interceptor script cache (downloaded online modules and
@@ -258,32 +250,34 @@ pub fn clear_script_cache(app: tauri::AppHandle) -> Result<(), String> {
 /// has no `Deserialize`), so Rust only moves bytes; a missing file is an
 /// empty history, not an error.
 #[tauri::command]
-pub fn load_history(app: tauri::AppHandle) -> Result<String, String> {
-    use tauri::Manager;
-    let path = app
-        .path()
-        .app_config_dir()
-        .map_err(to_string)?
-        .join("history.json");
-    match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(text),
-        Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-            Ok("[]".to_string())
+pub async fn load_history(app: tauri::AppHandle) -> Result<String, String> {
+    tokio::task::spawn_blocking(move || {
+        let path = app_config_dir(&app)?.join("history.json");
+        match std::fs::read_to_string(&path) {
+            Ok(text) => Ok(text),
+            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
+                Ok("[]".to_string())
+            }
+            Err(err) => Err(to_string(err)),
         }
-        Err(err) => Err(to_string(err)),
-    }
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Persist the whole history via temp-file + rename: a crash mid-write
 /// leaves the previous `history.json` intact instead of a torn file.
 #[tauri::command]
-pub fn save_history(app: tauri::AppHandle, contents: String) -> Result<(), String> {
-    use tauri::Manager;
-    let dir = app.path().app_config_dir().map_err(to_string)?;
-    std::fs::create_dir_all(&dir).map_err(to_string)?;
-    let tmp = dir.join("history.json.tmp");
-    std::fs::write(&tmp, &contents).map_err(to_string)?;
-    std::fs::rename(&tmp, dir.join("history.json")).map_err(to_string)
+pub async fn save_history(app: tauri::AppHandle, contents: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        let dir = app_config_dir(&app)?;
+        std::fs::create_dir_all(&dir).map_err(to_string)?;
+        let tmp = dir.join("history.json.tmp");
+        std::fs::write(&tmp, &contents).map_err(to_string)?;
+        std::fs::rename(&tmp, dir.join("history.json")).map_err(to_string)
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Where a Ctrl+click on `{{name}}` should navigate: the defining file
@@ -327,7 +321,7 @@ pub fn jump_file_reference(
     reference: String,
     environment: Option<String>,
 ) -> Option<String> {
-    let vars = analysis_vars(Path::new(&path), environment.as_deref());
+    let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
     httpc_core::navigate::resolve_file_reference(Path::new(&path), &reference, &vars)
         .map(|file| file.to_string_lossy().into_owned())
 }
@@ -344,7 +338,7 @@ pub fn get_settings(settings: tauri::State<'_, SettingsStore>) -> AppSettings {
 /// shell environment.
 #[tauri::command]
 pub fn effective_proxy(settings: tauri::State<'_, SettingsStore>) -> Option<String> {
-    let options = settings.get().exec_options();
+    let options = settings.get_ref().exec_options();
     httpc_core::exec::effective_proxy_url(&options.proxy)
 }
 
@@ -378,156 +372,53 @@ pub async fn test_connection(
 /// already exists — creation must never clobber an existing file
 /// (overwriting is `save_file`'s job, after an explicit save).
 #[tauri::command]
-pub fn create_file(path: String, content: String) -> Result<(), String> {
-    use std::fs::OpenOptions;
-    use std::io::Write;
+pub async fn create_file(path: String, content: String) -> Result<(), String> {
+    tokio::task::spawn_blocking(move || {
+        use std::fs::OpenOptions;
+        use std::io::Write;
 
-    // The New File dialog accepts `a/b/name` — create missing parents so
-    // nested names land; `create_new` below still refuses to clobber.
-    if let Some(parent) = Path::new(&path).parent() {
-        if !parent.as_os_str().is_empty() {
+        // The New File dialog accepts `a/b/name` — create missing parents
+        // so nested names land; `create_new` below still refuses to clobber.
+        if let Some(parent) = Path::new(&path).parent()
+            && !parent.as_os_str().is_empty()
+        {
             std::fs::create_dir_all(parent).map_err(to_string)?;
         }
-    }
 
-    let mut file = OpenOptions::new()
-        .write(true)
-        .create_new(true)
-        .open(&path)
-        .map_err(|err| {
-            if err.kind() == std::io::ErrorKind::AlreadyExists {
-                format!("file already exists: {path}")
-            } else {
-                err.to_string()
-            }
-        })?;
-    file.write_all(content.as_bytes()).map_err(to_string)
-}
-
-/// One node of the workspace tree returned by [`scan_workspace`].
-#[derive(serde::Serialize)]
-pub struct WorkspaceNode {
-    /// Absolute path (files and directories alike).
-    pub path: String,
-    pub name: String,
-    pub is_dir: bool,
-    /// Present on directories only.
-    #[serde(skip_serializing_if = "Option::is_none")]
-    pub children: Option<Vec<WorkspaceNode>>,
-}
-
-const MAX_DEPTH: usize = 12;
-const MAX_NODES: usize = 5_000;
-
-/// Recursively scan mounted workspace folders and return a tree of
-/// relevant files: `.http` / `.rest` request files plus environment
-/// configuration JSON. Directories without any relevant descendant are
-/// pruned; hidden directories are skipped.
-///
-/// Skipped directory names come from the settings store — the backend
-/// carries no hardcoded policy.
-#[tauri::command]
-pub async fn scan_workspace(
-    folders: Vec<String>,
-    settings: tauri::State<'_, SettingsStore>,
-) -> Result<Vec<WorkspaceNode>, String> {
-    let ignored_dirs = settings.get().ignored_dirs;
-    tokio::task::spawn_blocking(move || {
-        let mut budget = MAX_NODES;
-        let mut trees = Vec::with_capacity(folders.len());
-        for folder in folders {
-            let root = PathBuf::from(&folder);
-            if !root.is_dir() {
-                continue;
-            }
-            let name = root
-                .file_name()
-                .map(|n| n.to_string_lossy().into_owned())
-                .unwrap_or_else(|| folder.clone());
-            if let Some(children) = scan_dir(&root, 1, &mut budget, &ignored_dirs) {
-                trees.push(WorkspaceNode {
-                    path: folder,
-                    name,
-                    is_dir: true,
-                    children: Some(children),
-                });
-            }
-        }
-        Ok(trees)
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|err| {
+                if err.kind() == std::io::ErrorKind::AlreadyExists {
+                    format!("file already exists: {path}")
+                } else {
+                    err.to_string()
+                }
+            })?;
+        file.write_all(content.as_bytes()).map_err(to_string)
     })
     .await
     .map_err(|e| e.to_string())?
 }
 
-fn scan_dir(
-    dir: &Path,
-    depth: usize,
-    budget: &mut usize,
-    ignored_dirs: &[String],
-) -> Option<Vec<WorkspaceNode>> {
-    if depth > MAX_DEPTH || *budget == 0 {
-        return None;
-    }
-    let entries = std::fs::read_dir(dir).ok()?;
-    let mut children: Vec<WorkspaceNode> = Vec::new();
-    for entry in entries.flatten() {
-        if *budget == 0 {
-            break;
-        }
-        let path = entry.path();
-        let name = entry.file_name().to_string_lossy().into_owned();
-        let Ok(file_type) = entry.file_type() else {
-            continue;
-        };
-        if file_type.is_dir() {
-            if name.starts_with('.') || ignored_dirs.contains(&name) {
-                continue;
-            }
-            if let Some(sub) = scan_dir(&path, depth + 1, budget, ignored_dirs) {
-                // Prune directories with no relevant files beneath them.
-                if !sub.is_empty() {
-                    children.push(WorkspaceNode {
-                        path: path.to_string_lossy().into_owned(),
-                        name,
-                        is_dir: true,
-                        children: Some(sub),
-                    });
-                }
-            }
-        } else if file_type.is_file() && is_relevant_file(&name) {
-            *budget -= 1;
-            children.push(WorkspaceNode {
-                path: path.to_string_lossy().into_owned(),
-                name,
-                is_dir: false,
-                children: None,
-            });
-        }
-    }
-    children.sort_by(|a, b| {
-        b.is_dir
-            .cmp(&a.is_dir)
-            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
-    });
-    Some(children)
-}
-
-/// Files the workspace shows: request files, environment configs, and
-/// directory interceptors.
-fn is_relevant_file(name: &str) -> bool {
-    let lower = name.to_ascii_lowercase();
-    if lower.ends_with(".http") || lower.ends_with(".rest") {
-        return true;
-    }
-    // Directory interceptors (`auth.interceptor.js|ts`).
-    if lower.ends_with(".interceptor.js") || lower.ends_with(".interceptor.ts") {
-        return true;
-    }
-    // Environment / session configuration JSON only (not every JSON blob).
-    lower == "http-client.env.json"
-        || lower == "http-client.private.env.json"
-        || lower == ".httpc-session.json"
-        || lower.ends_with(".env.json")
+/// Recursively scan mounted workspace folders and return a tree of
+/// relevant files. The scan policy (file filtering, pruning, budget,
+/// hidden-directory skip) lives in [`httpc_core::workspace`]; this command
+/// only forwards the ignored directories from settings and runs the walk
+/// off the main thread.
+#[tauri::command]
+pub async fn scan_workspace(
+    folders: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
+) -> Result<Vec<httpc_core::workspace::ScanNode>, String> {
+    let ignored_dirs = settings.get_ref().ignored_dirs.clone();
+    tokio::task::spawn_blocking(move || {
+        let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
+        Ok(httpc_core::workspace::scan_workspace(&roots, &ignored_dirs))
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 #[cfg(test)]
@@ -548,76 +439,8 @@ mod tests {
         dir
     }
 
-    #[test]
-    fn scan_filters_prunes_and_ignores() {
-        let root = temp_workspace("scan");
-        // Relevant files at several depths.
-        fs::write(root.join("api.http"), "GET http://a/\n").unwrap();
-        fs::write(root.join("http-client.env.json"), "{}").unwrap();
-        fs::write(root.join("readme.txt"), "irrelevant").unwrap();
-        // Interceptor files show up; a non-matching name does not.
-        fs::write(root.join("auth.interceptor.js"), "export {};").unwrap();
-        fs::write(root.join("interceptor.js"), "// bare name, not a match").unwrap();
-        fs::create_dir_all(root.join("nested/deep")).unwrap();
-        fs::write(root.join("nested/deep/inner.http"), "GET http://b/\n").unwrap();
-        // Directory holding ONLY an interceptor must not be pruned.
-        fs::create_dir_all(root.join("only-interceptor")).unwrap();
-        fs::write(root.join("only-interceptor/log.ts"), "").unwrap();
-        fs::write(
-            root.join("only-interceptor/trace.interceptor.ts"),
-            "export {};",
-        )
-        .unwrap();
-        // Empty directory: must be pruned.
-        fs::create_dir_all(root.join("empty-dir")).unwrap();
-        // Ignored directory: never traversed even with relevant files.
-        fs::create_dir_all(root.join("node_modules")).unwrap();
-        fs::write(root.join("node_modules/leak.http"), "GET http://c/\n").unwrap();
-
-        let mut budget = MAX_NODES;
-        let children = scan_dir(&root, 1, &mut budget, &["node_modules".to_string()])
-            .expect("root should scan");
-
-        let names: Vec<&str> = children.iter().map(|n| n.name.as_str()).collect();
-        assert!(names.contains(&"api.http"));
-        assert!(names.contains(&"http-client.env.json"));
-        assert!(names.contains(&"auth.interceptor.js"));
-        assert!(names.contains(&"only-interceptor"));
-        assert!(!names.contains(&"interceptor.js"), "bare name is not a match");
-        assert!(!names.contains(&"readme.txt"), "irrelevant files hidden");
-        assert!(!names.contains(&"empty-dir"), "empty dirs pruned");
-        assert!(!names.contains(&"node_modules"), "ignored dirs skipped");
-
-        // Directories sort before files.
-        let first_dir_pos = children.iter().position(|n| n.is_dir).unwrap();
-        let last_file_pos = children.iter().position(|n| !n.is_dir).unwrap();
-        assert!(first_dir_pos < last_file_pos);
-
-        // The nested dir carries its descendant.
-        let nested = children
-            .iter()
-            .find(|n| n.name == "nested")
-            .expect("nested present");
-        let nested_children = nested.children.as_ref().expect("dir has children");
-        assert!(nested_children.iter().any(|n| n.name == "deep"));
-
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn scan_budget_stops_early() {
-        let root = temp_workspace("budget");
-        for i in 0..10 {
-            fs::write(root.join(format!("req-{i}.http")), "GET http://a/\n").unwrap();
-        }
-        let mut budget = 3;
-        let children = scan_dir(&root, 1, &mut budget, &[]).unwrap();
-        assert!(children.len() <= 3, "budget caps nodes");
-        let _ = fs::remove_dir_all(&root);
-    }
-
-    #[test]
-    fn create_file_writes_new_and_refuses_overwrite() {
+    #[tokio::test]
+    async fn create_file_writes_new_and_refuses_overwrite() {
         let root = temp_workspace("create");
         let target = root.join("new.http");
 
@@ -625,6 +448,7 @@ mod tests {
             target.to_string_lossy().into_owned(),
             "GET http://a/\n".to_string(),
         )
+        .await
         .expect("first create succeeds");
         assert_eq!(fs::read_to_string(&target).unwrap(), "GET http://a/\n");
 
@@ -632,6 +456,7 @@ mod tests {
             target.to_string_lossy().into_owned(),
             "GET http://b/\n".to_string(),
         )
+        .await
         .expect_err("existing file must not be clobbered");
         assert!(err.contains("already exists"), "clear message: {err}");
         assert_eq!(
@@ -643,8 +468,8 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
     }
 
-    #[test]
-    fn create_file_creates_missing_parent_dirs() {
+    #[tokio::test]
+    async fn create_file_creates_missing_parent_dirs() {
         let root = temp_workspace("create-nested");
         let target = root.join("a/b/c.http");
 
@@ -652,6 +477,7 @@ mod tests {
             target.to_string_lossy().into_owned(),
             "GET http://a/\n".to_string(),
         )
+        .await
         .expect("nested create succeeds");
         assert_eq!(fs::read_to_string(&target).unwrap(), "GET http://a/\n");
 
@@ -659,6 +485,7 @@ mod tests {
             target.to_string_lossy().into_owned(),
             "GET http://b/\n".to_string(),
         )
+        .await
         .expect_err("existing nested file must not be clobbered");
         assert!(err.contains("already exists"), "clear message: {err}");
         assert_eq!(

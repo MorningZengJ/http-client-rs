@@ -411,7 +411,7 @@ async fn response_hooks_feed_extraction_sources() {
     assert_eq!(hooked.body, br#"{"token":"ABC"}"#.to_vec());
 
     // Exactly what `> name = json.token` extraction consumes.
-    let extracted = crate::evaluate_source("json.token", &hooked).expect("extract");
+    let extracted = crate::chain::evaluate_source("json.token", &hooked).expect("extract");
     assert_eq!(extracted, "ABC");
 
     let _ = std::fs::remove_dir_all(&dir);

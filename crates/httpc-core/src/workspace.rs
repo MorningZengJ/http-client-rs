@@ -1,0 +1,209 @@
+//! Workspace tree scanning: which files are relevant to an httpc
+//! workspace and the pruned directory tree that shows them.
+//!
+//! Pure policy + directory walk, no Tauri dependency — the GUI wraps the
+//! result for IPC, and the CLI could reuse the same view later.
+
+use std::path::{Path, PathBuf};
+
+const MAX_DEPTH: usize = 12;
+const MAX_NODES: usize = 5_000;
+
+/// One node of a scanned workspace tree. Serialized straight to the
+/// frontend (the shape is the public IPC contract).
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct ScanNode {
+    /// Absolute path (files and directories alike).
+    pub path: PathBuf,
+    pub name: String,
+    pub is_dir: bool,
+    /// Present on directories only.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub children: Option<Vec<ScanNode>>,
+}
+
+/// Recursively scan mounted workspace folders and return a tree of
+/// relevant files: `.http` / `.rest` request files plus environment
+/// configuration JSON and directory interceptors. Directories without a
+/// relevant descendant are pruned; hidden directories are skipped.
+///
+/// Skipped directory names are passed in — the library carries no
+/// hardcoded ignore policy.
+pub fn scan_workspace(folders: &[PathBuf], ignored_dirs: &[String]) -> Vec<ScanNode> {
+    let mut budget = MAX_NODES;
+    let mut trees = Vec::with_capacity(folders.len());
+    for folder in folders {
+        if !folder.is_dir() {
+            continue;
+        }
+        let name = folder
+            .file_name()
+            .map(|n| n.to_string_lossy().into_owned())
+            .unwrap_or_else(|| folder.to_string_lossy().into_owned());
+        if let Some(children) = scan_dir(folder, 1, &mut budget, ignored_dirs) {
+            trees.push(ScanNode {
+                path: folder.clone(),
+                name,
+                is_dir: true,
+                children: Some(children),
+            });
+        }
+    }
+    trees
+}
+
+fn scan_dir(
+    dir: &Path,
+    depth: usize,
+    budget: &mut usize,
+    ignored_dirs: &[String],
+) -> Option<Vec<ScanNode>> {
+    if depth > MAX_DEPTH || *budget == 0 {
+        return None;
+    }
+    let entries = std::fs::read_dir(dir).ok()?;
+    let mut children: Vec<ScanNode> = Vec::new();
+    for entry in entries.flatten() {
+        if *budget == 0 {
+            break;
+        }
+        let path = entry.path();
+        let name = entry.file_name().to_string_lossy().into_owned();
+        let Ok(file_type) = entry.file_type() else {
+            continue;
+        };
+        if file_type.is_dir() {
+            if name.starts_with('.') || ignored_dirs.contains(&name) {
+                continue;
+            }
+            if let Some(sub) = scan_dir(&path, depth + 1, budget, ignored_dirs) {
+                // Prune directories with no relevant files beneath them.
+                if !sub.is_empty() {
+                    children.push(ScanNode {
+                        path,
+                        name,
+                        is_dir: true,
+                        children: Some(sub),
+                    });
+                }
+            }
+        } else if file_type.is_file() && is_relevant_file(&name) {
+            *budget -= 1;
+            children.push(ScanNode {
+                path,
+                name,
+                is_dir: false,
+                children: None,
+            });
+        }
+    }
+    children.sort_by(|a, b| {
+        b.is_dir
+            .cmp(&a.is_dir)
+            .then_with(|| a.name.to_lowercase().cmp(&b.name.to_lowercase()))
+    });
+    Some(children)
+}
+
+/// Files the workspace shows: request files, environment configs, and
+/// directory interceptors.
+pub fn is_relevant_file(name: &str) -> bool {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".http") || lower.ends_with(".rest") {
+        return true;
+    }
+    // Directory interceptors (`auth.interceptor.js|ts`).
+    if lower.ends_with(".interceptor.js") || lower.ends_with(".interceptor.ts") {
+        return true;
+    }
+    // Environment / session configuration JSON only (not every JSON blob).
+    lower == "http-client.env.json"
+        || lower == "http-client.private.env.json"
+        || lower == ".httpc-session.json"
+        || lower.ends_with(".env.json")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    fn temp_workspace(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-scan-test-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn scan_filters_prunes_and_ignores() {
+        let root = temp_workspace("scan");
+        fs::write(root.join("api.http"), "GET http://a/\n").unwrap();
+        fs::write(root.join("http-client.env.json"), "{}").unwrap();
+        fs::write(root.join("readme.txt"), "irrelevant").unwrap();
+        fs::write(root.join("auth.interceptor.js"), "export {};").unwrap();
+        fs::write(root.join("interceptor.js"), "// bare name, not a match").unwrap();
+        fs::create_dir_all(root.join("nested/deep")).unwrap();
+        fs::write(root.join("nested/deep/inner.http"), "GET http://b/\n").unwrap();
+        // Directory holding ONLY an interceptor must not be pruned.
+        fs::create_dir_all(root.join("only-interceptor")).unwrap();
+        fs::write(root.join("only-interceptor/log.ts"), "").unwrap();
+        fs::write(
+            root.join("only-interceptor/trace.interceptor.ts"),
+            "export {};",
+        )
+        .unwrap();
+        // Empty directory: must be pruned.
+        fs::create_dir_all(root.join("empty-dir")).unwrap();
+        // Ignored directory: never traversed even with relevant files.
+        fs::create_dir_all(root.join("node_modules")).unwrap();
+        fs::write(root.join("node_modules/leak.http"), "GET http://c/\n").unwrap();
+
+        let mut budget = MAX_NODES;
+        let children = scan_dir(&root, 1, &mut budget, &["node_modules".to_string()])
+            .expect("root should scan");
+
+        let names: Vec<&str> = children.iter().map(|n| n.name.as_str()).collect();
+        assert!(names.contains(&"api.http"));
+        assert!(names.contains(&"http-client.env.json"));
+        assert!(names.contains(&"auth.interceptor.js"));
+        assert!(names.contains(&"only-interceptor"));
+        assert!(!names.contains(&"interceptor.js"), "bare name is not a match");
+        assert!(!names.contains(&"readme.txt"), "irrelevant files hidden");
+        assert!(!names.contains(&"empty-dir"), "empty dirs pruned");
+        assert!(!names.contains(&"node_modules"), "ignored dirs skipped");
+
+        // Directories sort before files.
+        let first_dir_pos = children.iter().position(|n| n.is_dir).unwrap();
+        let last_file_pos = children.iter().position(|n| !n.is_dir).unwrap();
+        assert!(first_dir_pos < last_file_pos);
+
+        // The nested dir carries its descendant.
+        let nested = children
+            .iter()
+            .find(|n| n.name == "nested")
+            .expect("nested present");
+        let nested_children = nested.children.as_ref().expect("dir has children");
+        assert!(nested_children.iter().any(|n| n.name == "deep"));
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn scan_budget_stops_early() {
+        let root = temp_workspace("budget");
+        for i in 0..10 {
+            fs::write(root.join(format!("req-{i}.http")), "GET http://a/\n").unwrap();
+        }
+        let mut budget = 3;
+        let children = scan_dir(&root, 1, &mut budget, &[]).unwrap();
+        assert!(children.len() <= 3, "budget caps nodes");
+        let _ = fs::remove_dir_all(&root);
+    }
+}

@@ -28,6 +28,7 @@ use serde::de::Error as _;
 use serde_json::Value;
 
 use crate::error::{HttpcError, Result};
+use crate::text::{json_block_end, json_scalar_to_string};
 use crate::vars::VarMap;
 
 /// Shared environment file name (IDEA compatible).
@@ -250,38 +251,6 @@ fn locate_key(text: &str, name: &str, environment: Option<&str>) -> Option<(usiz
     None
 }
 
-/// Index just past the `}` matching the `{` at `open - 1` (string- and
-/// escape-aware); the end of the text when unbalanced.
-fn json_block_end(text: &str, open: usize) -> usize {
-    let mut depth = 1usize;
-    let mut in_string = false;
-    let mut escaped = false;
-    for (i, ch) in text[open..].char_indices() {
-        if in_string {
-            if escaped {
-                escaped = false;
-            } else if ch == '\\' {
-                escaped = true;
-            } else if ch == '"' {
-                in_string = false;
-            }
-            continue;
-        }
-        match ch {
-            '"' => in_string = true,
-            '{' => depth += 1,
-            '}' => {
-                depth -= 1;
-                if depth == 0 {
-                    return open + i;
-                }
-            }
-            _ => {}
-        }
-    }
-    text.len()
-}
-
 /// Pick the environment to use: explicit name wins; otherwise auto-select
 /// when there is at most one environment.
 pub fn resolve_environment<'a>(
@@ -436,17 +405,6 @@ fn paths_equal(a: &Path, b: &Path) -> bool {
     // is correct on Windows and harmless elsewhere for exact matches.
     a.to_string_lossy()
         .eq_ignore_ascii_case(&b.to_string_lossy())
-}
-
-fn json_scalar_to_string(value: &Value) -> String {
-    match value {
-        Value::String(s) => s.clone(),
-        Value::Number(n) => n.to_string(),
-        Value::Bool(b) => b.to_string(),
-        Value::Null => String::new(),
-        // Objects/arrays are uncommon as env values; keep their JSON text.
-        other => other.to_string(),
-    }
 }
 
 #[cfg(test)]

@@ -138,6 +138,47 @@ pub(crate) fn build_client(options: &ExecOptions, follow_redirects: bool) -> Res
     Ok(builder.build()?)
 }
 
+/// Assemble a manual proxy URL from its parts, percent-encoding
+/// credentials so `@` / `:` / `%` cannot break URL parsing. Shared by the
+/// GUI settings layer and any future CLI settings so both encode
+/// identically.
+pub fn manual_proxy_url(
+    scheme: &str,
+    host: &str,
+    port: u16,
+    username: Option<&str>,
+    password: Option<&str>,
+) -> String {
+    let host = host.trim();
+    let auth = match (username, password) {
+        (Some(user), Some(pass)) if !user.is_empty() => Some(format!(
+            "{}:{}@",
+            percent_encode(user),
+            percent_encode(pass)
+        )),
+        (Some(user), _) if !user.is_empty() => Some(format!("{}@", percent_encode(user))),
+        _ => None,
+    };
+    format!(
+        "{scheme}://{}{host}:{}",
+        auth.unwrap_or_default(),
+        port
+    )
+}
+
+/// Escape the characters that would break URL parsing of credentials.
+fn percent_encode(input: &str) -> String {
+    input
+        .chars()
+        .map(|c| match c {
+            '@' => "%40".to_string(),
+            ':' => "%3A".to_string(),
+            '%' => "%25".to_string(),
+            other => other.to_string(),
+        })
+        .collect()
+}
+
 /// The resolved system proxy: URL plus `ProxyOverride` bypass rules.
 #[derive(Debug, Clone)]
 struct SystemProxy {
@@ -329,14 +370,51 @@ pub fn effective_proxy_url(setting: &ProxySetting) -> Option<String> {
 }
 
 /// Send a fully resolved request (no remaining `{{variables}}`).
+/// Builds a one-shot client; callers that run several requests should
+/// reuse a [`ClientPool`] via [`execute_with_client`] instead.
 pub async fn execute(request: &HttpRequest, options: &ExecOptions) -> Result<ExecResponse> {
+    let follow = options.follow_redirects && !request.flags.no_redirect;
+    let client = build_client(options, follow)?;
+    execute_with_client(request, &client).await
+}
+
+/// Two clients built from one [`ExecOptions`] — one that follows
+/// redirects, one that does not — so a multi-request run keeps its
+/// connection pool (and its compiled proxy-bypass rules) instead of
+/// rebuilding both for every request.
+pub(crate) struct ClientPool {
+    follow: Client,
+    no_follow: Client,
+}
+
+impl ClientPool {
+    pub(crate) fn new(options: &ExecOptions) -> Result<Self> {
+        Ok(Self {
+            follow: build_client(options, true)?,
+            no_follow: build_client(options, false)?,
+        })
+    }
+
+    /// Pick the client matching a request's effective redirect policy
+    /// (`options.follow_redirects && !request.flags.no_redirect`).
+    pub(crate) fn client_for(&self, follow_redirects: bool) -> &Client {
+        if follow_redirects {
+            &self.follow
+        } else {
+            &self.no_follow
+        }
+    }
+}
+
+/// Send a fully resolved request with a prebuilt client.
+pub(crate) async fn execute_with_client(
+    request: &HttpRequest,
+    client: &Client,
+) -> Result<ExecResponse> {
     let method = Method::from_bytes(request.method.as_bytes())
         .map_err(|_| HttpcError::InvalidMethod(request.method.clone()))?;
     let url = reqwest::Url::parse(&request.url)
         .map_err(|err| HttpcError::InvalidUrl(request.url.clone(), err.to_string()))?;
-
-    let follow = options.follow_redirects && !request.flags.no_redirect;
-    let client = build_client(options, follow)?;
 
     let mut builder = client.request(method, url);
     for (name, value) in &request.headers {

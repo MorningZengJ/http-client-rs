@@ -134,8 +134,8 @@ pub fn parse_file(path: impl AsRef<Path>) -> Result<HttpFile> {
 pub fn parse_str(content: &str, path: impl AsRef<Path>) -> Result<HttpFile> {
     let path = path.as_ref().to_path_buf();
     // Strip UTF-8 BOM (Windows editors add it) and normalize all line endings.
-    let content = content.strip_prefix('\u{feff}').unwrap_or(content);
-    let normalized = content.replace("\r\n", "\n").replace('\r', "\n");
+    let content = crate::text::strip_bom(content);
+    let normalized = crate::text::normalize_line_endings(content);
     let lines: Vec<&str> = normalized.split('\n').collect();
 
     let mut requests = Vec::new();
@@ -374,7 +374,7 @@ fn is_response_reference(line: &str) -> bool {
 /// `> name = source` variable-extraction rules. Returns `None` for `>>`
 /// save directives (handled separately) and for `> {%` scripts (rejected
 /// by [`misplaced_or_unsupported`]).
-fn parse_extract_directive(line: &str) -> Option<ExtractRule> {
+pub(crate) fn parse_extract_directive(line: &str) -> Option<ExtractRule> {
     let trimmed = line.trim_start();
     let rest = trimmed.strip_prefix('>')?;
     if rest.starts_with('>') {

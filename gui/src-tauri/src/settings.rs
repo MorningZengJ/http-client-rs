@@ -74,40 +74,20 @@ impl Default for ManualProxy {
 
 impl ManualProxy {
     /// Full proxy URL for reqwest, with percent-encoded credentials.
+    /// URL assembly lives in core so the CLI shares the same encoding.
     pub fn to_url(&self) -> String {
         let scheme = match self.protocol {
             ProxyProtocol::Http => "http",
             ProxyProtocol::Socks5 => "socks5",
         };
-        let host = self.host.trim();
-        let auth = match (&self.username, &self.password) {
-            (Some(user), Some(pass)) if !user.is_empty() => Some(format!(
-                "{}:{}@",
-                percent_encode(user),
-                percent_encode(pass)
-            )),
-            (Some(user), _) if !user.is_empty() => Some(format!("{}@", percent_encode(user))),
-            _ => None,
-        };
-        format!(
-            "{scheme}://{}{host}:{}",
-            auth.unwrap_or_default(),
-            self.port
+        httpc_core::exec::manual_proxy_url(
+            scheme,
+            &self.host,
+            self.port,
+            self.username.as_deref(),
+            self.password.as_deref(),
         )
     }
-}
-
-/// Escape the characters that would break URL parsing of credentials.
-fn percent_encode(input: &str) -> String {
-    input
-        .chars()
-        .map(|c| match c {
-            '@' => "%40".to_string(),
-            ':' => "%3A".to_string(),
-            '%' => "%25".to_string(),
-            other => other.to_string(),
-        })
-        .collect()
 }
 
 /// Proxy settings block (persisted as its own TOML table).
@@ -248,13 +228,30 @@ impl SettingsStore {
             .clone()
     }
 
-    /// Persist `settings` to disk, then publish it to readers.
-    pub fn save(&self, settings: AppSettings) -> Result<(), String> {
-        let text = toml::to_string_pretty(&settings).map_err(|err| err.to_string())?;
+    /// Borrowed view of the current settings (no clone). Hot paths —
+    /// completions fire per keystroke — read through this.
+    pub fn get_ref(&self) -> std::sync::RwLockReadGuard<'_, AppSettings> {
+        self.settings
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    /// Atomically write `snapshot` to `settings.toml`: temp file + rename,
+    /// so a crash mid-write leaves the previous file intact (mirrors the
+    /// `save_history` pattern in `commands.rs`).
+    fn persist(&self, snapshot: &AppSettings) -> Result<(), String> {
+        let text = toml::to_string_pretty(snapshot).map_err(|err| err.to_string())?;
         if let Some(parent) = self.path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        std::fs::write(&self.path, text).map_err(|err| err.to_string())?;
+        let tmp = self.path.with_extension("tmp");
+        std::fs::write(&tmp, &text).map_err(|err| err.to_string())?;
+        std::fs::rename(&tmp, &self.path).map_err(|err| err.to_string())
+    }
+
+    /// Persist `settings` to disk, then publish it to readers.
+    pub fn save(&self, settings: AppSettings) -> Result<(), String> {
+        self.persist(&settings)?;
         *self
             .settings
             .write()
@@ -274,11 +271,7 @@ impl SettingsStore {
         drop(guard);
         // Save file first: a failed write must not publish a value the
         // disk doesn't have (next launch would lose the echo).
-        let text = toml::to_string_pretty(&snapshot).map_err(|err| err.to_string())?;
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        }
-        std::fs::write(&self.path, text).map_err(|err| err.to_string())
+        self.persist(&snapshot)
     }
 }
 
