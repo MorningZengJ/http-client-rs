@@ -4,3 +4,9 @@ export function parentDir(path: string): string {
   parts.pop();
   return parts.join("/");
 }
+
+/** Last path segment (`a/b/c.http` → `c.http`). */
+export function basename(path: string): string {
+  return path.split(/[\\/]/).pop() ?? path;
+}
+

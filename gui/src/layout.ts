@@ -30,7 +30,6 @@ export type ZoneId =
   | "bottomLeft"
   | "bottomRight";
 
-export const EDGES: EdgeId[] = ["left", "right", "bottom"];
 export const ZONES: ZoneId[] = [
   "leftTop",
   "leftBottom",

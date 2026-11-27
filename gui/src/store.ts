@@ -5,6 +5,7 @@ import { monaco } from "./editor/setup";
 import { formatElapsed } from "./format";
 import { sanitizeHistory, upsertHistory } from "./history";
 import { notify } from "./notifications";
+import { basename } from "./path";
 import { collectResponseRefs, insertResponseRefs } from "./responseRefs";
 import { applySkin } from "./skins";
 import type {
@@ -213,10 +214,6 @@ let autoSaveTimer: ReturnType<typeof setTimeout> | null = null;
 
 /** Fallback auto-save delay until `settings.toml` has been loaded. */
 const AUTO_SAVE_DELAY_MS = 800;
-
-function basename(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
-}
 
 function joinPath(dir: string, name: string): string {
   const sep = dir.includes("\\") ? "\\" : "/";

@@ -19,8 +19,3 @@ const SENSITIVE = new Set([
 export function isSensitiveHeader(name: string): boolean {
   return SENSITIVE.has(name.toLowerCase());
 }
-
-/** Header value as shown in the Headers table. */
-export function maskHeaderValue(name: string, value: string): string {
-  return isSensitiveHeader(name) ? "********" : value;
-}

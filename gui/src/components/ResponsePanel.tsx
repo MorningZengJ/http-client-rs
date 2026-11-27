@@ -2,13 +2,9 @@ import { useEffect, useRef } from "react";
 import { IconFileCode, IconSparkles } from "@tabler/icons-react";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
+import { basename } from "../path";
 import { BodyView, HeaderTable, Pane, TabRow } from "./ExchangeParts";
 import type { ExecResponse, RunResult } from "../types";
-
-/** Basename of an interceptor path for compact log origins. */
-function fileBase(path: string): string {
-  return path.split(/[\\/]/).pop() ?? path;
-}
 
 function decodeBody(body: number[]): string {
   return new TextDecoder().decode(new Uint8Array(body));
@@ -65,7 +61,7 @@ function LogsList({ result }: { result: RunResult }) {
           <span className="log-level">{entry.level}</span>
           {entry.file && (
             <span className="log-origin">
-              {fileBase(entry.file)}
+              {basename(entry.file)}
               {entry.phase ? ` · ${entry.phase}` : ""}
             </span>
           )}
