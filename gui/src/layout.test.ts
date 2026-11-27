@@ -30,6 +30,39 @@ function oldPayload() {
   };
 }
 
+// A v2 payload from before `history` was merged into `response`:
+// History lived in bottomLeft, Exchange in bottomRight, as separate tools.
+function preMergePayload(
+  overrides: {
+    zones?: Record<string, string[]>;
+    visible?: Record<string, boolean>;
+    zoneSize?: { left: number | null; right: number | null; bottom: number | null };
+  } = {},
+): Record<string, unknown> {
+  const base = defaultLayout();
+  const zones: Record<string, string[]> = {
+    ...base.zones,
+    bottomLeft: ["history"],
+    bottomRight: ["response"],
+    ...overrides.zones,
+  };
+  return {
+    v: 2,
+    zones,
+    visible: {
+      workspace: true,
+      requests: true,
+      response: true,
+      notifications: false,
+      history: true,
+      ...overrides.visible,
+    },
+    edgeSize: base.edgeSize,
+    zoneSize: overrides.zoneSize ?? base.zoneSize,
+    stackSize: { history: 200, response: 300 },
+  };
+}
+
 describe("layout persistence fields", () => {
   it("sanitize fills defaults for an old v2 payload", () => {
     const clean = sanitize(oldPayload());
@@ -40,6 +73,7 @@ describe("layout persistence fields", () => {
     expect(clean!.reqCollapsed).toBe(false);
     expect(clean!.respCollapsed).toBe(false);
     expect(clean!.sectionSize).toBeNull();
+    expect(clean!.historySize).toBeNull();
     expect(clean!.expandedPaths).toEqual([]);
     expect(clean!.zones).toEqual(defaultLayout().zones);
     expect(clean!.edgeSize).toEqual(defaultLayout().edgeSize);
@@ -89,5 +123,121 @@ describe("layout persistence fields", () => {
   it("round-trips defaultLayout through persistOf + sanitize", () => {
     const clean = sanitize(persistOf(defaultLayout(), new Set(["x"])));
     expect(clean).toEqual({ ...defaultLayout(), expandedPaths: ["x"] });
+  });
+});
+
+describe("history → response merge migration", () => {
+  it("docks the default merged Exchange window bottomLeft", () => {
+    const d = defaultLayout();
+    expect(d.zones.bottomLeft).toEqual(["response"]);
+    expect(d.zones.bottomRight).toEqual([]);
+    expect("history" in d.visible).toBe(false);
+    expect(d.historySize).toBeNull();
+  });
+
+  it("migrates the standard pre-merge layout to bottomLeft", () => {
+    const clean = sanitize(preMergePayload())!;
+    expect(clean).not.toBeNull();
+    expect(clean.zones.bottomLeft).toEqual(["response"]);
+    expect(clean.zones.bottomRight).toEqual([]);
+    expect(clean.visible.response).toBe(true);
+    expect("history" in clean.visible).toBe(false);
+    expect(Object.values(clean.zones).flat()).not.toContain("history");
+    expect(clean.stackSize).toEqual({ response: 300 });
+  });
+
+  it("keeps a user-customized response zone", () => {
+    const clean = sanitize(
+      preMergePayload({
+        zones: { bottomLeft: ["history"], bottomRight: [], rightTop: ["response"] },
+      }),
+    )!;
+    expect(clean.zones.rightTop).toEqual(["response"]);
+    expect(clean.zones.bottomLeft).toEqual([]);
+  });
+
+  it("does not relocate into an occupied bottomLeft", () => {
+    const clean = sanitize(
+      preMergePayload({
+        zones: {
+          leftBottom: [],
+          bottomLeft: ["history", "requests"],
+          bottomRight: ["response"],
+        },
+      }),
+    )!;
+    expect(clean.zones.bottomLeft).toEqual(["requests"]);
+    expect(clean.zones.bottomRight).toEqual(["response"]);
+  });
+
+  it("reveals the merged window when only history was visible", () => {
+    const clean = sanitize(
+      preMergePayload({ visible: { response: false, history: true } }),
+    )!;
+    expect(clean.visible.response).toBe(true);
+  });
+
+  it("reveals response and hides its zone-mate when history was the only visible tool", () => {
+    const clean = sanitize(
+      preMergePayload({
+        zones: {
+          leftTop: ["workspace"],
+          leftBottom: [],
+          rightTop: ["response", "notifications"],
+          rightBottom: [],
+          bottomLeft: ["history"],
+          bottomRight: [],
+        },
+        visible: {
+          workspace: true,
+          requests: false,
+          response: false,
+          notifications: true,
+          history: true,
+        },
+      }),
+    )!;
+    expect(clean.visible.response).toBe(true);
+    expect(clean.visible.notifications).toBe(false);
+  });
+
+  it("keeps the merged window hidden when both old tools were hidden", () => {
+    const clean = sanitize(
+      preMergePayload({ visible: { response: false, history: false } }),
+    )!;
+    expect(clean.visible.response).toBe(false);
+  });
+
+  it("preserves edge/zone sizes through the migration", () => {
+    const p = preMergePayload({
+      zoneSize: { left: null, right: null, bottom: 500 },
+    });
+    (p as Record<string, unknown>).edgeSize = { left: 300, right: 400, bottom: 480 };
+    const clean = sanitize(p)!;
+    expect(clean.zoneSize.bottom).toBe(500);
+    expect(clean.edgeSize).toEqual({ left: 300, right: 400, bottom: 480 });
+  });
+
+  it("still reveals response for the legacy request-only payload", () => {
+    const clean = sanitize(
+      preMergePayload({
+        zones: { bottomLeft: [], bottomRight: ["response"] },
+        visible: { response: false, history: false, request: true },
+      }),
+    )!;
+    expect(clean.visible.response).toBe(true);
+  });
+
+  it("rounds historySize and rejects invalid values", () => {
+    expect(sanitize({ ...oldPayload(), historySize: 333.6 })!.historySize).toBe(334);
+    for (const bad of [0, -5, "320", Number.NaN]) {
+      expect(sanitize({ ...oldPayload(), historySize: bad })!.historySize).toBeNull();
+    }
+  });
+
+  it("persists historySize through persistOf", () => {
+    const out = persistOf({ ...defaultLayout(), historySize: 320 }, new Set());
+    expect(out.historySize).toBe(320);
+    expect(sanitize(out)!.historySize).toBe(320);
   });
 });

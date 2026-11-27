@@ -4,6 +4,7 @@ import {
   IconCopy,
   IconDotsVertical,
   IconExternalLink,
+  IconPlayerPlay,
 } from "@tabler/icons-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useStore } from "../store";
@@ -58,6 +59,16 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
 
   return (
     <div className="exec-summary" aria-label="执行摘要">
+      <button
+        type="button"
+        className="sec-btn run"
+        title="再次运行"
+        aria-label="再次运行"
+        disabled={running}
+        onClick={() => void useStore.getState().rerunHistory(entry.id)}
+      >
+        <IconPlayerPlay size={14} />
+      </button>
       <span className={`sum-status ${statusClass(response.status)}`}>
         {response.status} {response.reason}
       </span>

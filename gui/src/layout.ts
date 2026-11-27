@@ -3,7 +3,6 @@ import {
   IconBell,
   IconExchange,
   IconFolders,
-  IconHistory,
   IconList,
   type TablerIcon,
 } from "@tabler/icons-react";
@@ -19,8 +18,7 @@ export type ToolId =
   | "workspace"
   | "requests"
   | "response"
-  | "notifications"
-  | "history";
+  | "notifications";
 export type EdgeId = "left" | "right" | "bottom";
 export type ZoneId =
   | "leftTop"
@@ -72,6 +70,14 @@ export const EDGE_DEFAULTS = { left: 248, right: 416 } as const;
  * default — at the old 280 the response body collapsed to ~5px.
  */
 export const BOTTOM_DEFAULT = 480;
+/** Default px width of the History pane inside the merged Exchange window. */
+export const HISTORY_DEFAULT_W = 280;
+/** Smallest History pane width the splitter will produce (when room allows). */
+export const HISTORY_MIN_W = 160;
+/** Smallest Exchange width the splitter reserves; the History pane is capped to honor it. */
+export const EXCHANGE_MIN_W = 220;
+/** Width of the inner vertical splitters (matches .split-v.stack-inline). */
+export const SPLITTER_W = 7;
 
 export const clamp = (v: number, min: number, max: number) =>
   Math.min(Math.max(v, min), Math.max(min, max));
@@ -82,8 +88,9 @@ export const TOOLS: Record<
 > = {
   workspace: { title: "Workspace", icon: IconFolders, defaultZone: "leftTop", alt: "1" },
   requests: { title: "Requests", icon: IconList, defaultZone: "leftBottom", alt: "2" },
-  // `request` merged into `response` (ExchangePanel).
-  response: { title: "Exchange", icon: IconExchange, defaultZone: "bottomRight", alt: "3" },
+  // `request` and `history` merged into `response` (HistoryExchangePanel:
+  // history list left, exchange details right). Defaults to 下左.
+  response: { title: "Exchange", icon: IconExchange, defaultZone: "bottomLeft", alt: "3" },
   // Event-log strip on the right edge. Hidden until the first unread
   // badge draws the user in (IDEA's Event Log convention).
   notifications: {
@@ -92,7 +99,6 @@ export const TOOLS: Record<
     defaultZone: "rightBottom",
     alt: "4",
   },
-  history: { title: "History", icon: IconHistory, defaultZone: "bottomLeft", alt: "5" },
 };
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
@@ -138,6 +144,12 @@ export interface LayoutPersist {
   respCollapsed?: boolean;
   /** px height of the Request section while both are expanded; null = natural. */
   sectionSize?: number | null;
+  /**
+   * px width of the History pane inside the merged Exchange window;
+   * null = HISTORY_DEFAULT_W. The rendered width is additionally capped
+   * by the live dock width (EXCHANGE_MIN_W + splitter always reserved).
+   */
+  historySize?: number | null;
 }
 
 export interface LayoutState extends LayoutPersist {
@@ -152,6 +164,8 @@ export interface LayoutState extends LayoutPersist {
   respCollapsed: boolean;
   /** px height of the Request section while both are expanded; null = natural. */
   sectionSize: number | null;
+  /** px width of the History pane inside the merged Exchange window. */
+  historySize: number | null;
   /** Live header/icon-drag state; null = not dragging. */
   drag: {
     id: ToolId;
@@ -185,6 +199,9 @@ export interface LayoutState extends LayoutPersist {
   toggleSection: (which: "request" | "response") => void;
   setSectionSize: (size: number, persist?: boolean) => void;
   clearSectionSize: () => void;
+  /** px width of the History pane inside the merged Exchange window. */
+  setHistorySize: (size: number, persist?: boolean) => void;
+  clearHistorySize: () => void;
 
   beginDrag: (id: ToolId, x: number, y: number) => void;
   updateDrag: (x: number, y: number) => void;
@@ -212,15 +229,14 @@ export function defaultLayout(): LayoutPersist {
       leftBottom: ["requests"],
       rightTop: [],
       rightBottom: ["notifications"],
-      bottomLeft: ["history"],
-      bottomRight: ["response"],
+      bottomLeft: ["response"],
+      bottomRight: [],
     },
     visible: {
       workspace: true,
       requests: true,
       response: true,
       notifications: false,
-      history: true,
     },
     edgeSize: { left: EDGE_DEFAULTS.left, right: EDGE_DEFAULTS.right, bottom: null },
     zoneSize: { left: null, right: null, bottom: null },
@@ -231,6 +247,7 @@ export function defaultLayout(): LayoutPersist {
     reqCollapsed: false,
     respCollapsed: false,
     sectionSize: null,
+    historySize: null,
   };
 }
 
@@ -338,6 +355,7 @@ export function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
     reqCollapsed: false,
     respCollapsed: false,
     sectionSize: null,
+    historySize: null,
   };
 }
 
@@ -356,10 +374,15 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
   const zones = {} as Record<ZoneId, ToolId[]>;
   for (const z of ZONES) zones[z] = [];
   const seen = new Set<ToolId>();
+  // Pre-merge payloads listed `history` as its own tool (now merged into
+  // `response`). `isToolId` filters it out, so record its presence while
+  // scanning the raw zone lists for the zone migration below.
+  let legacyHistoryPresent = false;
   for (const z of ZONES) {
-    const list = p.zones[z];
+    const list = p.zones[z] as unknown[] | undefined;
     if (!Array.isArray(list)) continue;
     for (const item of list) {
+      if (item === "history") legacyHistoryPresent = true;
       if (!isToolId(item) || seen.has(item)) continue;
       seen.add(item);
       zones[z].push(item);
@@ -370,8 +393,9 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
   // dropped by the filters above. Remember its visibility for the
   // migration below — read from the raw payload, since `visible` is
   // rebuilt fresh from TOOL_IDS (which no longer has `request`).
-  const legacyReqVisible =
-    (p.visible as Record<string, unknown> | undefined)?.request === true;
+  const rawVisible = p.visible as Record<string, unknown> | undefined;
+  const legacyReqVisible = rawVisible?.request === true;
+  const legacyHistVisible = rawVisible?.history === true;
   // (v1 never shipped, so fromV1's payload skips this OR — accepted.)
   // Tools absent from the payload (vanished, or introduced by an app
   // upgrade) return to their default zone.
@@ -381,6 +405,17 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
       zones[TOOLS[id].defaultZone].push(id);
       introduced.push(id);
     }
+  }
+  // Migration: the merged Exchange window now defaults to 下左. A payload
+  // from before the merge had History in bottomLeft and Exchange in
+  // bottomRight; once History is filtered out, bottomLeft is empty, so
+  // move the standard bottom-right response there. User-customized zones
+  // (right rails, rightTop, …) are left untouched, and we only relocate
+  // into a fully empty zone.
+  const respZone = ZONES.find((z) => zones[z].includes("response"));
+  if (legacyHistoryPresent && respZone === "bottomRight" && zones.bottomLeft.length === 0) {
+    zones.bottomRight = zones.bottomRight.filter((t) => t !== "response");
+    zones.bottomLeft.push("response");
   }
 
   const visible = {} as Record<ToolId, boolean>;
@@ -418,6 +453,14 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
     const zone = ZONES.find((z) => zones[z].includes("response"));
     if (zone) for (const t of zones[zone]) if (t !== "response") visible[t] = false;
   }
+  // Same migration for the old `history` tool: a user who showed only
+  // History must still see the merged Exchange window (which now owns the
+  // history list). Idempotent, like the request migration above.
+  if (legacyHistVisible && !visible.response) {
+    visible.response = true;
+    const zone = ZONES.find((z) => zones[z].includes("response"));
+    if (zone) for (const t of zones[zone]) if (t !== "response") visible[t] = false;
+  }
 
   const es = p.edgeSize;
   const zs = p.zoneSize;
@@ -446,6 +489,10 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
     typeof p.sectionSize === "number" && Number.isFinite(p.sectionSize) && p.sectionSize > 0
       ? Math.round(p.sectionSize)
       : null;
+  const historySize =
+    typeof p.historySize === "number" && Number.isFinite(p.historySize) && p.historySize > 0
+      ? Math.round(p.historySize)
+      : null;
   const expandedPaths = sanitizeExpandedPaths(p.expandedPaths);
 
   return {
@@ -461,6 +508,7 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
     reqCollapsed,
     respCollapsed,
     sectionSize,
+    historySize,
   };
 }
 
@@ -564,6 +612,7 @@ export function persistOf(
     | "reqCollapsed"
     | "respCollapsed"
     | "sectionSize"
+    | "historySize"
   >,
   treeExpanded: Set<string>,
 ): LayoutPersist {
@@ -583,6 +632,7 @@ export function persistOf(
     reqCollapsed: p.reqCollapsed,
     respCollapsed: p.respCollapsed,
     sectionSize: p.sectionSize,
+    historySize: p.historySize,
   };
 }
 
@@ -610,6 +660,7 @@ export const useLayout = create<LayoutState>((set, get) => {
     reqCollapsed: initial.reqCollapsed ?? false,
     respCollapsed: initial.respCollapsed ?? false,
     sectionSize: initial.sectionSize ?? null,
+    historySize: initial.historySize ?? null,
     drag: null,
 
     toggleTool: (id) => {
@@ -747,6 +798,9 @@ export const useLayout = create<LayoutState>((set, get) => {
     setSectionSize: (size, persist = true) =>
       apply({ sectionSize: Math.round(size) }, persist),
     clearSectionSize: () => apply({ sectionSize: null }),
+    setHistorySize: (size, persist = true) =>
+      apply({ historySize: Math.round(size) }, persist),
+    clearHistorySize: () => apply({ historySize: null }),
 
     beginDrag: (id, x, y) => {
       const rects = dropZoneRects(get().edgeSize);

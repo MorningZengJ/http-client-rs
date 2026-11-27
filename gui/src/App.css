@@ -550,6 +550,76 @@ body,
   overflow: hidden;
 }
 
+/* ---- merged History | Exchange: history list left / details right ---- */
+
+.exchange-merged {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Width comes from inline flex-basis (historySize ?? 280px); the inline
+   max-width (100% - 227px) reserves EXCHANGE_MIN_W + the splitter on
+   narrow docks. */
+.exchange-hist {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Right pane: restores the pre-merge .tool-content -> .exchange flex chain. */
+.exchange-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Compact label bar mirroring the 30px .exec-summary on the right. */
+.hist-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 2px 8px 2px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+  user-select: none;
+}
+
+.hist-title {
+  flex: 0 0 auto;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.hist-count {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* In a very narrow (capped) pane, clip rather than spawn an x-scrollbar. */
+.exchange-hist .request-rail {
+  overflow-x: hidden;
+}
+
 .exchange-sec {
   display: flex;
   flex-direction: column;
@@ -764,6 +834,21 @@ body,
 
 .sec-btn.copied {
   color: var(--s2xx);
+}
+
+.sec-btn.run {
+  color: var(--lamp);
+}
+
+.sec-btn.run:hover {
+  color: var(--lamp);
+  background: color-mix(in srgb, var(--lamp) 14%, transparent);
+}
+
+.sec-btn.run:disabled {
+  color: var(--faint);
+  background: transparent;
+  cursor: default;
 }
 
 .toolbar-spacer {

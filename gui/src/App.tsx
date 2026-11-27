@@ -7,8 +7,7 @@ import {
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
-import { ExchangePanel } from "./components/ExchangePanel";
-import { HistoryPanel } from "./components/HistoryPanel";
+import { HistoryExchangePanel } from "./components/HistoryExchangePanel";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
@@ -36,9 +35,8 @@ import "./App.css";
 const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   workspace: () => <WorkspaceTree />,
   requests: () => <RequestList />,
-  response: () => <ExchangePanel />,
+  response: () => <HistoryExchangePanel />,
   notifications: () => <NotificationsPanel />,
-  history: () => <HistoryPanel />,
 };
 
 /** Visible tools on a zone, in stack order. */
@@ -161,7 +159,7 @@ function App() {
     }
   }, []);
 
-  // Alt+1/2/3/4/5 toggle Workspace/Requests/Exchange/Notifications/History
+  // Alt+1/2/3/4 toggle Workspace/Requests/Exchange/Notifications
   // (IDEA convention). Capture phase so it wins over Monaco; skipped
   // while settings are open so the shortcut recorder can claim it.
   useEffect(() => {
@@ -173,7 +171,6 @@ function App() {
           Digit2: "requests",
           Digit3: "response",
           Digit4: "notifications",
-          Digit5: "history",
         } as const
       )[
         e.code as
@@ -181,7 +178,6 @@ function App() {
           | "Digit2"
           | "Digit3"
           | "Digit4"
-          | "Digit5"
       ];
       if (!idx) return;
       if (useStore.getState().settingsOpen) return;
@@ -210,7 +206,13 @@ function App() {
     if (tools.length === 0) return null;
     const edge = ZONE_EDGE[zone];
     const horizontal = edge === "bottom";
-    const bothVisible = edgeHasVisible(zones, visible, edge);
+    // A zone only shares the edge with its sibling when BOTH zones actually
+    // render a visible tool. Otherwise an explicit zoneSize (e.g. a stale
+    // bottom drag) would fix this zone to N px and leave a blank gap next
+    // to the merged Exchange window.
+    const bothVisible = EDGE_ZONES[edge].every(
+      (z) => visibleIn(zones, visible, z).length > 0,
+    );
     const Panel = (id: ToolId) => {
       const Render = PANEL_BY_TOOL[id];
       return <Render />;

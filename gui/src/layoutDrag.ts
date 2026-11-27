@@ -3,6 +3,10 @@ import {
   BOTTOM_DEFAULT,
   EDITOR_MIN,
   EDGE_ZONES,
+  EXCHANGE_MIN_W,
+  HISTORY_DEFAULT_W,
+  HISTORY_MIN_W,
+  SPLITTER_W,
   STRIPE_W,
   ZONE_EDGE,
   clamp,
@@ -29,15 +33,16 @@ interface StackTarget {
   zone: ZoneId;
 }
 
-type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget | "section";
+type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget | "section" | "history";
 
 /**
  * Resize drag for every split handle: edge widths/heights, the zone
- * splitter inside an edge, stack splitters inside a zone, and the section
- * splitter inside the merged Exchange window. All follow the original
- * pointer-capture pattern from App.tsx — startValue-anchored deltas,
- * clamps negotiated against live layout, body.splitting cursor lock,
- * persist-on-release only when actually moved.
+ * splitter inside an edge, stack splitters inside a zone, the section
+ * splitter inside the merged Exchange window, and the History|Exchange
+ * horizontal splitter. All follow the original pointer-capture pattern
+ * from App.tsx — startValue-anchored deltas, clamps negotiated against
+ * live layout, body.splitting cursor lock, persist-on-release only when
+ * actually moved.
  */
 export function startResize(
   spec: ResizeSpec,
@@ -204,6 +209,44 @@ export function startResize(
     handle.addEventListener("pointerup", finish);
     handle.addEventListener("pointercancel", finish);
     document.body.classList.add("splitting", "splitting-row");
+    return;
+  }
+
+  if (spec === "history") {
+    // ---- merged Exchange window: History pane width ----
+    // Must run before the `spec === "bottom"` check below, otherwise the
+    // string falls through to the EdgeId branch.
+    const container = handle.parentElement;
+    if (!container) return;
+    const containerRect = container.getBoundingClientRect();
+    // Anchor on the History pane's live width at pointer-down. It sits
+    // LEFT of the splitter, so the delta is NOT negated.
+    const targetEl = container.querySelector<HTMLElement>(".exchange-hist");
+    const measured = targetEl?.getBoundingClientRect();
+    const anchor = measured ? measured.width : HISTORY_DEFAULT_W;
+    latest = anchor;
+
+    const onMove = (ev: PointerEvent) => {
+      moved = true;
+      // Always reserve EXCHANGE_MIN_W + the splitter for the right pane;
+      // in a dock narrower than that the History pane is pinned to the
+      // remaining (possibly zero) width instead of overflowing — the
+      // component's inline max-width uses the same budget.
+      const max = Math.max(0, containerRect.width - SPLITTER_W - EXCHANGE_MIN_W);
+      const min = Math.min(HISTORY_MIN_W, max);
+      latest = clamp(anchor + (ev.clientX - x0), min, max);
+      layout().setHistorySize(latest, false);
+    };
+    const finish = () => {
+      handle.removeEventListener("pointermove", onMove);
+      handle.removeEventListener("pointerup", finish);
+      handle.removeEventListener("pointercancel", finish);
+      finishCommon();
+    };
+    handle.addEventListener("pointermove", onMove);
+    handle.addEventListener("pointerup", finish);
+    handle.addEventListener("pointercancel", finish);
+    document.body.classList.add("splitting", "splitting-col");
     return;
   }
 
