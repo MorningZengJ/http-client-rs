@@ -17,6 +17,7 @@ import {
   IconFileImport,
   IconFileText,
   IconFolder,
+  IconFolderOff,
   IconFolderOpen,
   IconFolderPlus,
   IconPlus,
@@ -32,6 +33,7 @@ import {
   flattenVisible,
   indexNodes,
   rangePaths,
+  rootEntries,
   topmostPaths,
 } from "../workspaceSelection";
 import { NewFileDialog } from "./NewFileDialog";
@@ -289,6 +291,49 @@ function NodeRow({
   );
 }
 
+/**
+ * A persisted mount whose folder no longer exists. Not selectable for
+ * deletion (there is nothing on disk); the always-visible × unmounts it.
+ */
+function MissingRootRow({
+  path,
+  onRemove,
+}: {
+  path: string;
+  onRemove: (path: string) => void;
+}) {
+  const { t } = useTranslation();
+  const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+  return (
+    <div
+      className="tree-row dir missing"
+      title={t("workspace.missingRoot", { path })}
+      data-missing-path={path}
+    >
+      <span className="tree-chevron-spacer" aria-hidden="true" />
+      <span className="tree-folder-icon missing" aria-hidden="true">
+        <IconFolderOff size={14} />
+      </span>
+      <span className="tree-name">{name}</span>
+      <span className="tree-missing-badge">
+        {t("workspace.missingBadge")}
+      </span>
+      <button
+        type="button"
+        className="tree-remove missing-remove"
+        title={t("workspace.removeRoot")}
+        aria-label={t("workspace.removeRoot")}
+        onClick={(event) => {
+          event.stopPropagation();
+          onRemove(path);
+        }}
+      >
+        <IconX size={14} />
+      </button>
+    </div>
+  );
+}
+
 export function WorkspaceTree() {
   const { t } = useTranslation();
   const roots = useStore((s) => s.workspaceRoots);
@@ -300,6 +345,7 @@ export function WorkspaceTree() {
   const rescan = useStore((s) => s.rescanWorkspace);
   const openPath = useStore((s) => s.openPath);
   const deleteWorkspacePaths = useStore((s) => s.deleteWorkspacePaths);
+  const removeFolder = useStore((s) => s.removeFolder);
 
   // Expansion lives in the layout store so moving the window between
   // edges (remount) doesn't collapse the tree.
@@ -354,6 +400,10 @@ export function WorkspaceTree() {
   }, [activePath, workspace]);
 
   const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
+  const rootPairs = useMemo(
+    () => rootEntries(roots, workspace),
+    [roots, workspace],
+  );
   const flat = useMemo(
     () => flattenVisible(workspace, expanded),
     [workspace, expanded],
@@ -614,21 +664,29 @@ export function WorkspaceTree() {
               }
             }}
           >
-            {workspace.map((node) => (
-              <NodeRow
-                key={node.path}
-                node={node}
-                depth={0}
-                expanded={expanded}
-                toggle={toggle}
-                activePath={activePath}
-                selected={selected}
-                onRowClick={handleRowClick}
-                onRowContextMenu={handleRowContextMenu}
-                onRequestDelete={requestDelete}
-              />
-            ))}
-            {fileCount === 0 && (
+            {rootPairs.map(({ root, node }) =>
+              node ? (
+                <NodeRow
+                  key={node.path}
+                  node={node}
+                  depth={0}
+                  expanded={expanded}
+                  toggle={toggle}
+                  activePath={activePath}
+                  selected={selected}
+                  onRowClick={handleRowClick}
+                  onRowContextMenu={handleRowContextMenu}
+                  onRequestDelete={requestDelete}
+                />
+              ) : (
+                <MissingRootRow
+                  key={root}
+                  path={root}
+                  onRemove={(path) => void removeFolder(path)}
+                />
+              ),
+            )}
+            {fileCount === 0 && workspace.length > 0 && (
               <Text size="xs" c="dimmed" p="sm">
                 {t("workspace.noFiles")}
               </Text>

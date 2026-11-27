@@ -283,6 +283,8 @@ const zhCN = {
     folderHint: "{{path}} — 悬停 ＋ 在此创建文件",
     newFileIn: "在 {{name}} 中新建文件",
     removeRoot: "从工作区移除",
+    missingRoot: "{{path}} — 目录已不存在",
+    missingBadge: "已失效",
     openFile: "打开文件…",
     rescan: "重新扫描工作区",
     addFolder: "添加文件夹",

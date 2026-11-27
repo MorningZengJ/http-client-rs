@@ -290,6 +290,8 @@ const en = {
     folderHint: "{{path}} — hover ＋ to create a file here",
     newFileIn: "New file in {{name}}",
     removeRoot: "Remove from workspace",
+    missingRoot: "{{path}} — folder no longer exists",
+    missingBadge: "missing",
     openFile: "Open file…",
     rescan: "Rescan workspace",
     addFolder: "Add folder",

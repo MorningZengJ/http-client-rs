@@ -4,6 +4,7 @@ import {
   indexNodes,
   pathsTouchedBy,
   rangePaths,
+  rootEntries,
   topmostPaths,
 } from "./workspaceSelection";
 import type { WorkspaceNode } from "./types";
@@ -111,6 +112,20 @@ describe("indexNodes", () => {
     const nodes = indexNodes(tree);
     expect(nodes.has("C:/ws/sub/deep/d.http")).toBe(true);
     expect(nodes.get("C:/ws/sub")?.is_dir).toBe(true);
+  });
+});
+
+describe("rootEntries", () => {
+  it("preserves mount order and flags missing roots", () => {
+    const entries = rootEntries(["C:/ws", "C:/missing", "c:\\WS"], tree);
+    expect(entries.map((entry) => entry.root)).toEqual([
+      "C:/ws",
+      "C:/missing",
+      "c:\\WS",
+    ]);
+    expect(entries[0].node?.path).toBe("C:/ws");
+    expect(entries[1].node).toBeNull();
+    expect(entries[2].node?.path).toBe("C:/ws");
   });
 });
 

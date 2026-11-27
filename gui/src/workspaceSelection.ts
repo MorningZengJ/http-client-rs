@@ -81,6 +81,31 @@ export function indexNodes(
   return map;
 }
 
+/** One persisted workspace root paired with its scanned tree, if any. */
+export interface RootEntry {
+  root: string;
+  /** `null` when the mounted folder no longer exists. */
+  node: WorkspaceNode | null;
+}
+
+/**
+ * Pair every persisted root with its scanned node. Preserves mount
+ * order, tolerates case/separator differences, and flags stale roots
+ * (`node === null`) so the tree can show them for removal.
+ */
+export function rootEntries(
+  roots: string[],
+  nodes: WorkspaceNode[],
+): RootEntry[] {
+  const scanned = new Map(
+    nodes.map((node) => [normalizePath(node.path), node]),
+  );
+  return roots.map((root) => ({
+    root,
+    node: scanned.get(normalizePath(root)) ?? null,
+  }));
+}
+
 /** Subset of `paths` that lives under one of the `prefixes`. */
 export function pathsTouchedBy(
   paths: string[],
