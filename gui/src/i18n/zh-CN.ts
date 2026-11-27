@@ -174,6 +174,7 @@ const zhCN = {
     workspace: "工作区",
     format: "格式化",
     file: "文件",
+    import: "导入",
   },
   conflict: {
     title: "文件已在磁盘上修改",
@@ -294,6 +295,121 @@ const zhCN = {
     noRequests: "该文件没有请求列表。请求来自 <b>.http</b> 文件。",
     empty:
       "未找到请求。如果文件内容看似正确，请检查编辑器中的<b>错误</b>。",
+  },
+  import: {
+    button: "导入",
+    desktopOnly: "导入仅在桌面版可用。",
+    title: "导入请求",
+    description:
+      "从 cURL、Postman、OpenAPI/Swagger 或 HAR 导入请求。Apifox 用户请先在 Apifox 中导出为 Postman v2.1 或 OpenAPI。",
+    sources: {
+      curl: "cURL",
+      postman: "Postman",
+      openapi: "OpenAPI / Swagger",
+      har: "HAR",
+    },
+    apifoxHint:
+      "Apifox 通过其导出的 Postman v2.1 或 OpenAPI 文件接入（Apifox → 导出）。",
+    curl: {
+      label: "粘贴 cURL 命令",
+      placeholder:
+        "curl 'https://api.example.com' -H 'Accept: application/json'",
+      parsing: "解析中…",
+    },
+    file: {
+      choose: "选择文件…",
+      chosen: "已选择：{{file}}",
+      filters: {
+        postman: "Postman 集合",
+        openapi: "OpenAPI / Swagger",
+        har: "HAR",
+        all: "所有文件",
+      },
+    },
+    preview: {
+      label: "预览（可编辑）",
+      empty: "暂无可预览内容。",
+    },
+    warningsTitle: "警告",
+    variables: {
+      title: "变量",
+      refs: "引用：{{names}}",
+      none: "没有引用变量。",
+      keepHint: "变量引用会原样保留；缺少的变量请在环境文件中定义。",
+      values_one: "{{count}} 个变量有值",
+      values_other: "{{count}} 个变量有值",
+      write: "将变量值写入 http-client.env.json",
+      envName: "环境名",
+      secretHint: "secret 变量会以明文写入。",
+    },
+    target: {
+      title: "写入位置",
+      appendSingle: "追加到 {{file}}（{{position}}）",
+      positionHead: "文件开头",
+      positionTail: "文件末尾",
+      newFile: "新建 .http 文件",
+      append: "追加到当前文件",
+      dir: "目录",
+      fileName: "文件名",
+      chooseDir: "选择目录…",
+      appendHint: "追加位置由 设置 → 通用 → 导入追加位置 决定。",
+      count_one: "{{count}} 个请求",
+      count_other: "{{count}} 个请求",
+    },
+    actions: {
+      cancel: "取消",
+      run: "导入",
+      importing: "导入中…",
+    },
+    success_one: "已导入 {{count}} 个请求。",
+    success_other: "已导入 {{count}} 个请求。",
+    previewRequired: "预览内容为空。",
+    nameRequired: "请输入文件名。",
+    envWarning: "请求已导入，但环境文件未更新：{{error}}",
+    envFileDirty:
+      "http-client.env.json 有未保存修改或已变化；请先保存后重试。",
+    warnings: {
+      curlWarning: "cURL 转换提示",
+      unsupportedAuth: "不支持的认证类型“{{type}}”，已跳过（{{request}}）。",
+      scriptsIgnored: "已忽略 {{count}} 处 Postman 脚本/测试。",
+      multipartSkipped:
+        "暂不支持 multipart/form-data 请求体，已省略（{{request}}）。",
+      fileBodySkipped: "暂不支持文件类型请求体，已省略（{{request}}）。",
+      binaryBodySkipped: "暂不支持二进制请求体，已省略（{{request}}）。",
+      formValueAmpersand:
+        "表单值包含“&”，导入后的编码语义可能变化（{{request}}）。",
+      bodyDirectiveConflict:
+        "请求体中以“{{token}}”开头的行会被 .http 解析器当作结构指令（{{request}}）。",
+      secretVariables: "{{count}} 个 secret 变量将以明文写入环境文件。",
+      externalRef: "无法解析外部 $ref：{{ref}}。",
+      missingServer: "缺少 server/host，已使用 {{baseUrl}} 占位。",
+      securityPlaceholder:
+        "认证已用占位变量 {{name}} 表示，请在环境中配置（{{request}}）。",
+      deprecatedOperation: "已导入废弃接口：{{name}}。",
+      pathParameter:
+        "路径参数 {{name}} 没有示例值，已保留为 {{name}}。",
+      headerDropped: "已丢弃 header {{header}}（{{request}}）。",
+      headerSanitized: "已清理 header {{header}} 的换行（{{request}}）。",
+      emptyUrl: "请求 {{request}} 没有 URL，已跳过。",
+      unsupportedMedia:
+        "不支持的媒体类型 {{type}}，已省略请求体（{{request}}）。",
+      parameterStyle:
+        "参数序列化方式 {{style}} 支持有限，已使用默认方式（{{request}}）。",
+    },
+    errors: {
+      emptyInput: "请先粘贴 cURL 命令或选择文件。",
+      invalidJson: "文件不是有效的 JSON。",
+      invalidYaml: "文件不是有效的 YAML。",
+      unrecognizedFormat: "无法识别文件格式。",
+      apifoxNative:
+        "这看起来是 Apifox 原生格式。请在 Apifox 中导出为 Postman v2.1 或 OpenAPI 后再导入。",
+      sourceMismatch: "文件与所选来源不匹配（识别为：{{detail}}）。",
+      noRequests: "没有找到可导入的请求。",
+      curlParseFailed: "无法解析 cURL 命令。",
+      curlRuntimeMissing: "cURL 解析器加载失败（可能缺少 WASM 资源）。",
+      invalidDocument: "文件结构无效。",
+      invalidEnvironment: "环境条目不是变量对象。",
+    },
   },
   newFile: {
     http: "请求 .http",
@@ -440,6 +556,13 @@ const zhCN = {
           "在线模块与 TS 转译结果的磁盘缓存；每天首次运行也会自动清一次",
         clear: "清除缓存",
         cleared: "已清除",
+      },
+      importAppend: {
+        title: "导入追加位置",
+        hint:
+          "追加到当前 .http 文件时，导入的请求放在文件开头还是末尾（单请求导入，或多请求选择“追加”时）。",
+        tail: "文件末尾",
+        head: "文件开头",
       },
     },
     appearance: {

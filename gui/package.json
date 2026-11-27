@@ -5,7 +5,9 @@
   "type": "module",
   "scripts": {
     "dev": "vite",
+    "predev": "node scripts/copy-wasm.mjs",
     "build": "tsc && vite build",
+    "prebuild": "node scripts/copy-wasm.mjs",
     "preview": "vite preview",
     "lint": "tsc --noEmit",
     "test": "vitest run",
@@ -22,6 +24,7 @@
     "@tauri-apps/plugin-clipboard-manager": "^2",
     "@tauri-apps/plugin-dialog": "^2.8.4",
     "@tauri-apps/plugin-opener": "^2",
+    "curlconverter": "4.12.0",
     "i18next": "^27.2.9",
     "monaco-editor": "^0.57.0",
     "node-diff3": "^4.0.0",
@@ -30,6 +33,7 @@
     "react-dom": "^19.1.0",
     "react-i18next": "^18.0.3",
     "xml-formatter": "^3.7.1",
+    "yaml": "^2.9.1",
     "zustand": "^5.1.0"
   },
   "devDependencies": {

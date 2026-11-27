@@ -177,6 +177,7 @@ const en = {
     workspace: "Workspace",
     format: "Format",
     file: "File",
+    import: "Import",
   },
   conflict: {
     title: "File changed on disk",
@@ -305,6 +306,131 @@ const en = {
       "This file has no request list. Requests come from <b>.http</b> files.",
     empty:
       "No requests found. If the file looks correct, check the editor for <b>errors</b>.",
+  },
+  import: {
+    button: "Import",
+    desktopOnly: "Import is available in the desktop app.",
+    title: "Import requests",
+    description:
+      "Import requests from cURL, Postman, OpenAPI/Swagger or HAR. Apifox users: export the project as Postman v2.1 or OpenAPI first.",
+    sources: {
+      curl: "cURL",
+      postman: "Postman",
+      openapi: "OpenAPI / Swagger",
+      har: "HAR",
+    },
+    apifoxHint:
+      "Apifox is supported through its Postman v2.1 or OpenAPI export (Apifox → Export).",
+    curl: {
+      label: "Paste cURL command(s)",
+      placeholder:
+        "curl 'https://api.example.com' -H 'Accept: application/json'",
+      parsing: "Parsing…",
+    },
+    file: {
+      choose: "Choose file…",
+      chosen: "Selected: {{file}}",
+      filters: {
+        postman: "Postman collection",
+        openapi: "OpenAPI / Swagger",
+        har: "HAR",
+        all: "All files",
+      },
+    },
+    preview: {
+      label: "Preview (editable)",
+      empty: "Nothing to preview yet.",
+    },
+    warningsTitle: "Warnings",
+    variables: {
+      title: "Variables",
+      refs: "Referenced: {{names}}",
+      none: "No variable references.",
+      keepHint:
+        "References are kept as-is; define missing names in an environment file.",
+      values_one: "{{count}} variable has a value",
+      values_other: "{{count}} variables have values",
+      write: "Write variable values to http-client.env.json",
+      envName: "Environment name",
+      secretHint: "Secret variables will be written in plain text.",
+    },
+    target: {
+      title: "Destination",
+      appendSingle: "Append to {{file}} ({{position}})",
+      positionHead: "start of file",
+      positionTail: "end of file",
+      newFile: "New .http file",
+      append: "Append to current file",
+      dir: "Directory",
+      fileName: "File name",
+      chooseDir: "Choose directory…",
+      appendHint:
+        "The append position comes from Settings → General → Import append position.",
+      count_one: "{{count}} request",
+      count_other: "{{count}} requests",
+    },
+    actions: {
+      cancel: "Cancel",
+      run: "Import",
+      importing: "Importing…",
+    },
+    success_one: "Imported {{count}} request.",
+    success_other: "Imported {{count}} requests.",
+    previewRequired: "The preview is empty.",
+    nameRequired: "Enter a file name.",
+    envWarning:
+      "Requests imported, but the environment file was not updated: {{error}}",
+    envFileDirty:
+      "http-client.env.json has unsaved edits or changed on disk; save it and retry.",
+    warnings: {
+      curlWarning: "cURL conversion note",
+      unsupportedAuth:
+        "Unsupported auth type “{{type}}” was skipped ({{request}}).",
+      scriptsIgnored: "Ignored {{count}} Postman script(s)/test(s).",
+      multipartSkipped:
+        "multipart/form-data bodies are not supported yet; body omitted ({{request}}).",
+      fileBodySkipped:
+        "File-based request bodies are not supported; body omitted ({{request}}).",
+      binaryBodySkipped:
+        "Binary request bodies are not supported; body omitted ({{request}}).",
+      formValueAmpersand:
+        "A form value contains “&”; form semantics may change ({{request}}).",
+      bodyDirectiveConflict:
+        "A body line starting with “{{token}}” will be parsed as structure ({{request}}).",
+      secretVariables:
+        "{{count}} secret variable(s) will be written in plain text.",
+      externalRef: "External $ref cannot be resolved: {{ref}}.",
+      missingServer: "No server/host declared; using the {{baseUrl}} placeholder.",
+      securityPlaceholder:
+        "Auth is imported as the placeholder {{name}}; define it in an environment ({{request}}).",
+      deprecatedOperation: "Imported deprecated operation: {{name}}.",
+      pathParameter:
+        "Path parameter {{name}} has no example value; kept as {{name}}.",
+      headerDropped: "Dropped header {{header}} ({{request}}).",
+      headerSanitized:
+        "Sanitized newlines in header {{header}} ({{request}}).",
+      emptyUrl: "Skipped a request without a URL ({{request}}).",
+      unsupportedMedia:
+        "Unsupported media type {{type}}; body omitted ({{request}}).",
+      parameterStyle:
+        "Parameter style {{style}} has limited support; used the default serialization ({{request}}).",
+    },
+    errors: {
+      emptyInput: "Paste a cURL command or choose a file first.",
+      invalidJson: "The file is not valid JSON.",
+      invalidYaml: "The file is not valid YAML.",
+      unrecognizedFormat: "Could not recognize the file format.",
+      apifoxNative:
+        "This looks like Apifox's native format. In Apifox, export it as Postman v2.1 or OpenAPI, then import it here.",
+      sourceMismatch:
+        "The file does not match the selected source (detected: {{detail}}).",
+      noRequests: "No importable requests were found.",
+      curlParseFailed: "Could not parse the cURL command.",
+      curlRuntimeMissing:
+        "The cURL parser could not be loaded (missing WASM assets?).",
+      invalidDocument: "The document structure is not valid.",
+      invalidEnvironment: "The environment entry is not an object of variables.",
+    },
   },
   newFile: {
     http: "Request .http",
@@ -451,6 +577,13 @@ const en = {
           "Disk cache for online modules and stripped TS; also cleared automatically on the first run each day.",
         clear: "Clear cache",
         cleared: "Cleared",
+      },
+      importAppend: {
+        title: "Import append position",
+        hint:
+          "Where imported requests go when appending to the current .http file (single-request imports, or “Append” for multi-request imports).",
+        tail: "End of file",
+        head: "Start of file",
       },
     },
     appearance: {

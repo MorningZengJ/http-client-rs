@@ -199,6 +199,9 @@ export type SkinKind = "console" | "rack" | "ide";
 export type ProxyMode = "system" | "direct" | "manual";
 export type ProxyProtocol = "http" | "socks5";
 
+/** Where imported requests are inserted when appending to a `.http` file. */
+export type ImportAppendPosition = "head" | "tail";
+
 export interface ManualProxy {
   protocol: ProxyProtocol;
   host: string;
@@ -226,6 +229,7 @@ export interface AppSettings {
   trust_all_certs: boolean;
   interceptors_enabled: boolean;
   ignored_dirs: string[];
+  import_append_position: ImportAppendPosition;
   run_request_key: string;
   run_all_key: string;
   trigger_suggest_key: string;

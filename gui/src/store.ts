@@ -18,6 +18,7 @@ import { notify } from "./notifications";
 import { basename, isPathWithin, normalizePath, samePath } from "./path";
 import { collectResponseRefs, insertResponseRefs } from "./responseRefs";
 import { applySkin } from "./skins";
+import { mergeImportEnvironment } from "./import/envFile";
 import { pathsTouchedBy, topmostPaths } from "./workspaceSelection";
 import type {
   AppSettings,
@@ -236,6 +237,20 @@ export interface AppState {
     dir: string,
     fileName: string,
   ) => Promise<string | null>;
+  /** Create a `.http` file from imported text, refresh the tree and open
+   *  it. Returns an error message for inline display, or null on success. */
+  createHttpFileWithContent: (
+    dir: string,
+    fileName: string,
+    content: string,
+  ) => Promise<string | null>;
+  /** Merge imported variable values into `dir/http-client.env.json`
+   *  (opt-in from the import dialog). Returns an error message or null. */
+  writeImportEnvironment: (
+    dir: string,
+    envName: string,
+    variables: Record<string, string>,
+  ) => Promise<string | null>;
   /** Run-with's "New environment file…": create the default
    *  `http-client.env.json` in `dir` and open it — no name prompt.
    *  When the file already exists, just open it. */
@@ -389,6 +404,38 @@ function normalizeNewFileName(kind: NewFileKind, name: string): string {
     return `${scripted[1]}.interceptor.${scripted[2].toLowerCase()}`;
   }
   return `${name}.interceptor.js`;
+}
+
+/**
+ * Validate a New File name and resolve its absolute path. `a/b/name`
+ * creates intermediate directories; empty segments, `.` and `..` are
+ * rejected so the name cannot escape `dir`.
+ */
+function resolveNewFilePath(
+  kind: NewFileKind,
+  dir: string,
+  fileName: string,
+): { path: string } | { error: string } {
+  const raw = fileName.trim();
+  if (!raw) return { error: i18n.t("store.fileNameRequired") };
+  const segments = raw.split(/[\\/]/).map((segment) => segment.trim());
+  if (
+    segments.some(
+      (segment) => segment === "" || segment === "." || segment === "..",
+    )
+  ) {
+    return { error: i18n.t("store.fileNameInvalid") };
+  }
+  const lastRaw = segments.pop();
+  if (lastRaw === undefined) {
+    return { error: i18n.t("store.fileNameInvalid") };
+  }
+  const last = normalizeNewFileName(kind, lastRaw);
+  const nestedDir = segments.reduce(
+    (acc, segment) => joinPath(acc, segment),
+    dir,
+  );
+  return { path: joinPath(nestedDir, last) };
 }
 
 const HTTP_TEMPLATE = "### New request\nGET https://example.com\n\n";
@@ -1680,22 +1727,9 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async createNewFile(kind, dir, fileName) {
-      const raw = fileName.trim();
-      if (!raw) return i18n.t("store.fileNameRequired");
-      // `a/b/name` creates intermediate directories; only the final
-      // segment gets the canonical extension. Split WITHOUT a `+`
-      // quantifier so doubled separators yield empty segments —
-      // leading/trailing separators, `a//b` and `a/ /b` are rejected,
-      // as are `.`/`..`, so the name cannot escape `dir`.
-      const segments = raw.split(/[\\/]/).map((s) => s.trim());
-      if (segments.some((s) => s === "" || s === "." || s === "..")) {
-        return i18n.t("store.fileNameInvalid");
-      }
-      const lastRaw = segments.pop();
-      if (lastRaw === undefined) return i18n.t("store.fileNameInvalid");
-      const last = normalizeNewFileName(kind, lastRaw);
-      const nestedDir = segments.reduce((acc, seg) => joinPath(acc, seg), dir);
-      const path = joinPath(nestedDir, last);
+      const resolved = resolveNewFilePath(kind, dir, fileName);
+      if ("error" in resolved) return resolved.error;
+      const path = resolved.path;
       try {
         await api.createFile(
           path,
@@ -1703,8 +1737,8 @@ export const useStore = create<AppState>((set, get) => {
             ? HTTP_TEMPLATE
             : kind === "env"
               ? ENV_TEMPLATE
-              : // `last` is already normalized: *.interceptor.js|ts.
-                /\.ts$/i.test(last)
+              : // The extension is already normalized: *.interceptor.js|ts.
+                /\.ts$/i.test(path)
                 ? INTERCEPTOR_TEMPLATE_TS
                 : INTERCEPTOR_TEMPLATE_JS,
         );
@@ -1714,6 +1748,60 @@ export const useStore = create<AppState>((set, get) => {
       await rescan();
       await get().openPath(path);
       if (kind === "env") await refreshHttpEnvironments();
+      return null;
+    },
+
+    async createHttpFileWithContent(dir, fileName, content) {
+      const resolved = resolveNewFilePath("http", dir, fileName);
+      if ("error" in resolved) return resolved.error;
+      try {
+        await api.createFile(resolved.path, content);
+      } catch (error) {
+        return String(error);
+      }
+      await rescan();
+      await get().openPath(resolved.path);
+      return null;
+    },
+
+    async writeImportEnvironment(dir, envName, variables) {
+      const envPath = joinPath(dir, "http-client.env.json");
+      const open = tabByPath(envPath);
+      if (open?.dirty) return i18n.t("import.envFileDirty");
+
+      let existing: string | null;
+      try {
+        existing = await api.readFile(envPath);
+      } catch (error) {
+        return String(error);
+      }
+      const merged = mergeImportEnvironment(
+        existing,
+        envName.trim() || "imported",
+        variables,
+      );
+      if (!merged.ok) {
+        const key = {
+          invalidJson: "import.errors.invalidJson",
+          invalidDocument: "import.errors.invalidDocument",
+          invalidEnvironment: "import.errors.invalidEnvironment",
+        } as const;
+        return i18n.t(key[merged.reason]);
+      }
+      try {
+        if (existing === null) {
+          await api.createFile(envPath, merged.text);
+          await rescan({ silent: true });
+        } else {
+          const outcome = await api.saveFile(envPath, merged.text, existing);
+          if (outcome.status === "conflict") {
+            return i18n.t("import.envFileDirty");
+          }
+        }
+      } catch (error) {
+        return String(error);
+      }
+      await refreshHttpEnvironments();
       return null;
     },
 

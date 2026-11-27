@@ -49,6 +49,18 @@ pub enum ProxyProtocol {
     Socks5,
 }
 
+/// Where imported requests are inserted when appending to an existing
+/// `.http` file (single-request imports, or "append" for multi-request).
+#[derive(Serialize, Deserialize, Debug, Clone, Copy, Default, PartialEq, Eq)]
+#[serde(rename_all = "lowercase")]
+pub enum ImportAppendPosition {
+    /// Insert before the first existing request.
+    Head,
+    /// Append after the last existing request.
+    #[default]
+    Tail,
+}
+
 /// One manually configured proxy server.
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
@@ -127,6 +139,9 @@ pub struct AppSettings {
     pub interceptors_enabled: bool,
     /// Directory names skipped by workspace scans.
     pub ignored_dirs: Vec<String>,
+    /// Where imported requests are inserted when appending to a `.http`
+    /// file (tail by default).
+    pub import_append_position: ImportAppendPosition,
     /// Editor shortcut: run the current request (`"ctrl+enter"` form).
     pub run_request_key: String,
     /// Editor shortcut: run the whole file.
@@ -168,6 +183,7 @@ impl Default for AppSettings {
             .iter()
             .map(|name| name.to_string())
             .collect(),
+            import_append_position: ImportAppendPosition::Tail,
             run_request_key: "ctrl+enter".to_string(),
             run_all_key: "ctrl+alt+enter".to_string(),
             trigger_suggest_key: "alt+/".to_string(),
@@ -393,6 +409,27 @@ mod tests {
         let settings: AppSettings =
             toml::from_str("auto_save_ms = 800\n").expect("unknown keys are ignored");
         assert_eq!(settings.auto_save_idle_secs, 0);
+    }
+
+    #[test]
+    fn import_append_position_defaults_to_tail_and_roundtrips() {
+        let default: AppSettings =
+            toml::from_str("").expect("empty settings use defaults");
+        assert_eq!(
+            default.import_append_position,
+            ImportAppendPosition::Tail,
+            "append at the tail by default"
+        );
+
+        let head: AppSettings = toml::from_str("import_append_position = \"head\"")
+            .expect("head is a valid position");
+        assert_eq!(head.import_append_position, ImportAppendPosition::Head);
+
+        let serialized = toml::to_string(&head).expect("serialize settings");
+        assert!(
+            serialized.contains("import_append_position = \"head\""),
+            "position persists as a lowercase string: {serialized}"
+        );
     }
 
     #[test]

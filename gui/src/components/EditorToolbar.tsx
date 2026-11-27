@@ -1,12 +1,16 @@
+import { useState } from "react";
 import { Button, CheckIcon, Select } from "@mantine/core";
 import {
   IconBraces,
+  IconFileImport,
   IconPlayerPlay,
   IconPlus,
 } from "@tabler/icons-react";
+import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { activeTab, useStore } from "../store";
 import { parentDir } from "../path";
+import { ImportDialog } from "./ImportDialog";
 
 /** Sentinel option that creates (or opens) the directory's env file. */
 const NEW_ENV = "__new_env__";
@@ -24,10 +28,12 @@ export function EditorToolbar() {
   const setActiveEnv = useStore((s) => s.setActiveEnv);
   const runAll = useStore((s) => s.runAll);
   const newEnvironmentFile = useStore((s) => s.newEnvironmentFile);
+  const [importOpen, setImportOpen] = useState(false);
 
   if (!tab) return null;
 
   const isHttp = tab.kind === "http";
+  const desktop = isTauri();
   const requestCount = tab.requests.length;
   const runDisabled = !isHttp || running || requestCount === 0;
   const dir = parentDir(tab.path);
@@ -39,6 +45,18 @@ export function EditorToolbar() {
 
   return (
     <div className="editor-toolbar">
+      {isHttp && (
+        <Button
+          className="btn-ghost"
+          variant="default"
+          leftSection={<IconFileImport size={13} />}
+          onClick={() => setImportOpen(true)}
+          disabled={!desktop}
+          title={desktop ? undefined : t("import.desktopOnly")}
+        >
+          {t("import.button")}
+        </Button>
+      )}
       <span className="run-with">{t("toolbar.runWith")}</span>
       <Select
         className="env-select"
@@ -81,6 +99,10 @@ export function EditorToolbar() {
       >
         {t("toolbar.runAll")}
       </Button>
+      <ImportDialog
+        opened={importOpen}
+        onClose={() => setImportOpen(false)}
+      />
     </div>
   );
 }

@@ -17,7 +17,12 @@ import { api } from "../../api";
 import { LANGUAGES, type UiLanguage } from "../../i18n/languages";
 import { useStore } from "../../store";
 import { SKINS } from "../../skins";
-import type { AppSettings, ProxyMode, ProxySettings } from "../../types";
+import type {
+  AppSettings,
+  ImportAppendPosition,
+  ProxyMode,
+  ProxySettings,
+} from "../../types";
 import { GroupCard, SettingsDivider, stField, stTextarea } from "./primitives";
 import { KeyBindingInput, ProbeInstrument, SkinCard, type ProbeState } from "./widgets";
 
@@ -164,6 +169,24 @@ export function GeneralSection({ draft, patch }: SectionProps) {
           </div>
           <ScriptCacheControl />
         </Group>
+      </GroupCard>
+      <GroupCard
+        title={t("settings.general.importAppend.title")}
+        hint={t("settings.general.importAppend.hint")}
+      >
+        <SegmentedControl
+          fullWidth
+          className="st-segment"
+          classNames={{ label: "st-segment-item" }}
+          value={draft.import_append_position}
+          onChange={(value) =>
+            patch({ import_append_position: value as ImportAppendPosition })
+          }
+          data={[
+            { label: t("settings.general.importAppend.tail"), value: "tail" },
+            { label: t("settings.general.importAppend.head"), value: "head" },
+          ]}
+        />
       </GroupCard>
     </>
   );

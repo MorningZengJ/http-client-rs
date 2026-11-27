@@ -55,6 +55,14 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   「＋ New environment file…」→ 无需输入，直接在当前 `.http` 文件所在目录
   创建默认 `http-client.env.json` 并打开（已存在则打开现有文件），随后刷新
   各标签的环境列表
+- **导入**：**Run with:** 左侧的 **导入** 按钮支持 cURL 命令（可粘贴一条或多条）、
+  Postman 集合 v2.0/v2.1（含 Apifox 导出的 Postman）、OpenAPI 3.x / Swagger 2.0
+  JSON 或 YAML（含 Apifox 导出的 OpenAPI）以及 HAR 1.2；生成的 `.http` 在
+  **可编辑预览**中展示；单请求导入追加到当前文件，多请求可选「新建 .http 文件」
+  或「追加」，追加位置（文件开头/末尾）在 设置 → 通用 中配置；Postman 变量默认
+  保留为 `{{name}}` 引用，可勾选把变量值写入 `http-client.env.json`（secret 值
+  会以明文写入并提示）；不解析 Apifox 原生 `.apifox.json`，请先导出为
+  Postman 或 OpenAPI
 - **编辑器工具行**（替代原顶部 header）：`Run with:` 环境选择（带图标）+ 橙色
   **Run 分裂按钮**——Run 执行光标所在请求，▾ 列出文件内全部请求与 Run all；
   随活动标签联动；**单请求执行也可用行号旁 gutter ▶**；env 文件标签禁用运行
@@ -121,7 +129,7 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   （Tabler）+ 面板（mono 眉标/主标题/一句话目的/分组卡片）+ 固定底部操作栏，
   对话框独立色板 `--st-*`（强调色跟随当前皮肤）；持久化于 Tauri
   `app_config_dir()/settings.toml`（TOML + serde，缺失/损坏字段自动回默认）——
-  - 通用：请求超时秒数、空闲自动保存秒数（0 = 关闭）、**目录拦截器开关 + 脚本缓存清除**
+  - 通用：请求超时秒数、空闲自动保存秒数（0 = 关闭）、**目录拦截器开关 + 脚本缓存清除**、导入追加位置（文件末尾/开头）
   - 语言：**自动（跟随系统）/ English / 简体中文**；保存后生效，后续新增语言从英文标准翻译
   - 外观：**三款皮肤**（控制台 / 机架 / 精密 IDE，点选即存即生效）、等宽字体、字号
     （实时生效）；皮肤为独立模块 `src/skins/`（一皮肤一 CSS 文件 + 注册表，
