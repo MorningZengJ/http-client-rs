@@ -2,9 +2,9 @@ import { useEffect, useRef } from "react";
 import { IconFileCode, IconSparkles } from "@tabler/icons-react";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
-import { basename } from "../path";
 import { decodeBody } from "../bytes";
 import { BodyView, HeaderTable, Pane, TabRow } from "./ExchangeParts";
+import { LogsView } from "./LogsView";
 import type { ExecResponse, RunResult } from "../types";
 
 /** Response `Set-Cookie` headers as `name=value` rows with attributes. */
@@ -39,32 +39,6 @@ function CookiesList({ response }: { response: ExecResponse }) {
           </div>
         );
       })}
-    </div>
-  );
-}
-
-function LogsList({ result }: { result: RunResult }) {
-  if (result.logs.length === 0) {
-    return (
-      <div className="resp-empty">
-        No console output from interceptors in this run.
-      </div>
-    );
-  }
-  return (
-    <div className="logs-list">
-      {result.logs.map((entry, index) => (
-        <div key={index} className={`log-line log-${entry.level}`}>
-          <span className="log-level">{entry.level}</span>
-          {entry.file && (
-            <span className="log-origin">
-              {basename(entry.file)}
-              {entry.phase ? ` · ${entry.phase}` : ""}
-            </span>
-          )}
-          <span className="log-msg">{entry.message}</span>
-        </div>
-      ))}
     </div>
   );
 }
@@ -110,7 +84,7 @@ function ResponseTabs({ result, running }: TabsProps) {
           <CookiesList response={response} />
         </Pane>
         <Pane active={view === "logs"}>
-          <LogsList result={result} />
+          <LogsView logs={result.logs} />
         </Pane>
         {running && (
           <div className="resp-overlay">

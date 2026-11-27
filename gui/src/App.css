@@ -2572,19 +2572,68 @@ body.splitting-row * {
 .logs-list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
 }
 
-.log-line {
+.log-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 0 8px 8px;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.log-entry:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.log-entry.log-warn {
+  border-left-color: var(--lamp);
+}
+
+.log-entry.log-error {
+  border-left-color: var(--s4xx);
+}
+
+.log-head {
   display: flex;
   flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
+  min-width: 0;
   font-family: var(--font-mono);
-  font-size: 11.5px;
-  line-height: 1.7;
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
 }
 
-.log-line .log-level {
+.log-chevron {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.log-chevron:hover,
+.log-chevron:focus-visible {
+  color: var(--lamp);
+}
+
+.log-entry.collapsed .log-body {
+  display: none;
+}
+
+.log-head .log-level {
   flex: 0 0 auto;
   color: var(--muted);
   font-size: 10px;
@@ -2592,23 +2641,162 @@ body.splitting-row * {
   letter-spacing: 0.05em;
 }
 
-.log-line .log-origin {
-  flex: 0 0 auto;
+.log-entry.log-warn .log-level {
   color: var(--lamp);
 }
 
-.log-line .log-msg {
-  flex: 1 1 auto;
-  color: var(--muted);
-  word-break: break-all;
-}
-
-.log-line.log-warn .log-level {
-  color: var(--lamp);
-}
-
-.log-line.log-error .log-level {
+.log-entry.log-error .log-level {
   color: var(--s4xx);
+}
+
+.log-head .log-origin {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lamp);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-kind {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.log-head .body-seg button {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+
+.log-prefix {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.log-note {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-style: italic;
+}
+
+.log-scroll {
+  max-height: 360px;
+  overflow: auto;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.log-scroll-inner {
+  display: flex;
+  align-items: flex-start;
+  min-width: max-content;
+}
+
+.log-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 8px 6px 10px;
+  background: var(--ink);
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: right;
+  user-select: none;
+}
+
+.log-code {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 12px 6px 10px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.log-raw {
+  max-height: 360px;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-form {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.log-form-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px;
+}
+
+.log-form-key {
+  color: var(--lamp);
+}
+
+.log-form-value {
+  min-width: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-form-empty {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.log-image {
+  padding: 8px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.log-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
 }
 
 /* ---- body pane: format/raw toolbar + read-only Monaco viewer ---- */

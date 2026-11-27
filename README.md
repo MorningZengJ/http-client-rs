@@ -59,7 +59,9 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   （env 标签走 Monaco JSON 格式化；`.http` 就地美化光标所在请求的 JSON body，
   无 body / 非 JSON 只弹 `Format failed` 横幅、不动缓冲）
 - **响应页签**：Response / Headers / Cookies / Logs（Cookies 解析响应
-  `Set-Cookie`，属性灰字附注；Logs 为拦截器 `console.*` 输出），读出卡常驻
+  `Set-Cookie`，属性灰字附注；Logs 为拦截器 `console.*` 输出，按内容类型渲染：
+  JSON/NDJSON 格式化高亮、XML/HTML 高亮、表单编码拆键值、base64 data URI 图片预览，
+  混合文本提取尾部 JSON/XML，每条可切「格式化/原文」并复制原始输出），读出卡常驻
   各页签；空态带线性文档图形
 - **Exchange 合并窗口（Request/Response 同屏）**：上半区展示本次**实际发出**
   的请求——变量替换与 `onRequest` 拦截之后的最终形态（方法色读出卡 +
