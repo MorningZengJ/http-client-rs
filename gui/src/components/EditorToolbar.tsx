@@ -16,10 +16,11 @@ import { ImportDialog } from "./ImportDialog";
 const NEW_ENV = "__new_env__";
 
 /**
- * Editor toolbar under the tab strip (IDEA's "Run with:" row): the
- * active tab's environment selector plus the orange Run all button.
- * Single requests run from the gutter ▶ or Ctrl+Enter (run at cursor);
- * saving is automatic (debounced), Ctrl+S flushes.
+ * Editor toolbar under the tab strip (IDEA's "Run with:" row), shown only
+ * for `.http` tabs: environment selector, import entry and the orange Run
+ * all button. Env/interceptor tabs hide the whole row. Single requests run
+ * from the gutter ▶ or Ctrl+Enter (run at cursor); saving is automatic
+ * (debounced), Ctrl+S flushes.
  */
 export function EditorToolbar() {
   const { t } = useTranslation();
@@ -30,12 +31,11 @@ export function EditorToolbar() {
   const newEnvironmentFile = useStore((s) => s.newEnvironmentFile);
   const [importOpen, setImportOpen] = useState(false);
 
-  if (!tab) return null;
+  if (!tab || tab.kind !== "http") return null;
 
-  const isHttp = tab.kind === "http";
   const desktop = isTauri();
   const requestCount = tab.requests.length;
-  const runDisabled = !isHttp || running || requestCount === 0;
+  const runDisabled = running || requestCount === 0;
   const dir = parentDir(tab.path);
 
   const envData = [
@@ -45,18 +45,16 @@ export function EditorToolbar() {
 
   return (
     <div className="editor-toolbar">
-      {isHttp && (
-        <Button
-          className="btn-ghost"
-          variant="default"
-          leftSection={<IconFileImport size={13} />}
-          onClick={() => setImportOpen(true)}
-          disabled={!desktop}
-          title={desktop ? undefined : t("import.desktopOnly")}
-        >
-          {t("import.button")}
-        </Button>
-      )}
+      <Button
+        className="btn-ghost"
+        variant="default"
+        leftSection={<IconFileImport size={13} />}
+        onClick={() => setImportOpen(true)}
+        disabled={!desktop}
+        title={desktop ? undefined : t("import.desktopOnly")}
+      >
+        {t("import.button")}
+      </Button>
       <span className="run-with">{t("toolbar.runWith")}</span>
       <Select
         className="env-select"
@@ -84,9 +82,8 @@ export function EditorToolbar() {
           }
           setActiveEnv(value);
         }}
-        // Always reachable for .http tabs — even with no environments
-        // yet, the "New environment file" entry must stay clickable.
-        disabled={!isHttp}
+        // Reachable even with no environments: the "New environment file"
+        // entry must stay clickable.
         w={180}
       />
       <span className="toolbar-spacer" />
