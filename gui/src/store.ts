@@ -274,7 +274,9 @@ const INTERCEPTOR_TEMPLATE_COMMON = `// 目录拦截器：本文件对同目录�
 // 钩子内可用全局异步 fetch(url, { method, headers, body })。
 // 钩子内还可 await runRequest("auth.http", "login") 执行另一 .http 中的指定请求，
 // 返回 { status, reason, url, headers, body, elapsedMs }；目标文件的拦截器、>> 保存与 > 提取均不执行。
-// 编辑器提供代码提示：悬停 runRequest / fetch / 钩子参数可查看文档与类型。
+// 钩子内还可 await resendRequest({ method, url, headers, body }) 直接发送脚本构造的请求
+// 并拿到响应——典型用途：onResponse 检测未登录 → 登录后重发本请求（见下方示例）。
+// 编辑器提供代码提示：悬停 runRequest / resendRequest / fetch / console / 钩子参数可查看文档与类型。
 `;
 
 const INTERCEPTOR_TEMPLATE_JS = `${INTERCEPTOR_TEMPLATE_COMMON}
@@ -299,6 +301,13 @@ export function onRequest(request) {
 export function onResponse(response, request) {
   // if (response.status === 401) throw new Error("未授权：" + request.url);
   // response.headers["X-Debug"] = request.url;
+  // 未登录自动重试（把钩子改为 async）：登录拿 token → 重发本请求 → 用重试响应替换本次响应。
+  // 重试响应不会再次进入 onResponse；>> 保存与 > 提取拿到的都是重试后的响应。
+  // if (response.status === 401 && response.body.includes("未登录") && !request.headers.Authorization) {
+  //   const login = await runRequest("auth.http", "login");
+  //   request.headers.Authorization = "Bearer " + JSON.parse(login.body).token;
+  //   return await resendRequest(request);
+  // }
 }
 `;
 
@@ -317,6 +326,13 @@ export function onRequest(request: HttpRequest) {
 export function onResponse(response: HttpResponse, request: HttpRequest) {
   // if (response.status === 401) throw new Error("未授权：" + request.url);
   // response.headers["X-Debug"] = request.url;
+  // 未登录自动重试（把钩子改为 async）：登录拿 token → 重发本请求 → 用重试响应替换本次响应。
+  // 重试响应不会再次进入 onResponse；>> 保存与 > 提取拿到的都是重试后的响应。
+  // if (response.status === 401 && response.body.includes("未登录") && !request.headers.Authorization) {
+  //   const login = await runRequest("auth.http", "login");
+  //   request.headers.Authorization = "Bearer " + JSON.parse(login.body).token;
+  //   return await resendRequest(request);
+  // }
 }
 `;
 

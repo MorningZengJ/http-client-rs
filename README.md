@@ -218,6 +218,12 @@ export async function onRequest(request) {            // 可选：发送前（{{
 
 export async function onResponse(response, request) { // 可选：收到响应后（先于 >> 保存与 > 提取）
   if (response.status === 401) throw new Error("未授权");
+  // 或：检测未登录 → 重新登录 → 重发本请求，用重试响应替换本次响应：
+  // if (response.status === 401 && response.body.includes("未登录")) {
+  //   const login = await runRequest("auth.http", "login");
+  //   request.headers.Authorization = "Bearer " + JSON.parse(login.body).token;
+  //   return await resendRequest(request); // 重试响应即最终响应（不会再次进入 onResponse）
+  // }
 }
 ```
 
@@ -240,6 +246,14 @@ export async function onResponse(response, request) { // 可选：收到响应�
   目标文件**从磁盘读取**（编辑器里未保存的改动不可见）；目标文件的拦截器、`>>` 保存与
   `>` 提取**均不执行**（天然无递归、无副作用），`{{变量}}` 用当前运行的上下文解析
   （`run_all` 中前序请求提取的值可见）；超时/代理/TLS 同样跟随本次运行设置
+- **重发任意请求**：钩子内可用全局 `await resendRequest(request)` 直接发送脚本构造的
+  请求对象（`{ method, url, headers?, body?, name? }`，`method`/`url` 必填）并拿到响应
+  （形状与 `onResponse` 入参一致）。不做 `{{变量}}` 替换（钩子入参已替换完毕）；不经过
+  任何拦截器、无 `>>` 保存与 `>` 提取；重试响应**不会**再次进入 `onResponse`（循环上限
+  由脚本自理）。典型用法：`onResponse` 检测 401/未登录 → `runRequest` 登录 → 回填
+  `Authorization` → `return await resendRequest(request)`，`>>` 保存与 `>` 提取拿到的都是
+  重试后的响应。注意：整体替换后 `elapsedMs` 仍为原响应值；不携带 `@no-redirect` 等指令
+  （始终按全局重定向设置）；非 UTF-8 响应体按文本重编码（同钩子改写限制）
 - **缓存**：在线模块与 TS 转译结果落磁盘缓存（`app_cache_dir/httpc-script-cache`），
   **每天首次运行自动清一次**；设置页「清除缓存」按钮随时手动清
 - **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 横幅

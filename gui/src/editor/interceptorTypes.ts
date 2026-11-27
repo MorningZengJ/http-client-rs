@@ -27,7 +27,7 @@ interface HttpRequest {
   body: string | null;
 }
 
-/** onResponse 的入参与 runRequest 的返回值。 */
+/** onResponse 的入参与 runRequest / resendRequest 的返回值。 */
 interface HttpResponse {
   /** 状态码，如 200。 */
   status: number;
@@ -68,6 +68,20 @@ interface FetchInit {
 declare function fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
 
 /**
+ * 拦截器引擎提供的 console（非浏览器实现，仅这 5 个级别）：
+ * 输出写入本次运行日志（GUI 日志区 / CLI stderr 可见），
+ * 字符串原样、Error 转 name: message、对象 JSON 序列化后拼接。
+ */
+interface Console {
+  log(...args: any[]): void;
+  info(...args: any[]): void;
+  warn(...args: any[]): void;
+  error(...args: any[]): void;
+  debug(...args: any[]): void;
+}
+declare var console: Console;
+
+/**
  * 执行另一个 .http 文件中的指定请求并拿到其响应。
  *
  * - 目标文件的拦截器、\`>>\` 保存与 \`>\` 提取均不执行（无递归、无副作用）
@@ -82,6 +96,20 @@ declare function runRequest(
   file: string,
   nameOrIndex?: string | number,
 ): Promise<HttpResponse>;
+
+/**
+ * 直接发送脚本构造的请求对象并拿到其响应（形状与 onResponse 入参一致）。
+ *
+ * - \`method\` / \`url\` 必填；\`name\` / \`headers\` / \`body\` 可选；未知字段忽略
+ * - 不做 \`{{变量}}\` 替换（钩子入参已替换完毕）
+ * - 不经过任何拦截器、无 \`>>\` 保存与 \`>\` 提取（无递归、无副作用）
+ * - 重试响应不会再次进入 onResponse；循环上限由脚本自行控制
+ * - 超时/代理/TLS 跟随本次运行设置
+ *
+ * 典型用途：onResponse 检测 401/未登录 → runRequest 登录 → 回填
+ * Authorization → \`return await resendRequest(request)\`。
+ */
+declare function resendRequest(request: HttpRequest): Promise<HttpResponse>;
 
 /** Deno 风格在线 JS 模块（磁盘缓存，每天自动清一次）。 */
 declare module "https://*";
@@ -103,8 +131,9 @@ export function registerInterceptorScriptTypes(): void {
     target: 99 /* ScriptTarget.Latest */,
     // Scripts run on QuickJS, not a browser: exclude the DOM lib so
     // window/document/setTimeout/fetch (DOM flavour) are never
-    // suggested — they don't exist in the engine — and the precise
-    // `fetch` declaration below is the only overload.
+    // suggested — they don't exist in the engine. `fetch` and
+    // `console` live in the DOM lib, but the engine provides its own,
+    // so the precise declarations above are the only overloads.
     lib: ["lib.esnext.d.ts"],
     // The template recommends `./helper.ts` imports; requires noEmit.
     allowImportingTsExtensions: true,

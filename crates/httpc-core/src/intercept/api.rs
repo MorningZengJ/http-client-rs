@@ -18,7 +18,7 @@ use serde_json::{Map, Value};
 
 use crate::error::{HttpcError, Result};
 use crate::exec::ExecResponse;
-use crate::parser::HttpRequest;
+use crate::parser::{HttpRequest, RequestFlags};
 
 /// Blocking error for anything a script did wrong. `message` starts
 /// with the phase (`onRequest`, `onResponse`, …) so the final
@@ -61,42 +61,38 @@ pub(crate) fn headers_to_map(headers: &[(String, String)]) -> Map<String, Value>
     map
 }
 
-fn headers_from_value(value: &Value, file: &Path, phase: &str) -> Result<Vec<(String, String)>> {
+/// Validate a script-provided headers object into header pairs. Bare
+/// error messages (no phase/file attribution): [`headers_from_value`]
+/// and the `resendRequest` fresh parser wrap them for their callers.
+fn headers_from_value_str(value: &Value) -> std::result::Result<Vec<(String, String)>, String> {
     let Some(obj) = value.as_object() else {
-        return Err(error(
-            file,
-            format!("{phase}: `headers` must be an object mapping names to strings"),
-        ));
+        return Err("`headers` must be an object mapping names to strings".to_string());
     };
     let mut headers = Vec::with_capacity(obj.len());
     for (name, val) in obj {
-        let text = val.as_str().ok_or_else(|| {
-            error(file, format!("{phase}: header {name:?} must be a string"))
-        })?;
+        let text = val
+            .as_str()
+            .ok_or_else(|| format!("header {name:?} must be a string"))?;
         HeaderName::from_bytes(name.as_bytes())
-            .map_err(|_| error(file, format!("{phase}: invalid header name {name:?}")))?;
+            .map_err(|_| format!("invalid header name {name:?}"))?;
         if name.eq_ignore_ascii_case("set-cookie") {
             // Joined with "\n" on the way in — split back into pairs.
             for part in text.split('\n') {
-                HeaderValue::from_str(part).map_err(|err| {
-                    error(
-                        file,
-                        format!("{phase}: invalid value for header {name:?}: {err}"),
-                    )
-                })?;
+                HeaderValue::from_str(part)
+                    .map_err(|err| format!("invalid value for header {name:?}: {err}"))?;
                 headers.push((name.clone(), part.to_string()));
             }
         } else {
-            HeaderValue::from_str(text).map_err(|err| {
-                error(
-                    file,
-                    format!("{phase}: invalid value for header {name:?}: {err}"),
-                )
-            })?;
+            HeaderValue::from_str(text)
+                .map_err(|err| format!("invalid value for header {name:?}: {err}"))?;
             headers.push((name.clone(), text.to_string()));
         }
     }
     Ok(headers)
+}
+
+fn headers_from_value(value: &Value, file: &Path, phase: &str) -> Result<Vec<(String, String)>> {
+    headers_from_value_str(value).map_err(|message| error(file, format!("{phase}: {message}")))
 }
 
 /// The request object a hook sees.
@@ -198,6 +194,62 @@ pub(crate) fn request_from_value(
         }
     }
     Ok(result)
+}
+
+/// Build a complete [`HttpRequest`] from a script-provided object (the
+/// `resendRequest` global). Unlike [`request_from_value`] there is no
+/// original baseline: `method` and `url` are required non-empty
+/// strings; `name` / `headers` / `body` are optional; unknown keys are
+/// ignored. Errors are bare strings — the engine wraps them in the
+/// `resendRequest:` envelope error.
+pub(crate) fn request_from_value_fresh(value: &Value) -> std::result::Result<HttpRequest, String> {
+    let Some(obj) = value.as_object() else {
+        return Err("request must be a plain object".to_string());
+    };
+    let method = match obj.get("method") {
+        None => return Err("`method` is required".to_string()),
+        Some(Value::String(text)) if !text.is_empty() => {
+            Method::from_bytes(text.as_bytes())
+                .map_err(|_| format!("invalid method {text:?}"))?;
+            text.clone()
+        }
+        Some(Value::String(_)) => return Err("`method` must be a non-empty string".to_string()),
+        Some(_) => return Err("`method` must be a string".to_string()),
+    };
+    let url = match obj.get("url") {
+        None => return Err("`url` is required".to_string()),
+        Some(Value::String(text)) if !text.is_empty() => {
+            Url::parse(text).map_err(|err| format!("invalid url {text:?}: {err}"))?;
+            text.clone()
+        }
+        Some(Value::String(_)) => return Err("`url` must be a non-empty string".to_string()),
+        Some(_) => return Err("`url` must be a string".to_string()),
+    };
+    let name = match obj.get("name") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(name)) => Some(name.clone()),
+        Some(_) => return Err("`name` must be a string or null".to_string()),
+    };
+    let headers = match obj.get("headers") {
+        None => Vec::new(),
+        Some(value) => headers_from_value_str(value)?,
+    };
+    let body = match obj.get("body") {
+        None | Some(Value::Null) => None,
+        Some(Value::String(body)) => Some(body.clone()),
+        Some(_) => return Err("`body` must be a string or null".to_string()),
+    };
+    Ok(HttpRequest {
+        name,
+        method,
+        url,
+        headers,
+        body,
+        line: 1,
+        flags: RequestFlags::default(),
+        save_targets: Vec::new(),
+        extract: Vec::new(),
+    })
 }
 
 /// The response object a hook sees. `elapsedMs` is informational.
@@ -446,6 +498,119 @@ mod tests {
             response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
                 .expect_err("status must be an integer");
         assert!(err.to_string().contains("must be an integer"), "{err}");
+    }
+
+    #[test]
+    fn fresh_request_builds_minimal_and_full_objects() {
+        let value = serde_json::json!({ "method": "POST", "url": "http://a.test/x" });
+        let request = request_from_value_fresh(&value).expect("minimal object builds");
+        assert_eq!(request.method, "POST");
+        assert_eq!(request.url, "http://a.test/x");
+        assert!(request.headers.is_empty());
+        assert_eq!(request.name, None);
+        assert_eq!(request.body, None);
+        assert!(
+            request.save_targets.is_empty() && request.extract.is_empty(),
+            "side-effect free by construction"
+        );
+        assert!(!request.flags.no_redirect);
+
+        let value = serde_json::json!({
+            "method": "GET",
+            "url": "http://a.test/y",
+            "name": "demo",
+            "headers": { "X-Tag": "one", "Set-Cookie": "a=1\nb=2" },
+            "body": "hello",
+            "status": 200, // unknown keys ignored
+            "elapsedMs": 1,
+        });
+        let request = request_from_value_fresh(&value).expect("full object builds");
+        assert_eq!(request.name.as_deref(), Some("demo"));
+        assert_eq!(request.body.as_deref(), Some("hello"));
+        let mut headers = request.headers.clone();
+        headers.sort();
+        assert_eq!(
+            headers,
+            vec![
+                ("Set-Cookie".into(), "a=1".into()),
+                ("Set-Cookie".into(), "b=2".into()),
+                ("X-Tag".into(), "one".into()),
+            ],
+            "set-cookie pairs split back out"
+        );
+    }
+
+    #[test]
+    fn fresh_request_rejects_bad_shapes() {
+        let cases: &[(&str, serde_json::Value, &str)] = &[
+            (
+                "not an object",
+                serde_json::json!(42),
+                "request must be a plain object",
+            ),
+            (
+                "missing method",
+                serde_json::json!({ "url": "http://a.test/x" }),
+                "`method` is required",
+            ),
+            (
+                "missing url",
+                serde_json::json!({ "method": "GET" }),
+                "`url` is required",
+            ),
+            (
+                "method wrong type",
+                serde_json::json!({ "method": 42, "url": "http://a.test/x" }),
+                "`method` must be a string",
+            ),
+            (
+                "method empty",
+                serde_json::json!({ "method": "", "url": "http://a.test/x" }),
+                "`method` must be a non-empty string",
+            ),
+            (
+                "method invalid",
+                serde_json::json!({ "method": "G ET", "url": "http://a.test/x" }),
+                "invalid method",
+            ),
+            (
+                "url wrong type",
+                serde_json::json!({ "method": "GET", "url": 42 }),
+                "`url` must be a string",
+            ),
+            (
+                "url invalid",
+                serde_json::json!({ "method": "GET", "url": "not a url" }),
+                "invalid url",
+            ),
+            (
+                "headers not an object",
+                serde_json::json!({ "method": "GET", "url": "http://a.test/x", "headers": null }),
+                "`headers` must be an object",
+            ),
+            (
+                "header bad name",
+                serde_json::json!({ "method": "GET", "url": "http://a.test/x", "headers": { "Bad Name": "x" } }),
+                "invalid header name",
+            ),
+            (
+                "body wrong type",
+                serde_json::json!({ "method": "GET", "url": "http://a.test/x", "body": 42 }),
+                "`body` must be a string or null",
+            ),
+            (
+                "name wrong type",
+                serde_json::json!({ "method": "GET", "url": "http://a.test/x", "name": 42 }),
+                "`name` must be a string or null",
+            ),
+        ];
+        for (label, value, expected) in cases {
+            let err = request_from_value_fresh(value).expect_err(label);
+            assert!(
+                err.contains(expected),
+                "{label}: expected {expected:?} in {err:?}"
+            );
+        }
     }
 
     fn json_str(text: &str) -> Value {

@@ -525,6 +525,134 @@ impl Drop for TestServer {
     }
 }
 
+/// Stateful server for the `resendRequest` retry tests: records every
+/// hit, serves `/login` a token, and answers `/api/data` with 401
+/// `{"error":"未登录"}` unless the request carries `Bearer t-42` — so
+/// a detect → login → retry loop is observable end to end.
+struct RetryServer {
+    port: u16,
+    hits: Arc<Mutex<Vec<String>>>,
+    handle: Option<std::thread::JoinHandle<()>>,
+}
+
+impl RetryServer {
+    fn spawn() -> Self {
+        use std::io::{Read, Write};
+        let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind retry server");
+        let port = listener.local_addr().expect("local addr").port();
+        let hits = Arc::new(Mutex::new(Vec::new()));
+        let thread_hits = Arc::clone(&hits);
+        let handle = std::thread::spawn(move || {
+            for stream in listener.incoming() {
+                let Ok(mut stream) = stream else { break };
+                let mut buf = [0u8; 8192];
+                let mut read = Vec::new();
+                // Headers up to the blank line, then the body per
+                // Content-Length (TestServer stops at the blank line;
+                // the arbitrary-object test asserts POST bodies).
+                loop {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => {
+                            read.extend_from_slice(&buf[..n]);
+                            if read.windows(4).any(|window| window == b"\r\n\r\n") {
+                                break;
+                            }
+                        }
+                        Err(_) => break,
+                    }
+                }
+                let header_end = read
+                    .windows(4)
+                    .position(|window| window == b"\r\n\r\n")
+                    .map(|position| position + 4)
+                    .unwrap_or(read.len());
+                let header_text = String::from_utf8_lossy(&read[..header_end]).into_owned();
+                let header_value = |name: &str| {
+                    header_text.lines().find_map(|line| {
+                        let (n, v) = line.split_once(':')?;
+                        n.trim()
+                            .eq_ignore_ascii_case(name)
+                            .then(|| v.trim().to_string())
+                    })
+                };
+                let content_length = header_value("content-length")
+                    .and_then(|text| text.parse::<usize>().ok())
+                    .unwrap_or(0);
+                while read.len() < header_end + content_length {
+                    match stream.read(&mut buf) {
+                        Ok(0) => break,
+                        Ok(n) => read.extend_from_slice(&buf[..n]),
+                        Err(_) => break,
+                    }
+                }
+                let mut parts = header_text.split_whitespace();
+                let method = parts.next().unwrap_or("GET").to_string();
+                let path = parts.next().unwrap_or("/").to_string();
+                let authorization = header_value("authorization").unwrap_or_default();
+                let body = String::from_utf8_lossy(&read[header_end..])
+                    .trim_end()
+                    .to_string();
+                if path == "/__stop" {
+                    let _ = stream.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                    );
+                    break;
+                }
+                thread_hits
+                    .lock()
+                    .unwrap()
+                    .push(format!("{method} {path} auth={authorization}"));
+                let (status, reason, body) = if path == "/login" {
+                    (200, "OK", r#"{"token":"t-42"}"#.to_string())
+                } else if path == "/api/data" {
+                    if authorization == "Bearer t-42" {
+                        (200, "OK", r#"{"data":"ok"}"#.to_string())
+                    } else {
+                        (401, "Unauthorized", r#"{"error":"未登录"}"#.to_string())
+                    }
+                } else {
+                    let x_sent = header_value("x-sent").unwrap_or_default();
+                    (200, "OK", format!("{method}|{path}|{x_sent}|{body}"))
+                };
+                let response = format!(
+                    "HTTP/1.1 {status} {reason}\r\nContent-Type: text/plain\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                    body.len(),
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        Self {
+            port,
+            hits,
+            handle: Some(handle),
+        }
+    }
+
+    fn url(&self, path: &str) -> String {
+        format!("http://127.0.0.1:{}{}", self.port, path)
+    }
+
+    fn hits(&self) -> Vec<String> {
+        self.hits.lock().unwrap().clone()
+    }
+}
+
+impl Drop for RetryServer {
+    fn drop(&mut self) {
+        use std::io::{Read, Write};
+        if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.port)) {
+            let _ = stream.write_all(b"GET /__stop HTTP/1.1\r\nHost: test\r\n\r\n");
+            let mut buf = [0u8; 256];
+            let _ = stream.read(&mut buf);
+        }
+        if let Some(handle) = self.handle.take() {
+            let _ = handle.join();
+        }
+    }
+}
+
 /// Options for tests that hit the local [`TestServer`]: interceptors
 /// on, proxy pinned to `Direct` so environment proxies can't hijack
 /// loopback traffic.
@@ -952,4 +1080,163 @@ async fn run_result_carries_console_logs() {
     );
 
     let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resend_request_sends_arbitrary_object_and_returns_response() {
+    let server = RetryServer::spawn();
+    let dir = temp_dir("resend-obj");
+    write(
+        &dir,
+        "caller.interceptor.js",
+        &format!(
+            r#"export async function onRequest(request) {{
+                const r = await resendRequest({{
+                    method: "POST",
+                    url: "{}",
+                    headers: {{ "X-Sent": "yes" }},
+                    body: "ping",
+                }});
+                request.headers["X-Got"] = String(r.status) + "|" + r.body;
+            }}"#,
+            server.url("/api/echo")
+        ),
+    );
+
+    let set = prepare_mock(&dir, &local_options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let out = set
+        .on_request(sample_request())
+        .await
+        .expect("resendRequest succeeds");
+    assert_eq!(
+        header(&out, "X-Got"),
+        Some("200|POST|/api/echo|yes|ping"),
+        "method/headers/body hit the wire and the response came back"
+    );
+    assert_eq!(
+        server.hits(),
+        vec!["POST /api/echo auth=".to_string()],
+        "exactly one send"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resend_request_retry_after_login_replaces_response_and_feeds_pipeline() {
+    let server = RetryServer::spawn();
+    let dir = temp_dir("resend-retry");
+    write(
+        &dir,
+        "auth.http",
+        &format!("### login\nGET {}\n", server.url("/login")),
+    );
+    write(
+        &dir,
+        "main.http",
+        &format!(
+            "### data\nGET {}\n>> data.json\n> tok = json.data\n",
+            server.url("/api/data")
+        ),
+    );
+    write(
+        &dir,
+        "auth.interceptor.js",
+        r#"let token = null;
+export async function onRequest(request) {
+  if (token) request.headers.Authorization = "Bearer " + token;
+}
+export async function onResponse(response, request) {
+  if (response.status === 401 && response.body.includes("未登录") && !request.headers.Authorization) {
+    const login = await runRequest("auth.http", "login");
+    token = JSON.parse(login.body).token;
+    request.headers.Authorization = "Bearer " + token;
+    return await resendRequest(request);
+  }
+}"#,
+    );
+
+    let path = dir.join("main.http");
+    let content = std::fs::read_to_string(&path).unwrap();
+    let result = crate::run_str(&content, &path, None, None, &local_options())
+        .await
+        .expect("run succeeds");
+    assert_eq!(result.response.status, 200, "{:?}", result.response);
+    assert!(result.response.body_text().contains("ok"), "retried body is final");
+    assert_eq!(
+        server.hits(),
+        vec![
+            "GET /api/data auth=".to_string(),
+            "GET /login auth=".to_string(),
+            "GET /api/data auth=Bearer t-42".to_string(),
+        ],
+        "401 → login → retry, exactly once (no re-entry loop)"
+    );
+    let saved = std::fs::read_to_string(dir.join("data.json")).expect(">> saved");
+    assert!(
+        saved.contains("ok"),
+        ">> save received the retried response: {saved:?}"
+    );
+    let session = std::fs::read_to_string(dir.join(".httpc-session.json")).expect("session saved");
+    assert!(
+        session.contains("ok"),
+        "> extraction saw the retried response: {session:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn resend_request_invalid_object_blocks_with_file_and_phase() {
+    let dir1 = temp_dir("resend-bad-shape");
+    write(
+        &dir1,
+        "auth.interceptor.js",
+        r#"export async function onRequest(request) {
+            await resendRequest({ method: "GET" });
+        }"#,
+    );
+    let set = prepare_mock(&dir1, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let err = set
+        .on_request(sample_request())
+        .await
+        .expect_err("missing url must block");
+    let text = err.to_string();
+    assert!(text.contains("auth.interceptor.js"), "{text}");
+    assert!(text.contains("onRequest"), "{text}");
+    assert!(text.contains("resendRequest:"), "{text}");
+    assert!(text.contains("`url` is required"), "{text}");
+
+    let dir2 = temp_dir("resend-non-object");
+    write(
+        &dir2,
+        "auth.interceptor.js",
+        r#"export async function onRequest(request) {
+            await resendRequest("nope");
+        }"#,
+    );
+    let set = prepare_mock(&dir2, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    let err = set
+        .on_request(sample_request())
+        .await
+        .expect_err("non-object must block");
+    let text = err.to_string();
+    assert!(text.contains("auth.interceptor.js"), "{text}");
+    assert!(text.contains("onRequest"), "{text}");
+    assert!(
+        text.contains("resendRequest: request must be a plain object"),
+        "{text}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir1);
+    let _ = std::fs::remove_dir_all(&dir2);
 }

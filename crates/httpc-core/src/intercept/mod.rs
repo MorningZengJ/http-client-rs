@@ -14,10 +14,15 @@
 //! Files execute in ascending `order()` (missing export defaults to
 //! `0`, ties break by file name). Scripts may import modules Deno
 //! style — `./relative.ts`, `https://…`, `npm:pkg` (esm.sh) — and use
-//! the globals `await fetch(url, init)` and
+//! the globals `await fetch(url, init)`,
 //! `await runRequest(file, nameOrIndex?)` (execute a request from
 //! another `.http` file and get its response back — no target
-//! interceptors, no `>>` saves, no `>` extraction).
+//! interceptors, no `>>` saves, no `>` extraction), and
+//! `await resendRequest(request)` (send an arbitrary fully-resolved
+//! request object built by the script and get its response back —
+//! same no-interceptors/no-saves/no-extraction contract; typically
+//! used to re-authenticate and retry the current request from
+//! `onResponse`).
 //! Any script error or timeout **blocks the request** with the file
 //! name and JS stack attached (see
 //! [`HttpcError::Interceptor`](crate::HttpcError::Interceptor)).

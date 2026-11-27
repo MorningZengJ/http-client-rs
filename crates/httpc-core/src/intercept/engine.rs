@@ -229,6 +229,20 @@ globalThis.runRequest = async (file, selector) => {
   if (envelope.error) throw new Error(envelope.error);
   return envelope.response;
 };
+// Send an arbitrary fully-resolved request object and get its response
+// back. `request`: { method, url, headers?, body?, name? } — `method`
+// and `url` are required. No {{variable}} substitution (hook arguments
+// are already resolved), no interceptors, no >> saves, no > extraction;
+// the response does NOT re-enter onResponse (script-level retry loops
+// are the script's responsibility).
+globalThis.resendRequest = async (request) => {
+  if (request === null || typeof request !== "object" || Array.isArray(request)) {
+    throw new Error("resendRequest: request must be a plain object");
+  }
+  const envelope = JSON.parse(await __httpcResendRequest(JSON.stringify(request)));
+  if (envelope.error) throw new Error(envelope.error);
+  return envelope.response;
+};
 globalThis.__httpcOrder = async (i) => {
   __httpcCurrent = { file: __httpcMods[i].file, phase: "order" };
   const f = __httpcMods[i].mod.order;
@@ -364,16 +378,19 @@ fn execute_fetch(fetcher: &SharedFetcher, url: &str, init: Option<&str>) -> Fetc
 // In-script runRequest
 // ---------------------------------------------------------------------------
 
+/// One response envelope shared by `runRequest()` / `resendRequest()`
+/// — `{ response?, error? }`; the JS wrappers turn an `error` field
+/// into a rejected promise.
 #[derive(serde::Serialize)]
-struct RunRequestEnvelope {
+struct ResponseEnvelope {
     #[serde(skip_serializing_if = "Option::is_none")]
     response: Option<JsonValue>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
 }
 
-fn run_request_error(message: impl Into<String>) -> RunRequestEnvelope {
-    RunRequestEnvelope {
+fn envelope_error(message: impl Into<String>) -> ResponseEnvelope {
+    ResponseEnvelope {
         response: None,
         error: Some(message.into()),
     }
@@ -396,7 +413,7 @@ fn execute_run_request(
     http_path: &Path,
     file: &str,
     selector: Option<&str>,
-) -> RunRequestEnvelope {
+) -> ResponseEnvelope {
     let target = match selector {
         None => nested::Target::First,
         Some(json) => match serde_json::from_str::<JsonValue>(json) {
@@ -405,9 +422,9 @@ fn execute_run_request(
                 // Checked `as_u64` above; index positions are small.
                 nested::Target::Index(number.as_u64().expect("u64 checked") as usize)
             }
-            Ok(_) => return run_request_error("runRequest: invalid selector"),
+            Ok(_) => return envelope_error("runRequest: invalid selector"),
             Err(err) => {
-                return run_request_error(format!("runRequest: invalid selector JSON: {err}"));
+                return envelope_error(format!("runRequest: invalid selector JSON: {err}"));
             }
         },
     };
@@ -417,11 +434,44 @@ fn execute_run_request(
             .block_on(nested::execute_nested(&vars, exec, http_path, file, target))
     });
     match outcome {
-        Ok(response) => RunRequestEnvelope {
+        Ok(response) => ResponseEnvelope {
             response: Some(api::response_to_value(&response)),
             error: None,
         },
-        Err(err) => run_request_error(format!("runRequest: {}", display_chain(&err))),
+        Err(err) => envelope_error(format!("runRequest: {}", display_chain(&err))),
+    }
+}
+
+/// Execute one in-script `resendRequest()` call: build a full request
+/// from the script's object and send it — no interceptors, no `>>`
+/// saves, no `>` extraction, exactly like `runRequest`. No
+/// `{{variable}}` substitution: hook arguments are already resolved,
+/// so whatever the script passes is what goes on the wire.
+///
+/// Blocking (`block_in_place` + `Handle::block_on`, same seam as
+/// `runRequest`): bounded by `ExecOptions.timeout` instead of the hook
+/// wall clock.
+fn execute_resend_request(exec: &ExecOptions, json: &str) -> ResponseEnvelope {
+    let value: JsonValue = match serde_json::from_str(json) {
+        Ok(value) => value,
+        Err(err) => {
+            return envelope_error(format!("resendRequest: request is not valid JSON: {err}"));
+        }
+    };
+    let request = match api::request_from_value_fresh(&value) {
+        Ok(request) => request,
+        Err(message) => return envelope_error(format!("resendRequest: {message}")),
+    };
+    let outcome = tokio::task::block_in_place(|| {
+        tokio::runtime::Handle::current()
+            .block_on(crate::exec::execute(&request, exec))
+    });
+    match outcome {
+        Ok(response) => ResponseEnvelope {
+            response: Some(api::response_to_value(&response)),
+            error: None,
+        },
+        Err(err) => envelope_error(format!("resendRequest: {}", display_chain(&err))),
     }
 }
 
@@ -514,8 +564,9 @@ impl InterceptorSet {
             .await
             .map_err(|err| interceptor_error(&files[0], "load", format!("context init: {err}")))?;
 
-        // Install `__httpcFetch` + `__httpcRunRequest` + `__httpcLog`,
-        // then import every entry file.
+        // Install `__httpcFetch` + `__httpcRunRequest` +
+        // `__httpcResendRequest` + `__httpcLog`, then import every
+        // entry file.
         let bootstrap = bootstrap_source(&files);
         let logs = Arc::new(Mutex::new(Vec::new()));
         let outcome = run_guarded(&deadline, LOAD_TIMEOUT, {
@@ -526,7 +577,8 @@ impl InterceptorSet {
             let logs = logs.clone();
             context.async_with(async move |ctx| {
                 install_fetch_host(&ctx, fetcher)?;
-                install_run_request_host(&ctx, http_path, exec, vars)?;
+                install_run_request_host(&ctx, http_path, exec.clone(), vars)?;
+                install_resend_request_host(&ctx, exec)?;
                 install_log_host(&ctx, logs)?;
                 let promise = ctx
                     .eval_promise(bootstrap.as_str())
@@ -778,6 +830,32 @@ fn install_run_request_host(
     .map_err(|err| JsFailure::from_js(ctx, err))?;
     ctx.globals()
         .set("__httpcRunRequest", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Register `__httpcResendRequest(requestJson) -> envelopeJson` — the
+/// async host function behind the `resendRequest()` global. Needs only
+/// the exec options: the request object is fully built by the script
+/// (no file path, no `{{variable}}` context).
+fn install_resend_request_host(
+    ctx: &Ctx<'_>,
+    exec: ExecOptions,
+) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        Async(move |request_json: std::string::String| {
+            let exec = exec.clone();
+            async move {
+                let envelope = execute_resend_request(&exec, &request_json);
+                serde_json::to_string(&envelope).unwrap_or_else(|_| {
+                    "{\"error\":\"resendRequest envelope encode failed\"}".to_string()
+                })
+            }
+        }),
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcResendRequest", host)
         .map_err(|err| JsFailure::from_js(ctx, err))
 }
 
