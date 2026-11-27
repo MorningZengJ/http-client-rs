@@ -8,6 +8,7 @@ import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
 import { EditorPane } from "./components/EditorPane";
 import { HistoryExchangePanel } from "./components/HistoryExchangePanel";
+import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
@@ -378,6 +379,7 @@ function App() {
         <MoveOverlay />
       </div>
       <StatusBar />
+      <NotificationBanners />
       {/* Keyed by open-state: a crashed dialog resets on next open
           instead of staying broken for the whole session. */}
       <ErrorBoundary

@@ -1,6 +1,5 @@
 import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
-import { Alert, Text } from "@mantine/core";
 import { activeTab, useStore } from "../store";
 import { api } from "../api";
 import { TabBar } from "./TabBar";
@@ -39,9 +38,6 @@ registerHttpLanguage();
 export function EditorPane() {
   const tab = useStore(activeTab);
   const setContent = useStore((s) => s.setContent);
-  const error = useStore((s) => s.error);
-  const errorTitle = useStore((s) => s.errorTitle);
-  const clearError = useStore((s) => s.clearError);
   const settings = useStore((s) => s.settings);
   const selectedIndex = tab?.selectedIndex ?? null;
   const requests = tab?.requests ?? [];
@@ -158,7 +154,7 @@ export function EditorPane() {
         tab.activeEnv,
       );
       if (file) await state.openPath(file);
-      // Missing file → silent no-op (no dead-link error banner).
+      // Missing file → silent no-op (no dead-link error notification).
     }
   };
 
@@ -189,7 +185,7 @@ export function EditorPane() {
    * Format the active buffer: selection first, whole file otherwise.
    * `.http` uses the structural/body planner; XML and Markdown use lazy
    * external formatters; JSON/JS/TS/HTML/CSS use Monaco's language
-   * services. Failures surface as the `Format failed` banner; partial
+   * services. Failures surface as an error notification; partial
    * skips (e.g. a non-JSON body) become a warning notification.
    */
   const formatIssues = (issues: HttpSkip[]) => {
@@ -228,8 +224,14 @@ export function EditorPane() {
     const current = activeTab(useStore.getState());
     const model = editor?.getModel();
     if (!editor || !current || !model) return;
-    const fail = (message: string) =>
-      useStore.setState({ error: message, errorTitle: "Format failed" });
+    const fail = (message: string) => {
+      notify({
+        level: "error",
+        title: "格式化失败",
+        detail: message,
+        source: "Format",
+      });
+    };
     const selection = editor.getSelection();
     const hasSelection = selection !== null && !selection.isEmpty();
     const version = model.getVersionId();
@@ -637,26 +639,10 @@ export function EditorPane() {
     return () => window.removeEventListener("beforeunload", flushEditorViews);
   }, []);
 
-  const banner = error ? (
-    <Alert
-      color="red"
-      variant="filled"
-      className="error-banner"
-      withCloseButton
-      onClose={clearError}
-      title={errorTitle ?? "Request failed"}
-    >
-      <Text size="xs" style={{ whiteSpace: "pre-wrap" }}>
-        {error}
-      </Text>
-    </Alert>
-  ) : null;
-
   if (!tab) {
     return (
       <main className="editor-pane">
         <TabBar />
-        {banner}
         <div className="editor-empty">
           <div className="mark">httpc</div>
           <p>Open a .http file to start sending requests.</p>
@@ -672,7 +658,6 @@ export function EditorPane() {
     <main className="editor-pane">
       <TabBar />
       <EditorToolbar />
-      {banner}
       <div className="monaco-root">
         <Editor
           // JSON tabs (env / session files) get Monaco's official JSON

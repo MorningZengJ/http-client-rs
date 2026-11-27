@@ -15,6 +15,7 @@ import { api } from "../api";
 import { displayLanguageForPath } from "../editor/fileLanguage";
 import { formatBinding } from "../editor/shortcuts";
 import { formatBytes } from "../format";
+import { useActiveErrorCount } from "../notifications";
 
 /** Strip scheme + credentials from a proxy URL for display. */
 function prettyProxy(url: string): string {
@@ -32,7 +33,10 @@ function prettyProxy(url: string): string {
 export function StatusBar() {
   const tab = useStore(activeTab);
   const running = useStore((s) => s.running);
-  const error = useStore((s) => s.error);
+  // Error lamp = an error banner is still shown or queued; closing all
+  // error banners returns to Ready. Unread state lives on the stripe
+  // badge, so opening the log does not clear this lamp.
+  const activeErrors = useActiveErrorCount();
   const settings = useStore((s) => s.settings);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
   const offline = useStore((s) => s.offline);
@@ -96,7 +100,7 @@ export function StatusBar() {
             <IconLoader2 size={12} className="st-spin" />
             Running…
           </>
-        ) : error ? (
+        ) : activeErrors > 0 ? (
           <>
             <IconCircleFilled size={8} className="st-dot-err" />
             Error

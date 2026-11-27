@@ -50,7 +50,7 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   **Run 分裂按钮**——Run 执行光标所在请求，▾ 列出文件内全部请求与 Run all；
   随活动标签联动；**单请求执行也可用行号旁 gutter ▶**；env 文件标签禁用运行
 - **自动保存**：输入停顿约 0.8s 后自动写盘（现代编辑器式），标签脏标仅在
-  防抖窗口内出现；`Ctrl+S` 立即保存；保存失败走错误横幅；关闭仍有未落盘
+  防抖窗口内出现；`Ctrl+S` 立即保存；保存失败在右下弹错误横幅并记入通知面板；关闭仍有未落盘
   修改的标签时弹 Save / Discard / Cancel
 - **多文件**：树中点击切换/打开文件；环境文件用 Monaco 官方 JSON 语言
   （语法校验 + 补全），保存后自动刷新 `.http` 标签的环境名列表
@@ -88,6 +88,9 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 - **IDEA 式工具窗口（6 贴靠区）**：左上/左下、右上/右下、下左/下右六个停靠区，
   同一区同时只显示一个窗口；三条边各有图标停靠条，图标按所属区分两端分组、
   随停靠位置摆位（点击显示/隐藏，`Alt+1/2/3/4` 切换工作区/请求/Exchange/通知）；
+  **通知面板**只记录失败与警告（成功执行不入列），带未读徽标；错误/警告同时在
+  右下角弹浮动横幅（最多 3 条、向上堆叠，警告 5s 自动关闭、错误需手动关闭，
+  多余的排队补位），面板条目可展开查看完整多行详情；
   拖窗口头或按住图标拖动均可换区（拖拽时六块投放区整块高亮、松手即落、
   Esc 取消），或 ⋮ 菜单「移动到 左上…下右/隐藏」；边内上下（或左右）两区
   之间有分隔线可拖调，Exchange 窗口内部的历史/详情也是可拖的左右分栏；悬停亮强调色、双击复位；编辑器恒居中、状态栏恒定；
@@ -122,8 +125,8 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   - 工作区：扫描忽略目录列表（保存后立即重扫）
   - 快捷键：运行当前请求 / 运行全部（默认 Ctrl+Enter / Ctrl+Alt+Enter，可改键）、
     触发代码提示（默认 Alt+/，可改键）、格式化（默认 Ctrl+Alt+L，可改键）
-- **错误可读**：请求失败横幅展示**完整原因链**
-  （如 `request failed: … : invalid peer certificate: NotValidForName`），
+- **错误可读**：请求失败在右下角弹错误横幅并记入通知面板，面板条目可展开查看
+  **完整原因链**（如 `request failed: … : invalid peer certificate: NotValidForName`），
   不再只有 `error sending request for url`
 - 编辑器内容**未落盘也可直接执行**（后端按 buffer 解析，路径仅用于定位环境/文件引用）
 - 工作区头部 ↥ 可直接打开工作区外的文件（`.http` 与常见代码/文档类型）
@@ -173,7 +176,7 @@ Authorization: Bearer {{token}}
   - 请求行/header 文本/注释/指令不重排、不改写；缩进的 `###` 属于 body，不提升为分隔符。
 - **`.http` body**：JSON 缩进 2 空格；form 按 `key = value` 逐行（发送端负责百分号编码，格式化不编码）；XML 走 `xml-formatter`（2 空格缩进、尊重 `xml:space`）；含 `< file` 引用的 body 跳过；HTML body 暂不支持。
 - **其他文件**：JSON/JS/TS/HTML/CSS 用 Monaco 官方语言服务；XML 用 `xml-formatter`；Markdown 用 Prettier（`proseWrap: preserve`，不重排中文）；其他类型明确提示暂不支持。
-- 部分 body 无法格式化时保留原文并弹通知；整体不可格式化时显示 `Format failed` 横幅。多选区只处理主选区（Monaco 内置语言会处理全部选区）。
+- 部分 body 无法格式化时保留原文并弹警告通知；整体不可格式化时弹错误通知。多选区只处理主选区（Monaco 内置语言会处理全部选区）。
 
 ### 动态变量
 
@@ -278,8 +281,8 @@ export async function onResponse(response, request) { // 可选：收到响应�
   （始终按全局重定向设置）；非 UTF-8 响应体按文本重编码（同钩子改写限制）
 - **缓存**：在线模块与 TS 转译结果落磁盘缓存（`app_cache_dir/httpc-script-cache`），
   **每天首次运行自动清一次**；设置页「清除缓存」按钮随时手动清
-- **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 横幅
-  与 CLI stderr 显示 `interceptor <文件> failed:` + 错误消息 + JS 堆栈
+- **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 右下角
+  错误横幅与通知面板、CLI stderr 显示 `interceptor <文件> failed:` + 错误消息 + JS 堆栈
   （`.ts` 报原始行号），绝不静默忽略
 - **安全提示**：拦截器是**受信任的本地代码**——可发起网络请求（`fetch`、在线导入），
   只挂载并运行你信任的目录

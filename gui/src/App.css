@@ -1353,7 +1353,7 @@ body.splitting-row * {
 
 .notify-row {
   display: grid;
-  grid-template-columns: 2px 14px minmax(0, 1fr) auto auto auto auto;
+  grid-template-columns: 2px 14px minmax(0, 1fr) auto auto auto auto auto;
   align-items: center;
   gap: 8px;
   margin: 1px 8px;
@@ -1464,6 +1464,46 @@ body.splitting-row * {
 
 .notify-remove:hover {
   color: var(--s4xx);
+}
+
+/* Detail disclosure: always visible (unlike the hover-only dismiss),
+   so long error text is discoverable without guessing. */
+.notify-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.notify-expand:hover,
+.notify-expand:focus-visible {
+  color: var(--lamp);
+}
+
+.notify-full-detail {
+  grid-column: 3 / -1;
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The one-line summary is redundant while the full block is open. */
+.notify-row.expanded .notify-detail {
+  display: none;
 }
 
 /* ================= editor ================= */
@@ -2899,18 +2939,30 @@ body.splitting-row * {
   color: var(--lamp);
 }
 
-/* ================= error banner ================= */
+/* ================= notification banners ================= */
 
-/* Floats below the tab strip (30px) + editor toolbar (34px) + 10px gap. */
-.error-banner {
+/* Bottom-right floating queue; anchored at the status bar and growing
+   upward, so a new banner pushes the older ones up. */
+.notify-banners {
   position: fixed;
-  top: 74px;
   right: 16px;
-  left: auto;
-  transform: none;
+  bottom: 32px;
   z-index: 50;
-  max-width: min(480px, calc(100vw - 48px));
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  width: min(480px, calc(100vw - 48px));
+}
+
+.notify-banner {
   box-shadow: 0 8px 32px rgb(0 0 0 / 55%);
+}
+
+.notify-banner-detail {
+  max-height: 160px;
+  overflow: auto;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
 }
 
 /* ================= bottom status bar ================= */

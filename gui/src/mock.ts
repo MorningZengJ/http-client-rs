@@ -17,12 +17,14 @@ export function isMockRequested(): boolean {
   );
 }
 
-/** Design-review seed for the notifications panel: four levels ×
- *  read/unread across both sources, newest first. Called from the same
- *  `#mock` branch as mockState() in App.tsx. */
+/** Design-review seed for the notifications panel + banner queue:
+ *  error/warning/info rows across sources, including one long
+ *  multi-line error (for the detail disclosure) and four banner-
+ *  eligible rows so the 3-visible/queued behaviour is visible.
+ *  Called from the same `#mock` branch as mockState() in App.tsx. */
 export function mockNotifications(): void {
   if (window.location.hash === "#mock-empty") {
-    useNotifications.setState({ entries: [] });
+    useNotifications.setState({ entries: [], bannerIds: [] });
     return;
   }
   const now = Date.now();
@@ -33,11 +35,17 @@ export function mockNotifications(): void {
     id: `mock-${patch.title}-${agoMs}`,
     at: now - agoMs,
     read: false,
+    expanded: false,
     ...patch,
   });
   const entries: NotificationEntry[] = [
     row(
-      { level: "success", title: "告警列表分页查询", detail: "HTTP 200 · 124 ms", source: "Run" },
+      {
+        level: "warning",
+        title: "部分内容未格式化",
+        detail: "第 12 行：body 不是合法 JSON；第 18 行：form body 无法解析",
+        source: "Format",
+      },
       5_000,
     ),
     row(
@@ -49,15 +57,28 @@ export function mockNotifications(): void {
       180_000,
     ),
     row(
-      { level: "success", title: "Ran 3 requests", detail: "1 non-2xx", source: "Run", read: true },
+      {
+        level: "error",
+        title: "Request failed",
+        detail:
+          "invalid header at C:\\demo\\2611.http:6:\n" +
+          "expected 'Name: Value', found \"1\"",
+        source: "Run",
+      },
       300_000,
     ),
     row(
-      { level: "info", title: "Workspace rescanned", detail: "4 .http files", source: "Scan" },
+      { level: "info", title: "Workspace rescanned", detail: "4 .http files", source: "Scan", read: true },
       600_000,
-      ),
+    ),
   ];
-  useNotifications.setState({ entries });
+  // Banners are queued in arrival order (oldest first); only the first
+  // MAX_VISIBLE_BANNERS render, the rest wait for a slot.
+  const bannerIds = entries
+    .filter((entry) => entry.level === "error" || entry.level === "warning")
+    .reverse()
+    .map((entry) => entry.id);
+  useNotifications.setState({ entries, bannerIds });
 }
 
 export function mockState(): Partial<AppState> {
@@ -229,7 +250,6 @@ export function mockState(): Partial<AppState> {
     ],
     activePath: "C:/demo/alarms.http",
     running: false,
-    error: null,
     history,
     selectedHistoryId: history[0].id,
     workspaceRoots: ["C:/demo"],

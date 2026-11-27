@@ -16,7 +16,7 @@ import type { HistoryEntry } from "../types";
  * `HttpRequest.line`; `pendingReveal` is 0-based). The reveal is set
  * before opening — same order as EditorPane's followJump — and dropped
  * again if the file never opened (openPath reports failures through
- * the error banner instead of throwing, so a stale reveal must not
+ * the notification panel instead of throwing, so a stale reveal must not
  * fire when the user opens that file later by hand).
  */
 export async function jumpToEntry(entry: HistoryEntry): Promise<void> {

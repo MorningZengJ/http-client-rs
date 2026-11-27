@@ -7,7 +7,6 @@ import {
   SUPPORTED_OPEN_EXTENSIONS,
   type FileKind,
 } from "./editor/fileLanguage";
-import { formatElapsed } from "./format";
 import { sanitizeHistory, upsertHistory } from "./history";
 import { notify } from "./notifications";
 import { basename } from "./path";
@@ -84,13 +83,6 @@ export interface AppState {
   /** Path of the visible tab; `null` when no tab is open. */
   activePath: string | null;
   running: boolean;
-  error: string | null;
-  /**
-   * Banner headline for the current `error` — `null` renders the
-   * default "Request failed". Set only by deliberate UI actions
-   * (e.g. 格式化); every other error path resets it to `null`.
-   */
-  errorTitle: string | null;
   /**
    * Cursor target to apply once `path` becomes the active tab — set by
    * Ctrl+click jumps that open another file; cleared by the editor
@@ -198,7 +190,6 @@ export interface AppState {
   /** Re-run a history entry from its source file (re-parsed, current env). */
   rerunHistory: (id: string) => Promise<void>;
   save: () => Promise<void>;
-  clearError: () => void;
   setPendingReveal: (target: AppState["pendingReveal"]) => void;
   /** Clear `pendingFold` if `seq` still owns it (newer runs win). */
   clearPendingFold: (seq: number) => void;
@@ -471,7 +462,6 @@ export const useStore = create<AppState>((set, get) => {
       if (tab.kind === "env") await refreshHttpEnvironments();
       return true;
     } catch (error) {
-      set({ error: String(error), errorTitle: null });
       notify({
         level: "error",
         title: "Save failed",
@@ -503,13 +493,18 @@ export const useStore = create<AppState>((set, get) => {
     if (!target && (!tab || tab.kind !== "http")) return;
     // Simulated offline (status bar): fail fast before any backend I/O.
     if (offline) {
-      set({ error: "已断网：点击状态栏 Offline 可恢复网络", errorTitle: "Offline" });
+      notify({
+        level: "error",
+        title: "Offline",
+        detail: "已断网：点击状态栏 Offline 可恢复网络",
+        source: "Run",
+      });
       return;
     }
     const path = target ? target.path : tab!.path;
     const content = target ? target.content : tab!.content;
     const environment = target ? target.environment : tab!.activeEnv;
-    set({ running: true, error: null, errorTitle: null });
+    set({ running: true });
     try {
       const results = await api.run({
         path,
@@ -572,41 +567,18 @@ export const useStore = create<AppState>((set, get) => {
       persistHistory(next);
       // `>>` files and session values may have changed; re-analyze.
       scheduleRefresh(path);
-      // One notification per execute() call — a run-all batch must not
-      // spam one row per result.
-      if (results.length === 1) {
-        const r = results[0];
-        notify({
-          level: "success",
-          title: r.request.name ?? r.request.url,
-          detail: `HTTP ${r.response.status} · ${formatElapsed(r.response.elapsed)}`,
-          source: "Run",
-        });
-      } else {
-        const failures = results.filter(
-          (r) => r.response.status >= 400,
-        ).length;
-        notify({
-          level: "success",
-          title: `Ran ${results.length} requests`,
-          detail: failures > 0 ? `${failures} non-2xx` : "all OK",
-          source: "Run",
-        });
-      }
     } catch (error) {
       // Interceptor failures carry `interceptor <file> failed: …` —
-      // name them in the banner so the cause is obvious at a glance.
+      // name them in the notification so the cause is obvious at a
+      // glance. A completed run records nothing (its result lives in
+      // the Exchange/History panels).
       const text = String(error);
-      const errorTitle = text.startsWith("interceptor ")
+      const title = text.startsWith("interceptor ")
         ? "拦截器错误"
-        : null;
-      set({
-        error: text,
-        errorTitle,
-      });
+        : "Request failed";
       notify({
         level: "error",
-        title: errorTitle ?? "Request failed",
+        title,
         detail: text,
         source: "Run",
       });
@@ -625,7 +597,12 @@ export const useStore = create<AppState>((set, get) => {
       const workspace = await api.scanWorkspace(roots);
       set({ workspace });
     } catch (error) {
-      set({ error: String(error), errorTitle: null });
+      notify({
+        level: "error",
+        title: "扫描工作区失败",
+        detail: String(error),
+        source: "Scan",
+      });
     }
   }
 
@@ -633,8 +610,6 @@ export const useStore = create<AppState>((set, get) => {
     tabs: [],
     activePath: null,
     running: false,
-    error: null,
-    errorTitle: null,
     pendingReveal: null,
     pendingFold: null,
     cursor: { line: 1, column: 1 },
@@ -664,7 +639,12 @@ export const useStore = create<AppState>((set, get) => {
         await api.saveSettings(next);
         set({ settings: next });
       } catch (error) {
-        set({ error: String(error), errorTitle: null });
+        notify({
+          level: "error",
+          title: "设置保存失败",
+          detail: String(error),
+          source: "Settings",
+        });
       }
     },
     openSettings(category = "general") {
@@ -691,7 +671,7 @@ export const useStore = create<AppState>((set, get) => {
       // History is independent of tabs; load before them so no run can
       // race this read (execute() needs a tab, and tabs open below).
       // Failure → empty history; never blocks the rest of the restore,
-      // never raises the error banner (same policy as corrupt LS).
+      // never raises a notification (same policy as corrupt LS).
       // Read-only: saves happen only on mutations (execute/delete).
       try {
         const entries = sanitizeHistory(await api.loadHistory());
@@ -744,9 +724,8 @@ export const useStore = create<AppState>((set, get) => {
             persistTabs();
           }
         }
-        // Restore is best-effort: a file deleted since last session
-        // must not leave an error banner on startup.
-        get().clearError();
+        // Restore is best-effort: a file deleted since last session is
+        // simply not reopened (the failure is recorded as a notification).
       } catch {
         // Corrupt localStorage entries are not worth surfacing.
       }
@@ -797,13 +776,16 @@ export const useStore = create<AppState>((set, get) => {
         set({
           tabs: [...get().tabs, tab],
           activePath: tab.path,
-          error: null,
-          errorTitle: null,
         });
         persistTabs();
         scheduleRefresh(tab.path);
       } catch (error) {
-        set({ error: String(error), errorTitle: null });
+        notify({
+          level: "error",
+          title: "无法打开文件",
+          detail: `${basename(path)} — ${String(error)}`,
+          source: "Open",
+        });
       } finally {
         openingPaths.delete(path);
       }
@@ -906,7 +888,14 @@ export const useStore = create<AppState>((set, get) => {
         await get().openPath(path);
         return;
       }
-      if (failure) set({ error: failure, errorTitle: null });
+      if (failure) {
+        notify({
+          level: "error",
+          title: "创建环境文件失败",
+          detail: failure,
+          source: "Create",
+        });
+      }
     },
 
     async openFilePicker() {
@@ -921,7 +910,12 @@ export const useStore = create<AppState>((set, get) => {
         });
         if (typeof selected === "string") await get().openPath(selected);
       } catch (error) {
-        set({ error: String(error), errorTitle: null });
+        notify({
+          level: "error",
+          title: "打开文件失败",
+          detail: String(error),
+          source: "Open",
+        });
       }
     },
 
@@ -940,7 +934,12 @@ export const useStore = create<AppState>((set, get) => {
         set({ workspaceRoots: next });
         await rescan();
       } catch (error) {
-        set({ error: String(error), errorTitle: null });
+        notify({
+          level: "error",
+          title: "添加文件夹失败",
+          detail: String(error),
+          source: "Workspace",
+        });
       }
     },
 
@@ -1011,7 +1010,12 @@ export const useStore = create<AppState>((set, get) => {
       if (running) return;
       // Fail fast before any backend I/O (same message as execute()).
       if (offline) {
-        set({ error: "已断网：点击状态栏 Offline 可恢复网络", errorTitle: "Offline" });
+        notify({
+          level: "error",
+          title: "Offline",
+          detail: "已断网：点击状态栏 Offline 可恢复网络",
+          source: "Run",
+        });
         return;
       }
       const entry = history.find((h) => h.id === id);
@@ -1083,10 +1087,6 @@ export const useStore = create<AppState>((set, get) => {
       const path = get().activePath;
       if (!path) return;
       await saveTab(path);
-    },
-
-    clearError() {
-      set({ error: null, errorTitle: null });
     },
 
     setPendingReveal(target) {
