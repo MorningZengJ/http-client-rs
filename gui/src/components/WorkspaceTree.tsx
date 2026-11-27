@@ -4,6 +4,7 @@ import {
   IconBraces,
   IconChevronDown,
   IconChevronRight,
+  IconFileCode,
   IconFileImport,
   IconFileText,
   IconFolder,
@@ -109,8 +110,12 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
   }
 
   const lower = node.name.toLowerCase();
-  const isJson = lower.endsWith(".json");
+  const isJson = lower.endsWith(".json") || lower.endsWith(".jsonc");
   const isHttp = lower.endsWith(".http") || lower.endsWith(".rest");
+  const isCode =
+    /\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|html|htm|css|scss|less|xml|svg|md|markdown|ya?ml)$/.test(
+      lower,
+    );
   const isActive = activePath === node.path;
   return (
     <button
@@ -122,10 +127,18 @@ function NodeRow({ node, depth, expanded, toggle, activePath }: NodeRowProps) {
       data-path={node.path}
     >
       <span
-        className={`tree-file-icon ${isJson ? "f-json" : isHttp ? "f-http" : "f-other"}`}
+        className={`tree-file-icon ${
+          isJson ? "f-json" : isHttp ? "f-http" : isCode ? "f-code" : "f-other"
+        }`}
         aria-hidden="true"
       >
-        {isJson ? <IconBraces size={14} /> : <IconFileText size={14} />}
+        {isJson ? (
+          <IconBraces size={14} />
+        ) : isCode ? (
+          <IconFileCode size={14} />
+        ) : (
+          <IconFileText size={14} />
+        )}
       </span>
       <span className="tree-name">{node.name}</span>
     </button>
@@ -239,7 +252,7 @@ export function WorkspaceTree() {
 
       {!hasRoots ? (
         <div className="rail-empty">
-          Add a folder to browse its <strong>.http</strong> files here.
+          Add a folder to browse its request and code files here.
           <div style={{ marginTop: 10 }}>
             <Button size="xs" variant="default" onClick={() => void addFolder()}>
               Add folder…
@@ -260,8 +273,8 @@ export function WorkspaceTree() {
           ))}
           {fileCount === 0 && (
             <Text size="xs" c="dimmed" p="sm">
-              No .http files found in the mounted folders. Hover a folder and
-              click ＋ to create one.
+              No supported files found in the mounted folders. Hover a folder
+              and click ＋ to create a request.
             </Text>
           )}
         </ScrollArea.Autosize>

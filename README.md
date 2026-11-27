@@ -32,7 +32,8 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 ## 桌面 GUI
 
 - **工作区**：左侧可挂载多个目录（Zed 式树），展示 `.http` / `.rest`、环境配置
-  JSON 与目录拦截器 `*.interceptor.js|ts`；忽略目录等扫描配置由 **GUI 设置页**提供
+  JSON、目录拦截器 `*.interceptor.js|ts`，以及常见代码/文档文件（js/ts/html/css/
+  xml/md/json 等，可格式化）；忽略目录等扫描配置由 **GUI 设置页**提供
   （存 `settings.toml`，后端零硬编码）
 - **标签页**：编辑器顶部 IDEA 式标签条——点击切换、× 关闭（关闭未保存标签时弹
   Save / Discard / Cancel，Save 为保存并关闭）、中键关闭；
@@ -56,8 +57,9 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
 - **请求列表**：左栏下方展示当前文件的请求（方法色条 + 名称 + URL）；环境标签显示说明文案
 - **Gutter 执行**：编辑器行号区的琥珀 ▶ 与请求行对齐，点击即执行该请求（IDEA 式）
 - **编辑器状态行**：语言 chip · Ln/Col（随光标）· UTF-8 · 内容大小 · **格式化**
-  （env 标签走 Monaco JSON 格式化；`.http` 就地美化光标所在请求的 JSON body，
-  无 body / 非 JSON 只弹 `Format failed` 横幅、不动缓冲）
+  （默认 `Ctrl+Alt+L`，可改键；有选区格式化选区，否则格式化整篇。JSON/JS/TS/HTML/CSS
+  走 Monaco 官方语言服务，XML 走 `xml-formatter`，Markdown 走 Prettier；
+  `.http` 另有结构规范化规则，见下方「格式化」）
 - **响应页签**：Response / Headers / Cookies / Logs（Cookies 解析响应
   `Set-Cookie`，属性灰字附注；Logs 为拦截器 `console.*` 输出，按内容类型渲染：
   JSON/NDJSON 格式化高亮、XML/HTML 高亮、表单编码拆键值、base64 data URI 图片预览，
@@ -119,12 +121,12 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   - 安全：**信任所有证书（跳过 TLS 校验）**，默认关、带安全警告（对应 CLI `--insecure`）
   - 工作区：扫描忽略目录列表（保存后立即重扫）
   - 快捷键：运行当前请求 / 运行全部（默认 Ctrl+Enter / Ctrl+Alt+Enter，可改键）、
-    触发代码提示（默认 Alt+/，可改键）
+    触发代码提示（默认 Alt+/，可改键）、格式化（默认 Ctrl+Alt+L，可改键）
 - **错误可读**：请求失败横幅展示**完整原因链**
   （如 `request failed: … : invalid peer certificate: NotValidForName`），
   不再只有 `error sending request for url`
 - 编辑器内容**未落盘也可直接执行**（后端按 buffer 解析，路径仅用于定位环境/文件引用）
-- 工作区头部 ↥ 可直接打开工作区外的文件
+- 工作区头部 ↥ 可直接打开工作区外的文件（`.http` 与常见代码/文档类型）
 
 ## `.http` 格式支持
 
@@ -155,6 +157,23 @@ Authorization: Bearer {{token}}
 - `x-www-form-urlencoded` body 按 IDEA 方式自动格式化：`key = value` 分段、去空格、百分号编码（**写原始可读文本，不要预先编码**）
 - 不支持（明确报错，不会静默发错请求）：`> {% … %}` JS 响应处理脚本——同文件的
   响应处理请改用下方「目录拦截器」的 `onResponse` 钩子
+
+### 格式化
+
+触发：状态栏「格式化」或 `Ctrl+Alt+L`（设置 → 快捷键可改键）。
+
+- **选区规则**：有选区时，选区完全落在一个 body 内 → 只格式化该 body；否则扩展到与选区相交的完整请求块（最小完整单元）。无选区 → 格式化整篇。
+- **`.http` 结构规则**（整篇或块级选区）：
+  - 请求行紧邻 `###`/块首注释，headers 紧邻请求行，不插入空行；
+  - headers 规范为 `Name: Value`（冒号后恰好 1 个空格，空值为 `Name:`），所有结构行修剪行尾空白；
+  - headers 与 body 之间恰好 1 个空行；
+  - 请求之间至少 1 个空行，已有的多个空行保留；
+  - `###` 后不留空行；文件首尾空行清理，末尾恰好 1 个换行；
+  - 同一请求块内被空行隔开的 `<>` 行合并为一组，上下各 1 个空行；格式化覆盖到的 `<>` 组自动折叠；
+  - 请求行/header 文本/注释/指令不重排、不改写；缩进的 `###` 属于 body，不提升为分隔符。
+- **`.http` body**：JSON 缩进 2 空格；form 按 `key = value` 逐行（发送端负责百分号编码，格式化不编码）；XML 走 `xml-formatter`（2 空格缩进、尊重 `xml:space`）；含 `< file` 引用的 body 跳过；HTML body 暂不支持。
+- **其他文件**：JSON/JS/TS/HTML/CSS 用 Monaco 官方语言服务；XML 用 `xml-formatter`；Markdown 用 Prettier（`proseWrap: preserve`，不重排中文）；其他类型明确提示暂不支持。
+- 部分 body 无法格式化时保留原文并弹通知；整体不可格式化时显示 `Format failed` 横幅。多选区只处理主选区（Monaco 内置语言会处理全部选区）。
 
 ### 动态变量
 

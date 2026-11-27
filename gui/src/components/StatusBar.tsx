@@ -12,6 +12,8 @@ import {
 } from "@tabler/icons-react";
 import { activeTab, useStore } from "../store";
 import { api } from "../api";
+import { displayLanguageForPath } from "../editor/fileLanguage";
+import { formatBinding } from "../editor/shortcuts";
 import { formatBytes } from "../format";
 
 /** Strip scheme + credentials from a proxy URL for display. */
@@ -151,11 +153,7 @@ export function StatusBar() {
         <>
           <span className="st-seg">
             <span className="lang-chip">
-              {tab.kind === "http"
-                ? "HTTP"
-                : tab.kind === "interceptor"
-                  ? "拦截器"
-                  : "JSON"}
+              {displayLanguageForPath(tab.path)}
             </span>
             <span>
               Ln {cursor.line}, Col {cursor.column}
@@ -166,8 +164,8 @@ export function StatusBar() {
           <button
             type="button"
             className="st-seg st-seg-btn"
-            title="格式化当前请求体（JSON）"
-            onClick={() => formatter?.()}
+            title={`格式化（${formatBinding(settings?.format_key ?? "ctrl+alt+l")}）—— 选中时格式化选区，否则格式化整个文件`}
+            onClick={() => void formatter?.()}
           >
             <IconCode size={14} />
             格式化

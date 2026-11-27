@@ -5,6 +5,8 @@ import { loader } from "@monaco-editor/react";
 import EditorWorker from "monaco-editor/editor/editor.worker?worker";
 import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
+import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
+import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import { registerInterceptorScriptTypes } from "./interceptorTypes";
 
 /**
@@ -18,10 +20,15 @@ loader.config({ monaco });
   // JSON tabs rely on the official JSON language service; interceptor
   // tabs (javascript/typescript) need the TypeScript worker — without
   // it Monaco's JS/TS IntelliSense (completions, hover, diagnostics)
-  // never starts. Everything else uses the generic editor worker.
+  // never starts. HTML/CSS use their own language services (also for
+  // the Format action); everything else uses the generic editor worker.
   getWorker: (_moduleId: string, label: string) => {
     if (label === "json") return new JsonWorker();
     if (label === "typescript" || label === "javascript") return new TsWorker();
+    if (label === "html") return new HtmlWorker();
+    if (label === "css" || label === "scss" || label === "less") {
+      return new CssWorker();
+    }
     return new EditorWorker();
   },
 };

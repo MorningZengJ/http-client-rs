@@ -2,6 +2,11 @@ import { create } from "zustand";
 import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { monaco } from "./editor/setup";
+import {
+  kindForPath,
+  SUPPORTED_OPEN_EXTENSIONS,
+  type FileKind,
+} from "./editor/fileLanguage";
 import { formatElapsed } from "./format";
 import { sanitizeHistory, upsertHistory } from "./history";
 import { notify } from "./notifications";
@@ -51,8 +56,10 @@ function rememberActiveEnv(path: string, env: string | null): void {
   }
 }
 
-/** What kind of editor a tab gets: `.http` request buffers, JSON config, or directory interceptor scripts. */
-export type FileKind = "http" | "env" | "interceptor";
+/** What kind of editor a tab gets: `.http` requests, env JSON, interceptor scripts, or any other opened file. */
+export type { FileKind } from "./editor/fileLanguage";
+/** New File dialog kinds (everything except arbitrary external files). */
+export type NewFileKind = Exclude<FileKind, "file">;
 
 /** One open editor tab with its own buffer and derived state. */
 export interface OpenTab {
@@ -166,7 +173,7 @@ export interface AppState {
    *  is appended to the final segment when missing. Returns an error
    *  message for inline display, or null on success. */
   createNewFile: (
-    kind: FileKind,
+    kind: NewFileKind,
     dir: string,
     fileName: string,
   ) => Promise<string | null>;
@@ -195,6 +202,8 @@ export interface AppState {
   setPendingReveal: (target: AppState["pendingReveal"]) => void;
   /** Clear `pendingFold` if `seq` still owns it (newer runs win). */
   clearPendingFold: (seq: number) => void;
+  /** Fold `<>` groups after a format replaced the buffer. */
+  requestFold: (path: string, lines: number[], content: string) => void;
 }
 
 /** Selector: the visible tab, or `null`. */
@@ -220,21 +229,10 @@ function joinPath(dir: string, name: string): string {
   return dir.endsWith("/") || dir.endsWith("\\") ? dir + name : dir + sep + name;
 }
 
-function isHttpPath(path: string): boolean {
-  const lower = basename(path).toLowerCase();
-  return lower.endsWith(".http") || lower.endsWith(".rest");
-}
-
-/** `auth.interceptor.js|ts` — directory interceptor scripts. */
-function isInterceptorPath(path: string): boolean {
-  const lower = basename(path).toLowerCase();
-  return lower.endsWith(".interceptor.js") || lower.endsWith(".interceptor.ts");
-}
-
 /** Append the canonical extension for a kind; interceptors normalize
  *  `auth` → `auth.interceptor.js`, `auth.ts` → `auth.interceptor.ts`,
  *  and pass `auth.interceptor.ts` through untouched. */
-function normalizeNewFileName(kind: FileKind, name: string): string {
+function normalizeNewFileName(kind: NewFileKind, name: string): string {
   if (kind === "http") {
     return /\.(http|rest)$/i.test(name) ? name : `${name}.http`;
   }
@@ -772,11 +770,7 @@ export const useStore = create<AppState>((set, get) => {
         // buffer from disk wins and undo cannot resurrect old content.
         monaco.editor.getModel(monaco.Uri.parse(opened.path))?.dispose();
 
-        const kind: FileKind = isHttpPath(opened.path)
-          ? "http"
-          : isInterceptorPath(opened.path)
-            ? "interceptor"
-            : "env";
+        const kind: FileKind = kindForPath(opened.path);
         const tab: OpenTab = {
           path: opened.path,
           fileName: basename(opened.path),
@@ -786,14 +780,17 @@ export const useStore = create<AppState>((set, get) => {
           requests: kind === "http" ? opened.requests : [],
           selectedIndex:
             kind === "http" && opened.requests.length > 0 ? 0 : null,
-          environments: opened.environments,
+          environments:
+            kind === "http" || kind === "env" ? opened.environments : [],
           // Remembered per-file choice wins over the backend auto-select;
           // a stale name (env removed from the file) falls back to it.
           activeEnv:
-            envByFile[opened.path] &&
-            opened.environments.includes(envByFile[opened.path])
-              ? envByFile[opened.path]
-              : opened.active_environment,
+            kind === "http" || kind === "env"
+              ? envByFile[opened.path] &&
+                opened.environments.includes(envByFile[opened.path])
+                ? envByFile[opened.path]
+                : opened.active_environment
+              : null,
           diagnostics: [],
           results: [],
         };
@@ -918,6 +915,8 @@ export const useStore = create<AppState>((set, get) => {
           multiple: false,
           filters: [
             { name: "HTTP request files", extensions: ["http", "rest"] },
+            { name: "Code & docs", extensions: SUPPORTED_OPEN_EXTENSIONS },
+            { name: "All files", extensions: ["*"] },
           ],
         });
         if (typeof selected === "string") await get().openPath(selected);
@@ -1096,6 +1095,13 @@ export const useStore = create<AppState>((set, get) => {
 
     clearPendingFold(seq) {
       if (get().pendingFold?.seq === seq) set({ pendingFold: null });
+    },
+
+    requestFold(path, lines, content) {
+      if (lines.length === 0) return;
+      set({
+        pendingFold: { path, lines, seq: ++foldSeq, content },
+      });
     },
 
     setCursor(line, column) {

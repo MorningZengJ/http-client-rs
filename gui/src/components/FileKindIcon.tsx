@@ -41,6 +41,16 @@ function Mark({ kind }: { kind: FileKind }) {
       </>
     );
   }
+  if (kind === "file") {
+    // Plain document: three text rules.
+    return (
+      <>
+        <path d="M5.4 8.6 H10.6" />
+        <path d="M5.4 10.9 H10.6" />
+        <path d="M5.4 13.2 H8.8" />
+      </>
+    );
+  }
   // env: plain {} braces, no center dot (it blurred into the curves).
   return (
     <>

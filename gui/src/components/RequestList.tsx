@@ -22,6 +22,13 @@ export function RequestList() {
         </div>
       )}
 
+      {(tab?.kind === "file" || tab?.kind === "interceptor") && (
+        <div className="rail-empty">
+          This file has no request list. Requests come from{" "}
+          <strong>.http</strong> files.
+        </div>
+      )}
+
       {tab?.kind === "http" && requests.length === 0 && (
         <div className="rail-empty">
           No requests found. If the file looks correct, check the editor for{" "}

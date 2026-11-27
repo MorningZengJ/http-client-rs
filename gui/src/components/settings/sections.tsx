@@ -410,6 +410,11 @@ export function ShortcutsSection({ draft, patch }: SectionProps) {
         value={draft.trigger_suggest_key}
         onChange={(binding) => patch({ trigger_suggest_key: binding })}
       />
+      <KeyBindingInput
+        label="格式化（选中或整篇）"
+        value={draft.format_key}
+        onChange={(binding) => patch({ format_key: binding })}
+      />
       <Text size="sm" c="dimmed">
         固定键位：Ctrl+S 保存 · Ctrl+点击 跳转定义 · 中键关闭标签 ·
         行号区 ▶ 运行单请求

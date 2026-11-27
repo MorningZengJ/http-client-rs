@@ -174,6 +174,7 @@ export interface AppSettings {
   run_request_key: string;
   run_all_key: string;
   trigger_suggest_key: string;
+  format_key: string;
   skin: SkinKind;
   proxy: ProxySettings;
 }

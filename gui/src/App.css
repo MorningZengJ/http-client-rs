@@ -1162,6 +1162,10 @@ body.splitting-row * {
   color: var(--faint);
 }
 
+.tree-file-icon.f-code {
+  color: var(--s2xx);
+}
+
 .tree-row.file.active {
   background: var(--raised-2);
   color: var(--text);
@@ -2218,6 +2222,10 @@ body.splitting-row * {
 
 .tab-icon.f-env {
   color: var(--m-put);
+}
+
+.tab-icon.f-file {
+  color: var(--muted);
 }
 
 .tab-name {

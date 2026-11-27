@@ -1,0 +1,384 @@
+import { describe, expect, it } from "vitest";
+import { formatFormBody, formatJsonBody } from "./bodyFormat";
+import {
+  formatHttpDocument,
+  type HttpRunFormatter,
+  type HttpSelection,
+} from "./httpFormat";
+
+const formatRun: HttpRunFormatter = (text, kind, eol) => {
+  if (kind === "json") return formatJsonBody(text);
+  if (kind === "form") return formatFormBody(text, eol);
+  return { ok: true, text };
+};
+
+function run(
+  content: string,
+  selection: HttpSelection | null = null,
+  eol = "\n",
+) {
+  return formatHttpDocument(content, eol, selection, formatRun);
+}
+
+describe("formatHttpDocument — whole file", () => {
+  it("formats bodies and normalizes request structure", async () => {
+    const input = [
+      "### login",
+      "POST https://x/login",
+      "Content-Type: application/json",
+      "",
+      '{"a":1}',
+      "<> 1.json",
+      "<> 2.json",
+      "###",
+      "GET https://x/me",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.mode).toBe("whole");
+    expect(result.content).toBe(
+      [
+        "### login",
+        "POST https://x/login",
+        "Content-Type: application/json",
+        "",
+        "{",
+        '  "a": 1',
+        "}",
+        "",
+        "<> 1.json",
+        "<> 2.json",
+        "",
+        "###",
+        "GET https://x/me",
+        "",
+      ].join("\n"),
+    );
+    expect(result.foldLines).toEqual([9]);
+  });
+
+  it("normalizes headers and blanks but keeps extra request gaps", async () => {
+    const input = [
+      "### a",
+      "",
+      "",
+      "GET https://x   ",
+      "Header:    value   ",
+      "",
+      "",
+      '{"a":1}',
+      "",
+      "",
+      "",
+      "### b",
+      "GET https://y",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(
+      [
+        "### a",
+        "GET https://x",
+        "Header: value",
+        "",
+        "{",
+        '  "a": 1',
+        "}",
+        "",
+        "",
+        "",
+        "### b",
+        "GET https://y",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("adds a missing blank line between requests", async () => {
+    const input = [
+      "### a",
+      "GET u",
+      "",
+      '{"a":1}',
+      "### b",
+      "GET v",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(
+      [
+        "### a",
+        "GET u",
+        "",
+        "{",
+        '  "a": 1',
+        "}",
+        "",
+        "### b",
+        "GET v",
+        "",
+      ].join("\n"),
+    );
+  });
+
+  it("merges blank-separated <> lines into one group", async () => {
+    const input = [
+      "### a",
+      "GET u",
+      "Content-Type: application/json",
+      "",
+      '{"a":1}',
+      "<> 1.json",
+      "",
+      "<> 2.json",
+      "",
+      "",
+      "<> 3.json",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(
+      [
+        "### a",
+        "GET u",
+        "Content-Type: application/json",
+        "",
+        "{",
+        '  "a": 1',
+        "}",
+        "",
+        "<> 1.json",
+        "<> 2.json",
+        "<> 3.json",
+        "",
+      ].join("\n"),
+    );
+    expect(result.foldLines).toEqual([9]);
+  });
+
+  it("keeps directives in place and spaces them around <> groups", async () => {
+    const input = [
+      "### a",
+      "POST u",
+      "Content-Type: application/json",
+      "",
+      '{"a":1}',
+      "<> r.json",
+      ">> save.json",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(
+      [
+        "### a",
+        "POST u",
+        "Content-Type: application/json",
+        "",
+        "{",
+        '  "a": 1',
+        "}",
+        "",
+        "<> r.json",
+        "",
+        ">> save.json",
+        "",
+      ].join("\n"),
+    );
+    expect(result.foldLines).toEqual([]);
+  });
+
+  it("skips bodies containing < file references", async () => {
+    const input = [
+      "### a",
+      "POST u",
+      "Content-Type: application/json",
+      "",
+      "< ./payload.json",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(`${input}
+`);
+    expect(result.skipped).toHaveLength(1);
+    expect(result.skipped[0].reason).toContain("file");
+  });
+
+  it("does not mistake XML roots for file references", async () => {
+    const input = [
+      "### a",
+      "POST u",
+      "Content-Type: application/xml",
+      "",
+      "<root><x/></root>",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(`${input}
+`);
+    expect(result.skipped).toEqual([]);
+  });
+
+  it("skips HTML request bodies explicitly", async () => {
+    const input = [
+      "### a",
+      "POST u",
+      "Content-Type: text/html",
+      "",
+      "<p>hi</p>",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(`${input}
+`);
+    expect(result.skipped[0].reason).toContain("HTML");
+  });
+
+  it("treats header-like text after the blank as body, not headers", async () => {
+    const input = ["### a", "GET u", "", "X-Test: 1"].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(`${input}
+`);
+    expect(result.skipped[0].reason).toContain("无法识别");
+  });
+
+  it("trims leading/trailing file blanks and keeps one final newline", async () => {
+    const input = "\n\n### a\nGET u\n\n\n";
+    const result = await run(input);
+    expect(result.content).toBe("### a\nGET u\n");
+  });
+
+  it("preserves CRLF", async () => {
+    const input = '### a\r\nGET u\r\n\r\n{"a":1}\r\n';
+    const result = await run(input, null, "\r\n");
+    expect(result.content).toBe(
+      '### a\r\nGET u\r\n\r\n{\r\n  "a": 1\r\n}\r\n',
+    );
+  });
+
+  it("keeps invalid JSON raw and reports it", async () => {
+    const input = [
+      "### a",
+      "POST u",
+      "Content-Type: application/json",
+      "",
+      '{"a":1',
+    ].join("\n");
+    const result = await run(input);
+    expect(result.skipped[0].reason).toContain("JSON");
+    expect(result.content).toBe(`${input}
+`);
+  });
+
+  it("is idempotent", async () => {
+    const input = [
+      "### a",
+      "GET u",
+      "",
+      '{"a":1}',
+      "<> 1.json",
+      "<> 2.json",
+    ].join("\n");
+    const first = await run(input);
+    expect(first.content).not.toBeNull();
+    const second = await run(first.content as string);
+    expect(second.content).toBeNull();
+    expect(second.foldLines).toEqual(first.foldLines);
+  });
+
+  it("preserves a UTF-8 BOM", async () => {
+    const BOM = String.fromCharCode(0xfeff);
+    const input = `${BOM}\n### a\nGET u\n\n\n`;
+    const result = await run(input);
+    expect(result.content).toBe(`${BOM}### a\nGET u\n`);
+  });
+
+  it("does not insert blanks between consecutive ### blocks", async () => {
+    const input = ["###", "###", "GET u"].join("\n");
+    const result = await run(input);
+    expect(result.content).toBe(`${input}\n`);
+  });
+});
+
+describe("formatHttpDocument — selection", () => {
+  const input = [
+    "### a",
+    "POST u",
+    "Content-Type: application/json",
+    "",
+    '{"a":1}',
+    "<> r.json",
+  ].join("\n");
+
+  const selection = (
+    startLine: number,
+    endLine = startLine,
+  ): HttpSelection => ({
+    startLine,
+    startColumn: 1,
+    endLine,
+    endColumn: 1,
+  });
+
+  it("formats only the body when the selection stays inside a run", async () => {
+    const result = await run(input, selection(5));
+    expect(result.mode).toBe("body");
+    expect(result.content).toBeNull();
+    expect(result.edits).toEqual([
+      { startLine: 5, endLine: 5, text: '{\n  "a": 1\n}' },
+    ]);
+    expect(result.foldLines).toEqual([]);
+  });
+
+  it("expands a selection in headers to the whole request block", async () => {
+    const result = await run(input, selection(2));
+    expect(result.mode).toBe("blocks");
+    expect(result.content).toContain('{\n  "a": 1\n}');
+    expect(result.content).toContain("\n\n<> r.json");
+  });
+
+  it("returns a message when the selection misses every request", async () => {
+    const withComment = ["# top", "### a", "GET u"].join("\n");
+    const result = await run(withComment, selection(1));
+    expect(result.mode).toBe("none");
+    expect(result.message).toContain("选中区域");
+  });
+
+  it("reports absolute fold lines for block selections", async () => {
+    const twoBlocks = [
+      "### a",
+      "GET u",
+      "",
+      '{"a":1}',
+      "<> 1.json",
+      "<> 2.json",
+      "",
+      "### b",
+      "GET v",
+    ].join("\n");
+    const result = await run(twoBlocks, selection(2, 3));
+    expect(result.mode).toBe("blocks");
+    expect(result.foldLines).toEqual([8]);
+  });
+
+  it("leaves blocks outside the selection untouched", async () => {
+    const twoBlocks = [
+      "### a",
+      "GET u",
+      "",
+      '{"a":1}',
+      "### b",
+      "",
+      "",
+      '{"b":2}',
+    ].join("\n");
+    const result = await run(twoBlocks, selection(1, 2));
+    expect(result.mode).toBe("blocks");
+    expect(result.content).toBe(
+      [
+        "### a",
+        "GET u",
+        "",
+        "{",
+        '  "a": 1',
+        "}",
+        "",
+        "### b",
+        "",
+        "",
+        '{"b":2}',
+      ].join("\n"),
+    );
+  });
+});

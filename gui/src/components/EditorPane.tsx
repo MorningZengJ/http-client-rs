@@ -7,11 +7,24 @@ import { TabBar } from "./TabBar";
 import { EditorToolbar } from "./EditorToolbar";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
 import { registerRunRequestCompletions } from "../editor/interceptorHints";
-import { LANGUAGE_ID, registerHttpLanguage } from "../editor/httpLanguage";
+import { registerHttpLanguage } from "../editor/httpLanguage";
+import { formatFormBody, formatJsonBody } from "../editor/bodyFormat";
+import {
+  formatHttpDocument,
+  type HttpRunFormatter,
+  type HttpSkip,
+} from "../editor/httpFormat";
+import { formatMarkdownText, formatXmlText } from "../editor/externalFormat";
+import {
+  displayLanguageForPath,
+  formatterKindForPath,
+  languageIdForPath,
+} from "../editor/fileLanguage";
 import { tokenAt, tokensInLine } from "../editor/jump";
 import { matchesBinding } from "../editor/shortcuts";
 import { monaco } from "../editor/setup";
 import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
+import { notify } from "../notifications";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
 // moments before the settings file has loaded.
@@ -173,84 +186,176 @@ export function EditorPane() {
   };
 
   /**
-   * Pretty-print JSON in place: the whole document for env tabs
-   * (Monaco's formatter), otherwise the body of the request at the
-   * cursor. A missing/non-JSON body never touches the buffer — it
-   * surfaces as a "Format failed" banner instead.
+   * Format the active buffer: selection first, whole file otherwise.
+   * `.http` uses the structural/body planner; XML and Markdown use lazy
+   * external formatters; JSON/JS/TS/HTML/CSS use Monaco's language
+   * services. Failures surface as the `Format failed` banner; partial
+   * skips (e.g. a non-JSON body) become a warning notification.
    */
-  const formatBuffer = () => {
+  const formatIssues = (issues: HttpSkip[]) => {
+    if (issues.length === 0) return;
+    const shown = issues
+      .slice(0, 3)
+      .map((issue) => `第 ${issue.line} 行：${issue.reason}`);
+    const suffix = issues.length > 3 ? `；等 ${issues.length} 处` : "";
+    notify({
+      level: "warning",
+      title: "部分内容未格式化",
+      detail: `${shown.join("；")}${suffix}`,
+      source: "Format",
+    });
+  };
+
+  const restorePosition = (
+    editor: monaco.editor.IStandaloneCodeEditor,
+    model: monaco.editor.ITextModel,
+    position: { lineNumber: number; column: number } | null,
+  ) => {
+    if (!position) return;
+    const lineNumber = Math.min(position.lineNumber, model.getLineCount());
+    const column = Math.min(position.column, model.getLineMaxColumn(lineNumber));
+    editor.setPosition({ lineNumber, column });
+  };
+
+  const httpRunFormatter: HttpRunFormatter = (text, kind, eol) => {
+    if (kind === "json") return formatJsonBody(text);
+    if (kind === "form") return formatFormBody(text, eol);
+    return formatXmlText(text, eol);
+  };
+
+  const formatBuffer = async () => {
     const editor = editorRef.current;
     const current = activeTab(useStore.getState());
     const model = editor?.getModel();
     if (!editor || !current || !model) return;
     const fail = (message: string) =>
       useStore.setState({ error: message, errorTitle: "Format failed" });
+    const selection = editor.getSelection();
+    const hasSelection = selection !== null && !selection.isEmpty();
+    const version = model.getVersionId();
+    const before = model.getValue();
+    const formatKind = formatterKindForPath(current.path);
 
-    if (current.kind === "env") {
-      // Undoable; onChange marks the tab dirty and autosaves as usual.
-      void editor.getAction("editor.action.formatDocument")?.run();
+    if (formatKind === "http") {
+      const result = await formatHttpDocument(
+        before,
+        model.getEOL(),
+        hasSelection && selection
+          ? {
+              startLine: selection.startLineNumber,
+              startColumn: selection.startColumn,
+              endLine: selection.endLineNumber,
+              endColumn: selection.endColumn,
+            }
+          : null,
+        httpRunFormatter,
+      );
+      if (model.getVersionId() !== version) {
+        notify({
+          level: "info",
+          title: "格式化已取消",
+          detail: "格式化期间文档有改动",
+          source: "Format",
+        });
+        return;
+      }
+      if (result.mode === "none") {
+        if (result.message) fail(result.message);
+        return;
+      }
+      formatIssues([...result.errors, ...result.skipped]);
+      if (result.content !== null && result.content !== before) {
+        const position = editor.getPosition();
+        editor.executeEdits("httpc.format", [
+          { range: model.getFullModelRange(), text: result.content },
+        ]);
+        restorePosition(editor, model, position);
+      } else if (result.edits.length > 0) {
+        editor.executeEdits(
+          "httpc.format",
+          result.edits.map((edit) => ({
+            range: new monaco.Range(
+              edit.startLine,
+              1,
+              edit.endLine,
+              model.getLineMaxColumn(edit.endLine),
+            ),
+            text: edit.text,
+          })),
+        );
+      }
+      if (result.foldLines.length > 0) {
+        useStore
+          .getState()
+          .requestFold(current.path, result.foldLines, model.getValue());
+      }
       return;
     }
 
-    // Walk back from the cursor to the owning request (same rule as
-    // runAtCursor), then scan its block: headers end at the first
-    // blank line, body runs to the next blank line / `###` / EOF.
-    const cursorLine = editor.getPosition()?.lineNumber ?? 1;
-    const requestLines = current.requests.map((r) => r.line);
-    let startLine = requestLines[0];
-    for (const requestLine of requestLines) {
-      if (requestLine <= cursorLine) startLine = requestLine;
-    }
-    if (!startLine) {
-      fail("No request found at the cursor.");
+    if (formatKind === "monaco") {
+      const actionId = hasSelection
+        ? "editor.action.formatSelection"
+        : "editor.action.formatDocument";
+      let action = editor.getAction(actionId);
+      if (!action?.isSupported()) {
+        // The language mode (and its formatter provider) may register
+        // right after the model is created on a tab switch.
+        await new Promise((resolve) => window.setTimeout(resolve, 60));
+        action = editor.getAction(actionId);
+      }
+      if (!action?.isSupported()) {
+        fail(`当前文件类型（${displayLanguageForPath(current.path)}）暂不支持格式化。`);
+        return;
+      }
+      try {
+        await action.run();
+      } catch (error) {
+        fail(String(error));
+      }
       return;
     }
-    const total = model.getLineCount();
-    const block: string[] = [];
-    for (let line = startLine; line <= total; line++) {
-      const text = model.getLineContent(line);
-      if (line > startLine && text.startsWith("###")) break;
-      block.push(text);
-    }
-    let i = 1; // skip the request line itself
-    while (i < block.length && block[i].trim() !== "" && !block[i].startsWith("###")) i++;
-    if (i >= block.length || block[i].trim() !== "") {
-      fail("This request has no body.");
-      return;
-    }
-    i += 1; // past the blank line → body start
-    const bodyStart = i;
-    while (i < block.length && block[i].trim() !== "" && !block[i].startsWith("###")) i++;
-    if (i === bodyStart) {
-      fail("This request has no body.");
-      return;
-    }
-    const bodyText = block.slice(bodyStart, i).join("\n");
-    let formatted: string;
-    try {
-      formatted = JSON.stringify(JSON.parse(bodyText), null, 2);
-    } catch {
-      fail("Body is not valid JSON — buffer left unchanged.");
-      return;
-    }
-    const fromLine = startLine + bodyStart;
-    const toLine = startLine + i - 1;
-    model.pushEditOperations(
-      [],
-      [
+
+    if (formatKind === "xml" || formatKind === "markdown") {
+      const source =
+        hasSelection && selection
+          ? model.getValueInRange(selection)
+          : model.getValue();
+      const result =
+        formatKind === "xml"
+          ? await formatXmlText(source, model.getEOL())
+          : await formatMarkdownText(source, model.getEOL());
+      if (model.getVersionId() !== version) {
+        notify({
+          level: "info",
+          title: "格式化已取消",
+          detail: "格式化期间文档有改动",
+          source: "Format",
+        });
+        return;
+      }
+      if (!result.ok) {
+        fail(result.reason);
+        return;
+      }
+      const formatted = hasSelection
+        ? result.text.replace(/(\r\n|\r|\n)$/, "")
+        : result.text;
+      if (formatted === source) return;
+      const position = editor.getPosition();
+      editor.executeEdits("httpc.format", [
         {
-          range: new monaco.Range(
-            fromLine,
-            1,
-            toLine,
-            model.getLineMaxColumn(toLine),
-          ),
+          range:
+            hasSelection && selection
+              ? selection
+              : model.getFullModelRange(),
           text: formatted,
         },
-      ],
-      () => null,
-    );
-    editor.setPosition({ lineNumber: fromLine, column: 1 });
+      ]);
+      if (!hasSelection) restorePosition(editor, model, position);
+      return;
+    }
+
+    fail(`当前文件类型（${displayLanguageForPath(current.path)}）暂不支持格式化。`);
   };
 
   // The status bar's 格式化 button drives `formatBuffer` above; the
@@ -351,6 +456,9 @@ export function EditorPane() {
       } else if (matchesBinding(browserEvent, current.run_all_key)) {
         browserEvent.preventDefault();
         void useStore.getState().runAll();
+      } else if (matchesBinding(browserEvent, current.format_key)) {
+        browserEvent.preventDefault();
+        void formatRef.current();
       } else if (matchesBinding(browserEvent, current.trigger_suggest_key)) {
         browserEvent.preventDefault();
         editor.trigger("httpc", "editor.action.triggerSuggest", {});
@@ -571,15 +679,7 @@ export function EditorPane() {
           // language service: syntax validation + completions for free.
           // Interceptor tabs use Monaco's JS/TS services (the full
           // monaco-editor bundle is loaded in editor/setup.ts).
-          language={
-            tab.kind === "http"
-              ? LANGUAGE_ID
-              : tab.kind === "interceptor"
-                ? tab.path.toLowerCase().endsWith(".ts")
-                  ? "typescript"
-                  : "javascript"
-                : "json"
-          }
+          language={languageIdForPath(tab.path)}
           theme="httpc-dark"
           value={tab.content}
           path={tab.path}
