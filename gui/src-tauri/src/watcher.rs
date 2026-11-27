@@ -66,18 +66,11 @@ fn watch_blocking(app: &AppHandle, folders: Vec<String>) -> Result<WatchReport, 
     let mut failed = Vec::new();
     for folder in folders {
         let watch_path = PathBuf::from(&folder);
-        if !watch_path.is_absolute() {
-            failed.push(WatchFailure {
-                path: folder,
-                error: "not an absolute path".to_string(),
-            });
-            continue;
-        }
-        if !watch_path.is_dir() {
-            failed.push(WatchFailure {
-                path: folder,
-                error: "not a directory".to_string(),
-            });
+        // Stale mounts (folder deleted/moved, or a file path) are
+        // normal after a rescan: `scan_workspace` silently skips them
+        // too. Never nag on every launch; only real watcher errors are
+        // reported.
+        if !watch_path.is_absolute() || !watch_path.is_dir() {
             continue;
         }
         let key = std::fs::canonicalize(&watch_path).unwrap_or_else(|_| watch_path.clone());

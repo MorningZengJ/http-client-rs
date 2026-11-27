@@ -462,16 +462,16 @@ fn canonical_entry(path: &Path) -> Option<PathBuf> {
 }
 
 fn canonical_roots(roots: &[String]) -> Result<Vec<PathBuf>, String> {
-    if roots.is_empty() {
-        return Err("no workspace folder is mounted".to_string());
-    }
     let mut out: Vec<PathBuf> = Vec::new();
     for root in roots {
-        let canonical = PathBuf::from(root)
-            .canonicalize()
-            .map_err(|error| format!("cannot access workspace root {root}: {error}"))?;
+        // A stale mount must not make every delete fail: the scanner
+        // and watcher skip it too, and no existing target can live
+        // under a path that no longer exists.
+        let Ok(canonical) = PathBuf::from(root).canonicalize() else {
+            continue;
+        };
         if !canonical.is_dir() {
-            return Err(format!("workspace root is not a directory: {root}"));
+            continue;
         }
         push_unique(&mut out, canonical);
         // A mounted root may itself be a symlink/junction. Its children
@@ -480,6 +480,9 @@ fn canonical_roots(roots: &[String]) -> Result<Vec<PathBuf>, String> {
         if let Some(entry) = canonical_entry(Path::new(root)) {
             push_unique(&mut out, entry);
         }
+    }
+    if out.is_empty() {
+        return Err("no workspace folder is mounted".to_string());
     }
     Ok(out)
 }
@@ -650,5 +653,30 @@ mod tests {
     fn empty_roots_reject_deletion() {
         let error = canonical_roots(&[]).unwrap_err();
         assert!(error.contains("no workspace folder"));
+    }
+
+    #[test]
+    fn stale_workspace_roots_are_skipped() {
+        use std::time::{SystemTime, UNIX_EPOCH};
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-trash-roots-{}-{}",
+            std::process::id(),
+            SystemTime::now()
+                .duration_since(UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let stale = dir.join("missing").to_string_lossy().into_owned();
+
+        let roots = canonical_roots(&[dir.to_string_lossy().into_owned(), stale.clone()])
+            .expect("a stale root must not poison valid roots");
+        assert!(!roots.is_empty());
+        assert!(roots.iter().all(|path| path.is_dir()));
+
+        let error = canonical_roots(&[stale]).unwrap_err();
+        assert!(error.contains("no workspace folder"));
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
