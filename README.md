@@ -1,323 +1,216 @@
+**English** | [简体中文](README.zh-CN.md)
+
 # http-client-rs
 
-类似 IntelliJ IDEA HTTP Client 的工具集：在 `.http` 文件中按 IDEA 格式写好请求，用命令行或桌面 GUI 直接发起。
+An IntelliJ IDEA HTTP Client–style toolkit: write requests in `.http` files using IDEA's format, then send them from the CLI or the desktop GUI.
 
 ```bash
-httpc list requests.http          # 列出文件中的所有请求
-httpc run requests.http           # 执行第一个请求
-httpc run requests.http --name 告警列表分页查询
-httpc run requests.http --all     # 顺序执行全部，请求链变量向前流动
+httpc list requests.http          # list every request in the file
+httpc run requests.http           # run the first request
+httpc run requests.http --name "list alarms"
+httpc run requests.http --all     # run all in order; chained variables flow forward
 httpc run requests.http --index 2 -e dev --var token=abc
 ```
 
-## 项目结构
+## Project layout
 
-| Crate / 目录 | 说明 |
+| Crate / Directory | Description |
 |-------|------|
-| `crates/httpc-core` | 核心库：解析、环境变量、`{{}}` 替换、请求执行、会话/请求链、目录拦截器（QuickJS 引擎）、编辑器诊断与补全（`analyze`） |
-| `crates/httpc-cli` | `httpc` 命令行，core 之上的薄壳 |
-| `gui/` | 桌面 GUI（Tauri 2 + React + Monaco），复用 core 的全部能力 |
+| `crates/httpc-core` | Core library: parsing, environment variables, `{{}}` substitution, request execution, sessions/request chaining, directory interceptors (QuickJS engine), editor diagnostics and completions (`analyze`) |
+| `crates/httpc-cli` | The `httpc` CLI, a thin shell over core |
+| `gui/` | Desktop GUI (Tauri 2 + React + Monaco), reusing all core capabilities |
 
 ```bash
-cargo build --release        # 产物：target/release/httpc.exe
-cargo test                   # 单元测试（不需要网络）
-cargo clippy --all-targets   # 静态检查
+cargo build --release        # output: target/release/httpc.exe
+cargo test                   # unit tests (no network required)
+cargo clippy --all-targets   # static checks
 
-# GUI 开发 / 构建（需要 Node.js）
+# GUI development / build (requires Node.js)
 cd gui && npm install
-npm run tauri dev            # 开发模式（启动窗口）
-npm run tauri build          # 产物：gui/src-tauri/target/release/
+npm run tauri dev            # development mode (opens a window)
+npm run tauri build          # output: gui/src-tauri/target/release/
 ```
 
-## 桌面 GUI
+## Desktop GUI
 
-- **工作区**：左侧可挂载多个目录（Zed 式树），展示 `.http` / `.rest`、环境配置
-  JSON、目录拦截器 `*.interceptor.js|ts`，以及常见代码/文档文件（js/ts/html/css/
-  xml/md/json 等，可格式化）；忽略目录等扫描配置由 **GUI 设置页**提供
-  （存 `settings.toml`，后端零硬编码）
-- **标签页**：编辑器顶部 IDEA 式标签条——点击切换、× 关闭（关闭未保存标签时弹
-  Save / Discard / Cancel，Save 为保存并关闭）、中键关闭；
-  每个标签独立缓冲/撤销历史，切换零成本；挂载目录与打开的标签持久化，重启恢复
-- **新建文件**：统一走**工作区侧**——文件夹行 hover 出现 ＋ → IDEA 式
-  「New File」弹窗（名称输入在上、类型列表在下：请求 / 拦截器；回车创建，
-  Esc 或点弹窗外取消）→ 创建于该文件夹并打开；输入不带后缀、创建时自动
-  补全，名称含 `/` 则创建子目录；后端 `create_new`，已存在即报错
-- **新建环境文件**：编辑器工具行（标签下方）的 **Run with: 环境下拉**尾部
-  「＋ New environment file…」→ 无需输入，直接在当前 `.http` 文件所在目录
-  创建默认 `http-client.env.json` 并打开（已存在则打开现有文件），随后刷新
-  各标签的环境列表
-- **编辑器工具行**（替代原顶部 header）：`Run with:` 环境选择（带图标）+ 橙色
-  **Run 分裂按钮**——Run 执行光标所在请求，▾ 列出文件内全部请求与 Run all；
-  随活动标签联动；**单请求执行也可用行号旁 gutter ▶**；env 文件标签禁用运行
-- **自动保存**：输入停顿约 0.8s 后自动写盘（现代编辑器式），标签脏标仅在
-  防抖窗口内出现；`Ctrl+S` 立即保存；保存失败在右下弹错误横幅并记入通知面板；关闭仍有未落盘
-  修改的标签时弹 Save / Discard / Cancel
-- **多文件**：树中点击切换/打开文件；环境文件用 Monaco 官方 JSON 语言
-  （语法校验 + 补全），保存后自动刷新 `.http` 标签的环境名列表
-- **请求列表**：左栏下方展示当前文件的请求（方法色条 + 名称 + URL）；环境标签显示说明文案
-- **Gutter 执行**：编辑器行号区的琥珀 ▶ 与请求行对齐，点击即执行该请求（IDEA 式）
-- **编辑器状态行**：语言 chip · Ln/Col（随光标）· UTF-8 · 内容大小 · **格式化**
-  （默认 `Ctrl+Alt+L`，可改键；有选区格式化选区，否则格式化整篇。JSON/JS/TS/HTML/CSS
-  走 Monaco 官方语言服务，XML 走 `xml-formatter`，Markdown 走 Prettier；
-  `.http` 另有结构规范化规则，见下方「格式化」）
-- **响应页签**：Response / Headers / Cookies / Logs（Cookies 解析响应
-  `Set-Cookie`，属性灰字附注；Logs 为拦截器 `console.*` 输出，按内容类型渲染：
-  JSON/NDJSON 格式化高亮、XML/HTML 高亮、表单编码拆键值、base64 data URI 图片预览，
-  混合文本提取尾部 JSON/XML，每条可切「格式化/原文」并复制原始输出），读出卡常驻
-  各页签；空态带线性文档图形
-- **Exchange 合并窗口（Request/Response 同屏）**：上半区展示本次**实际发出**
-  的请求——变量替换与 `onRequest` 拦截之后的最终形态（方法色读出卡 +
-  环境/标志位 + 请求头 + JSON 美化的 body），下半区展示响应读出卡与
-  Response/Headers/Cookies/Logs 页签；两区各有一个整行可点的折叠区头
-  （▸/▾，折叠仅会话内生效，手风琴式——任一时刻至少展开一区），中间分隔条可拖动调高（双击复位），
-  `Alt+3` 切换整个窗口
-- **请求记录栏（Exchange 窗口左侧）**：执行过的接口按**文件分组**持久记录（同文件内
-  方法+URL 唯一，重跑刷新不重复；上限 200 条），行悬停 × 可删（只删记录、不碰
-  `.http` 文件）；Request/Response 两面板**只跟随该面板的选中项**——切换
-  文件、点请求列表行不再改变它们；与 Exchange 同窗停靠下左，中间竖向分隔条可
-  拖动调宽（双击复位、宽度随 `httpc.layout` 持久化），记录存
-  `%APPDATA%\com.httpc.app\history.json`（tmp+rename 原子写，损坏时静默
-  回空）
-- **底部状态栏**：Ready / Running… / Error · Environment（与工具行同一状态
-  双向同步，下拉向上弹） · Proxy（manual 显示 `host:port`，system 经
-  `effective_proxy` 命令读真实系统代理地址，点击打开设置） ·
-  Online / Offline（`navigator.onLine`） · 设置齿轮
-- **图标体系**：全应用统一 Tabler 线性图标（工作区头、树文件夹/文件、标签关闭、
-  工具窗口停靠条、响应页签、状态栏、设置页），仅保留必要的文字徽标（GET/POST 方法、
-  http/json 芯片、脏点）
-- **IDEA 式工具窗口（6 贴靠区）**：左上/左下、右上/右下、下左/下右六个停靠区，
-  同一区同时只显示一个窗口；三条边各有图标停靠条，图标按所属区分两端分组、
-  随停靠位置摆位（点击显示/隐藏，`Alt+1/2/3/4` 切换工作区/请求/Exchange/通知）；
-  **通知面板**只记录失败与警告（成功执行不入列），带未读徽标；错误/警告同时在
-  右下角弹浮动横幅（最多 3 条、向上堆叠，警告 5s 自动关闭、错误需手动关闭，
-  多余的排队补位），面板条目可展开查看完整多行详情；
-  拖窗口头或按住图标拖动均可换区（拖拽时六块投放区整块高亮、松手即落、
-  Esc 取消），或 ⋮ 菜单「移动到 左上…下右/隐藏」；边内上下（或左右）两区
-  之间有分隔线可拖调，Exchange 窗口内部的历史/详情也是可拖的左右分栏；悬停亮强调色、双击复位；编辑器恒居中、状态栏恒定；
-  布局存 localStorage（`httpc.layout`，启动时自动迁移旧 `httpc.split*` 并删除旧键）
-- **Ctrl+点击跳转**：`{{变量}}` 悬停显示下划线，Ctrl+Click 跳到定义——
-  优先同文件 `> name =` 提取规则，其次环境文件中的键（含 private/expose-to
-  与目录优先级），最后 `.httpc-session.json`；`>> 保存路径` 与 `< body 文件
-  引用` 跳到被引用的文件（路径支持 `{{}}` 代入，文件不存在则无动作）；
-  `$` 动态变量无定义、不生成链接
-- **编辑器**：Monaco（VS Code 同款内核）+ `.http` 专用 Monarch 语法
-- **语法检查**：解析错误 → 红色波浪线；未定义变量 / 非法动态变量 → 黄色警告
-  （后端 `analyze` 模块，与 CLI/LSP 共享）；`$` 前缀解析失败提示
-  `unsupported dynamic variable`（区别于普通变量的 `undefined variable`）
-- **语法提示**：按上下文补全——请求行补方法、header 区补常用 header、
-  `{{` 内补环境/会话/动态/faker 变量、`> name = ` 后补提取源；
-  **前缀匹配默认忽略大小写**（设置页「编辑器」可关闭）
-- **设置页**（工作区头部 ⚙）：**Premium Dark** 布局——标题栏 + 152px 线性图标导航
-  （Tabler）+ 面板（mono 眉标/主标题/一句话目的/分组卡片）+ 固定底部操作栏，
-  对话框独立色板 `--st-*`（强调色跟随当前皮肤）；持久化于 Tauri
-  `app_config_dir()/settings.toml`（TOML + serde，缺失/损坏字段自动回默认）——
-  - 通用：请求超时秒数、自动保存延迟、**目录拦截器开关 + 脚本缓存清除**
-  - 外观：**三款皮肤**（控制台 / 机架 / 精密 IDE，点选即存即生效）、等宽字体、字号
-    （实时生效）；皮肤为独立模块 `src/skins/`（一皮肤一 CSS 文件 + 注册表，
-    `App.css` 零皮肤分支、只消费 token），全应用换肤（`html[data-skin]` +
-    Mantine 主题随动），加新皮肤 = 加一个文件 + 一条注册
-  - 编辑器：补全忽略大小写、自动换行
-  - 代理：**不代理 / 自动（系统）/ 手动（HTTP、SOCKS5，含账号密码）** 三态；
-    系统代理 Windows 读 `Internet Settings` 注册表、其他平台回落环境变量；
-    **连接测试**：输入地址（默认空）→ 点「测试连接」→ 仪表卡显示状态色顶条、
-    **荧光延迟大数**与错误分类（失败给 timeout/dns/tls…），地址持久化并下次回显
-  - 安全：**信任所有证书（跳过 TLS 校验）**，默认关、带安全警告（对应 CLI `--insecure`）
-  - 工作区：扫描忽略目录列表（保存后立即重扫）
-  - 快捷键：运行当前请求 / 运行全部（默认 Ctrl+Enter / Ctrl+Alt+Enter，可改键）、
-    触发代码提示（默认 Alt+/，可改键）、格式化（默认 Ctrl+Alt+L，可改键）
-- **错误可读**：请求失败在右下角弹错误横幅并记入通知面板，面板条目可展开查看
-  **完整原因链**（如 `request failed: … : invalid peer certificate: NotValidForName`），
-  不再只有 `error sending request for url`
-- 编辑器内容**未落盘也可直接执行**（后端按 buffer 解析，路径仅用于定位环境/文件引用）
-- 工作区头部 ↥ 可直接打开工作区外的文件（`.http` 与常见代码/文档类型）
+- **Workspace**: mount multiple directories on the left (Zed-style tree) showing `.http` / `.rest` files, environment JSON, directory interceptors `*.interceptor.js|ts`, and common code/document files (js/ts/html/css/xml/md/json etc., formattable); scan settings such as ignored directories live in the **GUI Settings page** (stored in `settings.toml`; zero hardcoding in the backend)
+- **Tabs**: IDEA-style tab strip above the editor — click to switch, × to close (closing an unsaved tab prompts Save / Discard / Cancel; Save saves and closes), middle-click closes; each tab has its own buffer/undo history, so switching is free; mounted folders and open tabs persist across restarts
+- **New file**: always from the **workspace side** — hover a folder row to reveal ＋ → IDEA-style "New File" popup (name field on top, kind list below: request / interceptor; Enter creates, Esc or clicking outside cancels) → created in that folder and opened; type names without an extension, it is appended on create, and a `/` creates subdirectories; the backend uses `create_new` and errors if the file already exists
+- **New environment file**: the **Run with: environment dropdown** at the end of the editor toolbar (below the tabs) has "＋ New environment file…" → no prompt; creates the default `http-client.env.json` in the current `.http` file's directory and opens it (opens the existing file if present), then refreshes every tab's environment list
+- **Editor toolbar** (replaces the old top header): `Run with:` environment selector (with icon) + orange **Run split button** — Run executes the request at the cursor, ▾ lists every request in the file plus Run all; follows the active tab; **single requests can also run from the gutter ▶** next to the line number; env file tabs disable running
+- **Auto-save**: writes to disk about 0.8s after typing stops (modern-editor style); the tab dirty marker only shows during the debounce window; `Ctrl+S` saves immediately; a save failure shows a bottom-right error banner and records it in the Notifications panel; closing a tab with unsaved edits prompts Save / Discard / Cancel
+- **Multiple files**: click files in the tree to switch/open; environment files use Monaco's official JSON language (validation + completion), and saving refreshes the environment names in `.http` tabs
+- **Request list**: the left rail below the tree lists the current file's requests (method color bar + name + URL); env tabs show an explanatory message
+- **Gutter execution**: the amber ▶ in the editor gutter aligns with request lines; click to run that request (IDEA-style)
+- **Editor status line**: language chip · Ln/Col (follows the cursor) · UTF-8 · content size · **Format** (default `Ctrl+Alt+L`, customizable; formats the selection when present, otherwise the whole file. JSON/JS/TS/HTML/CSS use Monaco's official language services, XML uses `xml-formatter`, Markdown uses Prettier; `.http` has its own structural rules, see "Formatting" below)
+- **Response tabs**: Response / Headers / Cookies / Logs (Cookies parses response `Set-Cookie` and annotates attributes in grey; Logs are interceptor `console.*` output rendered by content type: pretty/highlighted JSON/NDJSON, highlighted XML/HTML, form-encoded key/value rows, base64 data-URI image previews, trailing JSON/XML extracted from mixed text, and a per-entry Format/Raw toggle plus copy of the raw output); the readout card stays visible on every tab; empty states include a line-art document graphic
+- **Exchange merged window (Request/Response on one screen)**: the top half shows the request that was **actually sent** — the final form after variable substitution and `onRequest` interceptors (method-colored readout card + environment/flags + request headers + JSON-pretty body); the bottom half shows the response readout card and the Response/Headers/Cookies/Logs tabs; both halves have a full-width clickable section header (▸/▾, collapse is session-only, accordion-style — at least one section is always expanded), and the divider can be dragged taller (double-click to reset); `Alt+3` toggles the whole window
+- **Request history rail (left of the Exchange window)**: executed endpoints are persisted and grouped **by file** (method+URL unique within a file; re-runs refresh instead of duplicating; capped at 200), hovering a row reveals × to delete it (deletes only the record, never the `.http` file); the Request/Response panels **follow only that panel's selection** — switching files or clicking the request list no longer changes them; docked bottom-left with the Exchange window, with a draggable vertical divider (double-click resets, width persists in `httpc.layout`); records live in `%APPDATA%\com.httpc.app\history.json` (atomic tmp+rename write; silently empty on corruption)
+- **Bottom status bar**: Ready / Running… / Error · Environment (two-way synced with the toolbar; dropdown opens upward) · Proxy (manual shows `host:port`; system reads the real system proxy through the `effective_proxy` command; click opens Settings) · Online / Offline (`navigator.onLine`) · Settings gear
+- **Icon system**: Tabler line icons throughout (workspace header, tree folders/files, tab close, tool-window stripes, response tabs, status bar, settings pages); text badges are used only where necessary (GET/POST methods, http/json chips, dirty dots)
+- **IDEA-style tool windows (6 dock zones)**: top-left/bottom-left, top-right/bottom-right, bottom-left/bottom-right; only one window is shown per zone at a time; each edge has an icon stripe grouped by the two zones and positioned by dock location (click to show/hide, `Alt+1/2/3/4` toggles Workspace/Requests/Exchange/Notifications); **the Notifications panel records only failures and warnings** (successful runs are not listed) and carries an unread badge; errors/warnings also pop floating banners bottom-right (at most 3, stacked upward; warnings auto-close after 5s, errors require manual close, queued entries fill freed slots) and panel rows expand to show full multi-line details; drag a window header or press-drag a stripe icon to re-dock (all six drop zones highlight while dragging, release to drop, Esc cancels), or use the ⋮ menu's "Move to top-left … bottom-right / Hide"; dividers between the two zones on an edge are draggable, as are the history/details columns inside the Exchange window; hover highlights the accent, double-click resets; the editor always stays centered and the status bar fixed; layout is stored in localStorage (`httpc.layout`; old `httpc.split*` keys are migrated and removed on startup)
+- **Ctrl+Click navigation**: hovering `{{variable}}` underlines it; Ctrl+Click jumps to its definition — first a same-file `> name =` extraction rule, then an environment-file key (including private/expose-to and directory precedence), then `.httpc-session.json`; `>> save path` and `< body file references` jump to the referenced file (paths support `{{}}` substitution; missing files do nothing); `$` dynamic variables have no definition and get no link
+- **Editor**: Monaco (the same engine as VS Code) + a dedicated `.http` Monarch grammar
+- **Diagnostics**: parse errors → red squiggles; undefined variables / invalid dynamic variables → yellow warnings (backend `analyze` module shared with CLI/LSP); a failed `$` prefix reports `unsupported dynamic variable` (distinct from the ordinary-variable `undefined variable`)
+- **Completions**: context-aware — methods on the request line, common headers in the header block, environment/session/dynamic/faker variables inside `{{`, extraction sources after `> name = `; **prefix matching ignores case by default** (can be disabled in Settings → Editor)
+- **Settings page** (workspace header ⚙): **Premium Dark** layout — title bar + 152px line-icon navigation (Tabler) + panel (mono eyebrow / title / one-line purpose / group cards) + fixed footer action bar; the dialog uses its own `--st-*` palette (accent follows the active skin); persisted in Tauri's `app_config_dir()/settings.toml` (TOML + serde; missing/corrupt fields fall back to defaults) —
+  - General: request timeout seconds, auto-save delay, **directory interceptor toggle + script-cache clearing**
+  - Language: **Auto (system) / English / 简体中文**; applies after Save; future languages are translated from the English standard
+  - Appearance: **three skins** (Console / Rack / Precision IDE; click to apply and save immediately), monospace font, font size (live); skins are a separate module `src/skins/` (one CSS file per skin + a registry; `App.css` has zero skin branches and only consumes tokens), themed app-wide (`html[data-skin]` + Mantine theme follows), so adding a skin = one file + one registry entry
+  - Editor: completion ignores case, word wrap
+  - Proxy: three modes — **no proxy / automatic (system) / manual (HTTP, SOCKS5, with optional credentials)**; the system proxy reads the `Internet Settings` registry on Windows and falls back to environment variables elsewhere; **connection test**: enter an address (empty by default) → click "Test connection" → an instrument card shows a status-colored top strip, a **glowing latency number**, and an error classification (timeout/dns/tls… on failure); the address is persisted and echoed next time
+  - Security: **trust all certificates (skip TLS validation)**, off by default, with a security warning (maps to CLI `--insecure`)
+  - Workspace: scan-ignored directory list (saving triggers an immediate rescan)
+  - Shortcuts: run current request / run all (default Ctrl+Enter / Ctrl+Alt+Enter, customizable), trigger completion (default Alt+/, customizable), format (default Ctrl+Alt+L, customizable)
+- **Readable errors**: request failures show a bottom-right error banner and record a Notifications entry; expanding the row reveals the **full cause chain** (e.g. `request failed: … : invalid peer certificate: NotValidForName`), not just `error sending request for url`
+- Editor contents can be **executed without hitting disk** (the backend parses the buffer; the path is only used to locate environments/file references)
+- The workspace header ↥ can open files outside the workspace (`.http` and common code/document types)
 
-## `.http` 格式支持
+## `.http` format support
 
 ```text
-### 请求名
-# @no-redirect                ← 请求指令（还有 @no-cookie-jar、@no-auto-encoding）
-// 也支持 // 注释
-POST {{host}}/api/thing       ← 请求行尾部可写 HTTP/2（自动剥离）
+### Request name
+# @no-redirect                ← request directive (also @no-cookie-jar, @no-auto-encoding)
+// // comments are also supported
+POST {{host}}/api/thing       ← the request line may end with HTTP/2 (stripped automatically)
 Content-Type: application/json
 
 {
-  "id": "{{$random.uuid}}"    ← 动态变量
+  "id": "{{$random.uuid}}"    ← dynamic variable
 }
-> token = json.data.token     ← 响应提取（请求链）
+> token = json.data.token     ← response extraction (request chaining)
 
-### 下一个请求
+### Next request
 GET {{host}}/api/me
 Authorization: Bearer {{token}}
->> {{$historyFolder}}/me.json ← 响应保存（>> 不覆盖，>>! 覆盖）
+>> {{$historyFolder}}/me.json ← response saving (>> does not overwrite; >>! does)
 ```
 
-- `###` 分隔多个请求，其后的文本为请求名（`--name` 选择，支持中文）
-- 请求行 `METHOD URL`，省略方法时默认 `GET`；尾部 `HTTP/1.1`/`HTTP/2`/`HTTP/3` 自动剥离
-- 空行前为 header（按第一个 `:` 分割，值中冒号保留），空行后为 body
-- 注释：`#` 与 `//` 均可，出现在请求行/header 区及 body 起始处；body 首行内容确定后不再剥离
-- `< ./file.json` body 文件引用：路径相对 `.http` 文件；整个 body 只有一行 `< file` 时替换全部内容，否则按行替换（multipart 场景）。仅支持 UTF-8 文本文件
-- GUI 每次运行自动把响应体保存为 `.http` 同级的 `YYYY-MM-DDTHHMMSS.<状态码>.<扩展名>`（本地时间，扩展名按 Content-Type 推断：json/html/xml/txt），并在对应请求块内插入 `<> 文件名` 引用行（最新在上）；`<>` 是纯响应引用，不触发保存（CLI 不自动保存，`>>` 仍是其唯一保存通道）
-- `x-www-form-urlencoded` body 按 IDEA 方式自动格式化：`key = value` 分段、去空格、百分号编码（**写原始可读文本，不要预先编码**）
-- 不支持（明确报错，不会静默发错请求）：`> {% … %}` JS 响应处理脚本——同文件的
-  响应处理请改用下方「目录拦截器」的 `onResponse` 钩子
+- `###` separates requests; the text after it is the request name (select it with `--name`; non-ASCII names are supported)
+- Request line `METHOD URL`; the method defaults to `GET` when omitted; a trailing `HTTP/1.1`/`HTTP/2`/`HTTP/3` is stripped automatically
+- Headers occupy the lines before the first blank line (split on the first `:`, colons in values are preserved); the body starts after it
+- Comments: both `#` and `//` work, on the request line, in the header block and at the start of the body; after the body's first content line they are no longer stripped
+- `< ./file.json` body file references: paths are relative to the `.http` file; when the whole body is a single `< file` line it replaces the entire content, otherwise it replaces line by line (multipart scenarios). UTF-8 text files only
+- The GUI automatically saves every response body next to the `.http` file as `YYYY-MM-DDTHHMMSS.<status>.<ext>` (local time; extension inferred from Content-Type: json/html/xml/txt) and inserts a `<> filename` reference line into the request block (newest first); `<>` is a pure response reference and does not trigger saving (the CLI never auto-saves; `>>` remains its only save channel)
+- `x-www-form-urlencoded` bodies are auto-formatted IDEA-style: `key = value` segments, trimmed, percent-encoded (**write raw readable text; do not pre-encode**)
+- Not supported (explicit error instead of silently sending the wrong request): `> {% … %}` JS response-handler scripts — use the directory interceptor `onResponse` hook below instead
 
-### 格式化
+### Formatting
 
-触发：状态栏「格式化」或 `Ctrl+Alt+L`（设置 → 快捷键可改键）。
+Trigger: the status-bar "Format" button or `Ctrl+Alt+L` (rebindable in Settings → Shortcuts).
 
-- **选区规则**：有选区时，选区完全落在一个 body 内 → 只格式化该 body；否则扩展到与选区相交的完整请求块（最小完整单元）。无选区 → 格式化整篇。
-- **`.http` 结构规则**（整篇或块级选区）：
-  - 请求行紧邻 `###`/块首注释，headers 紧邻请求行，不插入空行；
-  - headers 规范为 `Name: Value`（冒号后恰好 1 个空格，空值为 `Name:`），所有结构行修剪行尾空白；
-  - headers 与 body 之间恰好 1 个空行；
-  - 请求之间至少 1 个空行，已有的多个空行保留；
-  - `###` 后不留空行；文件首尾空行清理，末尾恰好 1 个换行；
-  - 同一请求块内被空行隔开的 `<>` 行合并为一组，上下各 1 个空行；格式化覆盖到的 `<>` 组自动折叠；
-  - 请求行/header 文本/注释/指令不重排、不改写；缩进的 `###` 属于 body，不提升为分隔符。
-- **`.http` body**：JSON 缩进 2 空格；form 按 `key = value` 逐行（发送端负责百分号编码，格式化不编码）；XML 走 `xml-formatter`（2 空格缩进、尊重 `xml:space`）；含 `< file` 引用的 body 跳过；HTML body 暂不支持。
-- **其他文件**：JSON/JS/TS/HTML/CSS 用 Monaco 官方语言服务；XML 用 `xml-formatter`；Markdown 用 Prettier（`proseWrap: preserve`，不重排中文）；其他类型明确提示暂不支持。
-- 部分 body 无法格式化时保留原文并弹警告通知；整体不可格式化时弹错误通知。多选区只处理主选区（Monaco 内置语言会处理全部选区）。
+- **Selection rules**: with a selection fully inside one body → format just that body; otherwise expand to the complete request blocks intersecting the selection (the smallest complete unit). No selection → format the whole file.
+- **`.http` structural rules** (whole file or block-level selection):
+  - the request line sits directly after `###`/the block's leading comments; headers sit directly after the request line; no blank lines are inserted;
+  - headers normalize to `Name: Value` (exactly one space after the colon; empty values become `Name:`); all structural lines are right-trimmed;
+  - exactly one blank line between headers and body;
+  - at least one blank line between requests; existing multiple blank lines are preserved;
+  - no blank line after `###`; leading/trailing blank lines are trimmed and the file ends with exactly one newline;
+  - `<>` lines separated by blank lines inside the same request block are merged into one group with one blank line above and below; groups covered by formatting are auto-folded;
+  - request-line/header text/comments/directives are never reordered or rewritten; indented `###` belongs to the body and is not promoted to a separator.
+- **`.http` bodies**: JSON indented with 2 spaces; form as one `key = value` per line (the sender does the percent-encoding; formatting never encodes); XML through `xml-formatter` (2-space indent, respects `xml:space`); bodies containing `< file` references are skipped; HTML bodies are not supported yet.
+- **Other files**: JSON/JS/TS/HTML/CSS use Monaco's official language services; XML uses `xml-formatter`; Markdown uses Prettier (`proseWrap: preserve`, no Chinese reflow); other types report that formatting is not supported.
+- When part of a body cannot be formatted, the original is kept and a warning notification appears; when nothing can be formatted, an error notification appears. Multiple selections only process the primary selection (Monaco's built-in languages handle all selections).
 
-### 动态变量
+### Dynamic variables
 
-语义对齐 IntelliJ 官方文档（`$timestamp` 为**秒**级 UNIX 时间戳，已用官方 CLI 行为验证）：
+Semantics follow IntelliJ's official docs (`$timestamp` is a **seconds**-precision UNIX timestamp, verified against the official CLI):
 
-| 变量 | 含义 |
+| Variable | Meaning |
 |------|------|
 | `$uuid` / `$random.uuid` | UUID v4 |
-| `$timestamp` | UNIX 时间戳（秒） |
-| `$isoTimestamp` | ISO-8601 UTC（毫秒精度） |
-| `$randomInt` | `[0, 1000)` 整数 |
-| `$random.integer(from, to)` | `[from, to)` 整数，缺省 `[0, 1000)` |
-| `$random.float(from, to)` | `[from, to)` 浮点，缺省 `[0, 1000)` |
-| `$random.alphabetic(n)` / `$random.alphanumeric(n)` / `$random.hexadecimal(n)` | 指定长度随机串 |
-| `$random.email` | 随机邮箱地址 |
-| `$historyFolder` | 响应历史目录（`.http` 同级的 `.httpc-history/`），主要用于 `>>` 路径 |
+| `$timestamp` | UNIX timestamp (seconds) |
+| `$isoTimestamp` | ISO-8601 UTC (millisecond precision) |
+| `$randomInt` | Integer in `[0, 1000)` |
+| `$random.integer(from, to)` | Integer in `[from, to)`, defaults to `[0, 1000)` |
+| `$random.float(from, to)` | Float in `[from, to)`, defaults to `[0, 1000)` |
+| `$random.alphabetic(n)` / `$random.alphanumeric(n)` / `$random.hexadecimal(n)` | Random string of the given length |
+| `$random.email` | Random email address |
+| `$historyFolder` | Response history directory (`.httpc-history/` next to the `.http` file), mainly for `>>` paths |
 
-环境/CLI 中定义的同名变量优先（可覆盖动态变量）。
+Variables defined in environments/CLI take precedence (they can override dynamic variables).
 
-#### Faker 随机数据变量
+#### Faker random-data variables
 
-对齐 IDEA 文档「More dynamic variables」：支持 Java faker 库**无参方法**的
-点路径写法，如 `{{$random.name.lastName}}`。由 [`fake`] crate 生成，补全与
-执行共用同一张表（`httpc-core/src/faker.rs`），常用类覆盖：
+Matches IDEA's "More dynamic variables" docs: dot paths of **no-argument methods** from the Java faker library are supported, e.g. `{{$random.name.lastName}}`. Values come from the [`fake`] crate; completions and execution share the same table (`httpc-core/src/faker.rs`). Common classes covered:
 
-- `name` — `firstName` / `lastName` / `fullName` / `nameWithMiddle` /
-  `prefix` / `suffix` / `username`
-- `internet` — `emailAddress` / `safeEmailAddress` / `freeEmail` /
-  `userName` / `domainName` / `domainWord` / `domainSuffix` /
-  `ipAddress` / `ipV4Address` / `ipV6Address` / `macAddress` /
-  `userAgent` / `userAgentAny` / `image`
-- `address` — `city` / `cityPrefix` / `citySuffix` / `streetName` /
-  `streetSuffix` / `streetAddress` / `buildingNumber` /
-  `secondaryAddress` / `zipCode` / `country` / `countryCode` / `state` /
-  `stateAbbr` / `timeZone` / `latitude` / `longitude`
+- `name` — `firstName` / `lastName` / `fullName` / `nameWithMiddle` / `prefix` / `suffix` / `username`
+- `internet` — `emailAddress` / `safeEmailAddress` / `freeEmail` / `userName` / `domainName` / `domainWord` / `domainSuffix` / `ipAddress` / `ipV4Address` / `ipV6Address` / `macAddress` / `userAgent` / `userAgentAny` / `image`
+- `address` — `city` / `cityPrefix` / `citySuffix` / `streetName` / `streetSuffix` / `streetAddress` / `buildingNumber` / `secondaryAddress` / `zipCode` / `country` / `countryCode` / `state` / `stateAbbr` / `timeZone` / `latitude` / `longitude`
 - `lorem` — `word` / `sentence` / `paragraph`
 - `company` — `name` / `suffix` / `catchPhrase` / `bs`
 - `phoneNumber` — `phoneNumber` / `cellPhone`
-- 其余：`bool.bool`、`color.name` / `color.hex` / `color.rgb`、
-  `number.randomDigit`、`job.title` / `job.seniority` / `job.field` /
-  `job.position`、`$random.email`
+- Others: `bool.bool`, `color.name` / `color.hex` / `color.rgb`, `number.randomDigit`, `job.title` / `job.seniority` / `job.field` / `job.position`, `$random.email`
 
-未覆盖的类（beer、shakespeare、superhero、team、university、
-`$random.locale.*` 等）明确提示 `unsupported dynamic variable`，不会静默
-发错请求；`{{…}}` 内输入时补全同样忽略大小写。
+Uncovered classes (beer, shakespeare, superhero, team, university, `$random.locale.*`, etc.) explicitly report `unsupported dynamic variable` instead of silently sending a wrong request; completions inside `{{…}}` are also case-insensitive.
 
 [`fake`]: https://crates.io/crates/fake
 
-## 目录拦截器 `*.interceptor.js|ts`
+## Directory interceptors `*.interceptor.js|ts`
 
-在 `.http` **同一目录**放入任意数量的 `auth.interceptor.js`、`trace.interceptor.ts` …，
-该目录下所有 `.http` 的每次执行都会先经过它们（仅同目录，不向上查找）。
-设置页「通用 → 拦截器」可全局停用（停用后脚本连解析都不发生）；CLI 对应 `--no-interceptor`。
+Place any number of `auth.interceptor.js`, `trace.interceptor.ts` … files in the **same directory** as a `.http` file; every execution of every `.http` file in that directory passes through them first (same directory only, no upward search). Settings → General → Interceptors can disable them globally (when off, the scripts are not even parsed); the CLI equivalent is `--no-interceptor`.
 
-新建文件自带模板（工作区 ＋ → 类型选「拦截器」），钩子与导入示例开箱可用：
+New files include a template (workspace ＋ → kind "Interceptor") with hooks and import examples ready to use:
 
 ```js
-export function order() { return 10; }                // 可选：执行顺序（升序，缺省 0，平局按文件名）
+export function order() { return 10; }                // optional: execution order (ascending, default 0, ties by filename)
 
-export async function onRequest(request) {            // 可选：发送前（{{}} 变量替换之后）
+export async function onRequest(request) {            // optional: before sending (after {{}} substitution)
   request.headers.Authorization = "Bearer " + token;
-  // return { ...request, method: "POST" };           // 也可返回替换对象
+  // return { ...request, method: "POST" };           // may also return a replacement object
 }
 
-export async function onResponse(response, request) { // 可选：收到响应后（先于 >> 保存与 > 提取）
-  if (response.status === 401) throw new Error("未授权");
-  // 或：检测未登录 → 重新登录 → 重发本请求，用重试响应替换本次响应：
-  // if (response.status === 401 && response.body.includes("未登录")) {
+export async function onResponse(response, request) { // optional: after the response (before >> saving and > extraction)
+  if (response.status === 401) throw new Error("unauthorized");
+  // Or: detect a missing session → log in → resend, replacing this response with the retry response:
+  // if (response.status === 401 && response.body.includes("not logged in")) {
   //   const login = await runRequest("auth.http", "login");
   //   request.headers.Authorization = "Bearer " + JSON.parse(login.body).token;
-  //   return await resendRequest(request); // 重试响应即最终响应（不会再次进入 onResponse）
+  //   return await resendRequest(request); // the retry response becomes the final response (does not re-enter onResponse)
   // }
 }
 ```
 
-- **对象形状**：请求 `{ name, method, url, headers, body }`；响应
-  `{ status, reason, url, headers, body, elapsedMs }`（`elapsedMs` 只读）；
-  `headers` 为普通对象（重复名以 `, ` 连接，`set-cookie` 以换行连接、转回时按对拆开）；
-  `body` 为字符串——钩子未改动时保留原始字节，改写非 UTF-8 响应会按文本重编码（已知限制）
-- **改写语义**：原地修改入参，或返回普通对象（仅 `name/method/url/headers/body`
-  参与替换，其余字段保留）；返回其他值则使用修改后的入参；字段类型非法
-  （如 `method: 42`）阻断报错，不静默强转
-- **导入（Deno 风格）**：`./helper.ts` / `../lib/x.js`（本地，自动剥离类型——
-  只去掉类型、**不做类型检查**，`enum`/命名空间等不可擦除语法会明确报错）、
-  `https://…`（在线 JS，磁盘缓存）、`npm:包名`（经 esm.sh CDN 解析，需为纯 ESM 包）；
-  裸包名不支持（明确报错并提示三种写法）；钩子内可用全局
-  `await fetch(url, { method, headers, body })`（超时/代理/TLS 跟随本次运行设置）
-- **脚本执行指定请求**：钩子内可用全局 `await runRequest(file, nameOrIndex?)`
-  执行**另一个 `.http` 文件中的指定请求**并拿到响应（形状与 `onResponse` 入参一致：
-  `{ status, reason, url, headers, body, elapsedMs }`）。`file` 为绝对路径或相对当前
-  `.http` 所在目录的路径；第二参数为 `### 名称` 或 0 基索引（省略取文件第一个请求）。
-  目标文件**从磁盘读取**（编辑器里未保存的改动不可见）；目标文件的拦截器、`>>` 保存与
-  `>` 提取**均不执行**（天然无递归、无副作用），`{{变量}}` 用当前运行的上下文解析
-  （`run_all` 中前序请求提取的值可见）；超时/代理/TLS 同样跟随本次运行设置
-- **重发任意请求**：钩子内可用全局 `await resendRequest(request)` 直接发送脚本构造的
-  请求对象（`{ method, url, headers?, body?, name? }`，`method`/`url` 必填）并拿到响应
-  （形状与 `onResponse` 入参一致）。不做 `{{变量}}` 替换（钩子入参已替换完毕）；不经过
-  任何拦截器、无 `>>` 保存与 `>` 提取；重试响应**不会**再次进入 `onResponse`（循环上限
-  由脚本自理）。典型用法：`onResponse` 检测 401/未登录 → `runRequest` 登录 → 回填
-  `Authorization` → `return await resendRequest(request)`，`>>` 保存与 `>` 提取拿到的都是
-  重试后的响应。注意：整体替换后 `elapsedMs` 仍为原响应值；不携带 `@no-redirect` 等指令
-  （始终按全局重定向设置）；非 UTF-8 响应体按文本重编码（同钩子改写限制）
-- **缓存**：在线模块与 TS 转译结果落磁盘缓存（`app_cache_dir/httpc-script-cache`），
-  **每天首次运行自动清一次**；设置页「清除缓存」按钮随时手动清
-- **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 右下角
-  错误横幅与通知面板、CLI stderr 显示 `interceptor <文件> failed:` + 错误消息 + JS 堆栈
-  （`.ts` 报原始行号），绝不静默忽略
-- **安全提示**：拦截器是**受信任的本地代码**——可发起网络请求（`fetch`、在线导入），
-  只挂载并运行你信任的目录
+- **Object shapes**: request `{ name, method, url, headers, body }`; response `{ status, reason, url, headers, body, elapsedMs }` (`elapsedMs` is read-only); `headers` is a plain object (duplicate names joined with `, `, `set-cookie` joined with newlines and split back into pairs); `body` is a string — unchanged hooks keep the original bytes, while rewriting a non-UTF-8 response re-encodes it as text (known limitation)
+- **Rewrite semantics**: mutate the argument in place, or return a plain object (only `name/method/url/headers/body` participate in replacement; other fields are preserved); any other return value uses the mutated argument; invalid field types (e.g. `method: 42`) fail loudly instead of silently coercing
+- **Imports (Deno-style)**: `./helper.ts` / `../lib/x.js` (local, types stripped automatically — types are only removed, **not checked**; non-erasable syntax such as `enum`/namespaces fails loudly), `https://…` (online JS, disk-cached), `npm:package` (resolved through the esm.sh CDN; must be a pure ESM package); bare package names are not supported (explicit error listing the three forms); hooks can use the global `await fetch(url, { method, headers, body })` (timeout/proxy/TLS follow the current run's settings)
+- **Run a specific request from a script**: hooks can use the global `await runRequest(file, nameOrIndex?)` to execute a request in **another `.http` file** and get its response (same shape as the `onResponse` argument: `{ status, reason, url, headers, body, elapsedMs }`). `file` is an absolute path or a path relative to the current `.http` file's directory; the second argument is a `###` name or a 0-based index (omitted = the file's first request). The target file is **read from disk** (unsaved editor changes are invisible); the target file's interceptors, `>>` saving and `>` extraction **do not run** (naturally no recursion or side effects); `{{variables}}` resolve with the current run's context (values extracted by earlier requests in `run_all` are visible); timeout/proxy/TLS also follow the current run's settings
+- **Resend any request**: hooks can use the global `await resendRequest(request)` to send a script-built request object directly (`{ method, url, headers?, body?, name? }`, `method`/`url` required) and get the response (same shape as the `onResponse` argument). It does no `{{variable}}` substitution (the hook argument is already substituted); it bypasses all interceptors and does no `>>` saving or `>` extraction; the retry response **does not** re-enter `onResponse` (the script owns any loop limit). Typical use: `onResponse` detects 401/not-logged-in → `runRequest` logs in → set `Authorization` → `return await resendRequest(request)`, and both `>>` saving and `>` extraction see the retried response. Note: after a full replacement `elapsedMs` is still the original response's value; directives such as `@no-redirect` are not carried (the global redirect setting always applies); non-UTF-8 response bodies are re-encoded as text (same limitation as hook rewrites)
+- **Cache**: online modules and TS transpilation results go to a disk cache (`app_cache_dir/httpc-script-cache`), **cleared automatically on the first run each day**; the Settings page's "Clear cache" button clears it manually
+- **Error semantics**: script exceptions or timeouts (hook 5s / load 10s) **abort this request** — the GUI bottom-right error banner and Notifications panel, and CLI stderr, show `interceptor <file> failed:` + the error message + the JS stack (original line numbers for `.ts`); failures are never silently ignored
+- **Security note**: interceptors are **trusted local code** — they can make network requests (`fetch`, online imports); only mount and run directories you trust
 
-## 请求链
+## Request chaining
 
-`> name = source` 规则在响应到达后提取变量，供**后续请求**使用：
+`> name = source` rules extract variables after a response arrives, for **subsequent requests**:
 
 ```text
-### 登录
+### Login
 POST {{host}}/login
 Content-Type: application/json
 
 {"user": "me"}
-> token = json.data.token      ← 从响应 JSON 提取
+> token = json.data.token      ← extract from the response JSON
 > request-id = header.X-Request-Id
 > raw = body
 
-### 业务请求（使用上一步的 token）
+### Business request (using the token from the previous step)
 GET {{host}}/api/me
 Authorization: Bearer {{token}}
 ```
 
-`source` 三种形式：`json.path.to.value`（支持数组下标 `items.0.id`）、`header.<名称>`、`body`。
+`source` has three forms: `json.path.to.value` (array indexes such as `items.0.id` supported), `header.<name>`, and `body`.
 
-- `httpc run --all`：顺序执行整个文件，提取值立即对后续请求生效
-- 跨进程：提取值写入 `.http` 同级的 `.httpc-session.json`（按环境分组，已 gitignore），下次运行自动可用
-- 变量优先级（低 → 高）：共享环境 → private 环境 → 会话提取值 → CLI `--var`
+- `httpc run --all`: runs the whole file in order; extracted values apply to subsequent requests immediately
+- Cross-process: extracted values are written to `.httpc-session.json` next to the `.http` file (grouped by environment, gitignored) and are available on the next run
+- Variable precedence (low → high): shared environment → private environment → session-extracted values → CLI `--var`
 
-## 环境文件
+## Environment files
 
-与 IDEA 同名兼容，放在 `.http` 文件所在目录或其**任一祖先目录**（向上查找至文件系统根目录，近者优先）：
+Compatible with IDEA's names; place them in the `.http` file's directory or **any ancestor directory** (search upward to the filesystem root, nearest wins):
 
-- `http-client.env.json` — 共享环境，对下方所有 `.http` 可见
-- `http-client.private.env.json` — 私有环境，默认**仅同目录** `.http` 可引用
+- `http-client.env.json` — shared environments, visible to every `.http` below
+- `http-client.private.env.json` — private environments, by default usable **only by `.http` files in the same directory**
 
 ```json
 {
@@ -328,9 +221,9 @@ Authorization: Bearer {{token}}
 }
 ```
 
-### private 隔离与公开
+### Private isolation and exposure
 
-private 文件通过保留键 `expose-to` 显式授权给其他 `.http`（路径相对于 private 文件所在目录，只沿祖先链发现，兄弟目录不会被扫描）：
+A private file grants access to other `.http` files through the reserved key `expose-to` (paths are relative to the private file's directory; discovery follows only the ancestor chain, sibling directories are never scanned):
 
 ```json
 {
@@ -339,30 +232,30 @@ private 文件通过保留键 `expose-to` 显式授权给其他 `.http`（路径
 }
 ```
 
-单个环境自动选用；多个环境必须 `-e/--env` 指定（避免误发）。
+A single environment is selected automatically; multiple environments require `-e/--env` (to avoid sending with the wrong one).
 
 ## CLI
 
 ```text
 httpc list <file>
-httpc run <file> [--name <请求名>] [--index <n>] [--all] [-e <env>]
-                [--var KEY=VALUE]... [--timeout <秒>]
+httpc run <file> [--name <request-name>] [--index <n>] [--all] [-e <env>]
+                [--var KEY=VALUE]... [--timeout <seconds>]
                 [--insecure] [--no-follow] [-v] [--no-interceptor]
 ```
 
-- `--all`：按文件顺序执行全部请求（与 `--name`/`--index` 互斥）
-- `--insecure`：接受自签名证书（内网环境）
-- `--no-follow`：全局不跟随重定向（单请求级用 `# @no-redirect`）
-- `-v`：输出响应头
-- `--no-interceptor`：跳过目录拦截器（默认启用同目录 `*.interceptor.js|ts`）
+- `--all`: run every request in file order (mutually exclusive with `--name`/`--index`)
+- `--insecure`: accept self-signed certificates (internal environments)
+- `--no-follow`: disable redirect following globally (per-request equivalent: `# @no-redirect`)
+- `-v`: print response headers
+- `--no-interceptor`: skip directory interceptors (same-directory `*.interceptor.js|ts` are enabled by default)
 
-## 计划延后
+## Planned / deferred
 
-- multipart/form-data 的 boundary 自动组装（当前按原文发送）
-- `$random.locale.*` 地域化变体、beer/shakespeare/superhero 等其余 faker 类
-- `> {% … %}` 行内脚本本身仍不支持（有意保持：脚本统一走「目录拦截器」——
-  QuickJS 引擎已随该功能落地，行内写法会继续明确报错）
-- 设置页：主题深浅切换（当前皮肤均为深色）、完整命令级改键系统；代理对 PAC 脚本 /
-  GNOME·macOS 桌面代理设置的解析（当前：Windows 注册表 + 环境变量）；
-  机架皮肤的更重拟物细节（螺丝/拨杆等，当前为 token 级质感近似）
-- CLI 读取同一份 `settings.toml`（当前 CLI 仍用 `--insecure`/`--timeout` 与环境变量）
+- automatic multipart/form-data boundary assembly (currently sent verbatim)
+- `$random.locale.*` localized variants and the remaining faker classes (beer/shakespeare/superhero etc.)
+- inline `> {% … %}` scripts (intentionally unsupported: scripts go through Directory Interceptors — the QuickJS engine ships with that feature, and inline syntax continues to fail loudly)
+- Settings: light/dark theme switching (all current skins are dark), a full command-level rebinding system; proxy parsing for PAC scripts / GNOME·macOS desktop proxy settings (currently Windows registry + environment variables); heavier skeuomorphic details for the Rack skin (screws/levers etc.; currently token-level texture approximations)
+- the CLI reading the same `settings.toml` (the CLI still uses `--insecure`/`--timeout` and environment variables)
+- Monaco's built-in UI (context menu, find widget) and the interceptor API hover docs are not localized yet: Monaco NLS must be injected before the editor module loads, and switching languages requires restarting/reloading the editor
+- comments in newly generated interceptor templates do not follow the UI language yet
+- Traditional Chinese (zh-TW/zh-Hant) has no resource yet and falls back to English; it can be added later as an independent language translated from the English standard
