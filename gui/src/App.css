@@ -3337,9 +3337,29 @@ span.out-rule-chevron:hover {
 }
 
 .update-notes-body {
-  white-space: pre-wrap;
   overflow-wrap: anywhere;
   user-select: text;
+  font-size: var(--mantine-font-size-sm);
+  line-height: 1.55;
+}
+
+/* Markdown rendered into the 220px notes viewport: compact rhythm so a
+   typical release note still fits without scrolling far. */
+.update-notes-body :where(p, ul, ol, pre, table, blockquote) {
+  margin-bottom: 8px;
+}
+
+.update-notes-body :where(h1, h2, h3, h4, h5, h6) {
+  margin-top: 12px;
+  margin-bottom: 6px;
+}
+
+.update-notes-body :where(ul, ol) {
+  padding-inline-start: 20px;
+}
+
+.update-notes-body :where(li + li) {
+  margin-top: 2px;
 }
 
 .update-dialog-progress {

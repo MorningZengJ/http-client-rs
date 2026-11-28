@@ -32,19 +32,21 @@ vi.mock("./mock", () => ({
 }));
 vi.mock("./i18n", () => ({
   default: { t: (key: string) => key },
+  DEFAULT_LANGUAGE: "en",
 }));
 
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
 import { check } from "@tauri-apps/plugin-updater";
-import { useUpdates } from "./updates";
+import { resolveUpdateNotes, useUpdates, type UpdateInfo } from "./updates";
 
 interface MockUpdate {
   currentVersion: string;
   version: string;
   date: string;
   body: string;
+  rawJson: Record<string, unknown>;
   download: ReturnType<typeof vi.fn>;
   install: ReturnType<typeof vi.fn>;
   close: ReturnType<typeof vi.fn>;
@@ -56,6 +58,7 @@ function makeUpdate(overrides: Partial<MockUpdate> = {}): MockUpdate {
     version: "0.2.0",
     date: "2026-11-27T00:00:00Z",
     body: "release notes",
+    rawJson: {},
     download: vi.fn(async (onEvent?: (event: unknown) => void) => {
       onEvent?.({ event: "Started", data: { contentLength: 100 } });
       onEvent?.({ event: "Progress", data: { chunkLength: 40 } });
@@ -151,8 +154,35 @@ describe("update store", () => {
       currentVersion: "0.1.0",
       date: "2026-11-27T00:00:00Z",
       body: "release notes",
+      bodyI18n: null,
     });
     expect(update.download).not.toHaveBeenCalled();
+  });
+
+  it("keeps per-language release notes from rawJson", async () => {
+    const update = makeUpdate({
+      body: "English fallback",
+      rawJson: {
+        notes_i18n: { en: "English fallback", "zh-CN": "中文说明" },
+      },
+    });
+    vi.mocked(check).mockResolvedValue(update as never);
+
+    await useUpdates.getState().checkNow();
+    expect(useUpdates.getState().info?.bodyI18n).toEqual({
+      en: "English fallback",
+      "zh-CN": "中文说明",
+    });
+  });
+
+  it("ignores malformed notes_i18n", async () => {
+    const update = makeUpdate({
+      rawJson: { notes_i18n: ["not", "a", "map"] },
+    });
+    vi.mocked(check).mockResolvedValue(update as never);
+
+    await useUpdates.getState().checkNow();
+    expect(useUpdates.getState().info?.bodyI18n).toBeNull();
   });
 
   it("auto-downloads when enabled and stops at downloaded (never installs)", async () => {
@@ -336,5 +366,35 @@ describe("update store", () => {
     await useUpdates.getState().install();
     expect(update.install).toHaveBeenCalledTimes(1);
     expect(relaunch).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe("resolveUpdateNotes", () => {
+  const info = (overrides: Partial<UpdateInfo> = {}): UpdateInfo => ({
+    version: "0.2.0",
+    currentVersion: "0.1.0",
+    date: null,
+    body: "fallback",
+    bodyI18n: null,
+    ...overrides,
+  });
+
+  it("prefers the active language", () => {
+    expect(
+      resolveUpdateNotes(
+        info({ bodyI18n: { en: "English", "zh-CN": "中文" } }),
+        "zh-CN",
+      ),
+    ).toBe("中文");
+  });
+
+  it("falls back to English, then to the plain notes field", () => {
+    expect(
+      resolveUpdateNotes(info({ bodyI18n: { en: "English" } }), "zh-CN"),
+    ).toBe("English");
+    expect(
+      resolveUpdateNotes(info({ bodyI18n: { "zh-CN": "中文" } }), "en"),
+    ).toBe("fallback");
+    expect(resolveUpdateNotes(info(), "zh-CN")).toBe("fallback");
   });
 });

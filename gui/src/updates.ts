@@ -8,7 +8,7 @@ import {
   type Update,
 } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
-import i18n from "./i18n";
+import i18n, { DEFAULT_LANGUAGE } from "./i18n";
 import { isMockRequested } from "./mock";
 import { useStore } from "./store";
 
@@ -38,6 +38,8 @@ export interface UpdateInfo {
   currentVersion: string;
   date: string | null;
   body: string | null;
+  /** Per-locale release notes from the manifest's `notes_i18n` field. */
+  bodyI18n: Record<string, string> | null;
 }
 
 export interface UpdateProgress {
@@ -157,6 +159,31 @@ function applyProgress(event: DownloadEvent): void {
   }
 }
 
+/** Keep only string, non-empty entries of the manifest's `notes_i18n`. */
+function readNotesByLanguage(
+  rawJson: Record<string, unknown> | undefined,
+): Record<string, string> | null {
+  const value = rawJson?.notes_i18n;
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const notes: Record<string, string> = {};
+  for (const [locale, text] of Object.entries(value)) {
+    if (typeof text === "string" && text.trim()) notes[locale] = text;
+  }
+  return Object.keys(notes).length > 0 ? notes : null;
+}
+
+/**
+ * Pick the notes for the active UI language. Missing translations fall
+ * back to English, then to the plain `notes` field of the manifest.
+ */
+export function resolveUpdateNotes(
+  info: UpdateInfo,
+  language: string,
+): string | null {
+  if (!info.bodyI18n) return info.body;
+  return info.bodyI18n[language] ?? info.bodyI18n[DEFAULT_LANGUAGE] ?? info.body;
+}
+
 export const useUpdates = create<UpdatesState>((set, get) => {
   async function runCheck(trigger: UpdateTrigger): Promise<void> {
     if (checkInFlight) return checkInFlight;
@@ -233,6 +260,7 @@ export const useUpdates = create<UpdatesState>((set, get) => {
             currentVersion: next.currentVersion,
             date: next.date ?? null,
             body: next.body ?? null,
+            bodyI18n: readNotesByLanguage(next.rawJson),
           },
           progress: null,
           error: null,

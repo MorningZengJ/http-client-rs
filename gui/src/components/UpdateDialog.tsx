@@ -7,22 +7,67 @@ import {
   ScrollArea,
   Stack,
   Text,
+  Typography,
 } from "@mantine/core";
 import { openUrl } from "@tauri-apps/plugin-opener";
+import type { Components } from "react-markdown";
+import ReactMarkdown from "react-markdown";
 import { useTranslation } from "react-i18next";
+import remarkBreaks from "remark-breaks";
+import remarkGfm from "remark-gfm";
 import { formatBytes } from "../format";
-import { useUpdates } from "../updates";
+import { resolveUpdateNotes, useUpdates } from "../updates";
 
 const RELEASES_URL =
   "https://github.com/MorningZengJ/http-client-rs/releases";
 
-async function openReleases(): Promise<void> {
+/** Schemes that may leave the webview; anything else stays plain text. */
+function isExternalHref(href: string | undefined): href is string {
+  if (!href) return false;
   try {
-    await openUrl(RELEASES_URL);
+    const { protocol } = new URL(href);
+    return (
+      protocol === "http:" || protocol === "https:" || protocol === "mailto:"
+    );
   } catch {
-    window.open(RELEASES_URL, "_blank", "noopener");
+    return false;
   }
 }
+
+async function openExternal(url: string): Promise<void> {
+  try {
+    await openUrl(url);
+  } catch {
+    window.open(url, "_blank", "noopener");
+  }
+}
+
+async function openReleases(): Promise<void> {
+  await openExternal(RELEASES_URL);
+}
+
+/**
+ * Release notes are remote content: react-markdown escapes raw HTML, and
+ * links open in the system browser instead of navigating the webview.
+ * GFM covers lists/tables/task lists from GitHub; breaks preserves the
+ * one-line-per-item layout of hand-written notes.
+ */
+const markdownComponents: Components = {
+  a({ href, children }) {
+    if (!isExternalHref(href)) return <span>{children}</span>;
+    return (
+      <a
+        href={href}
+        onClick={(event) => {
+          event.preventDefault();
+          void openExternal(href);
+        }}
+      >
+        {children}
+      </a>
+    );
+  },
+};
 
 /**
  * Update details / progress / install confirmation. Store-driven so
@@ -48,6 +93,9 @@ export function UpdateDialog() {
   const downloaded = phase === "downloaded";
   const available = phase === "available";
   const dev = import.meta.env.DEV;
+  const notes = info
+    ? resolveUpdateNotes(info, i18n.resolvedLanguage ?? i18n.language)
+    : null;
 
   const percent =
     progress?.total && progress.total > 0
@@ -110,9 +158,20 @@ export function UpdateDialog() {
               {t("updates.releaseNotes")}
             </Text>
             <ScrollArea h={220} type="auto" offsetScrollbars>
-              <Text size="sm" className="update-notes-body">
-                {info.body?.trim() || t("updates.noNotes")}
-              </Text>
+              {notes?.trim() ? (
+                <Typography className="update-notes-body">
+                  <ReactMarkdown
+                    remarkPlugins={[remarkGfm, remarkBreaks]}
+                    components={markdownComponents}
+                  >
+                    {notes}
+                  </ReactMarkdown>
+                </Typography>
+              ) : (
+                <Text size="sm" className="update-notes-body">
+                  {t("updates.noNotes")}
+                </Text>
+              )}
             </ScrollArea>
           </div>
 
