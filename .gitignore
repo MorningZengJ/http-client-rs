@@ -8,3 +8,11 @@
 # saved responses from >> directives)
 .httpc-session.json
 .httpc-history/
+
+# Tauri updater signing material and generated manifests
+*.key
+latest.json
+release-artifacts/
+
+# Local one-off design-review probe (not part of build/run/release)
+/capture-window.ps1
