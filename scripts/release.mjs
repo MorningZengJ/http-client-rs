@@ -142,6 +142,24 @@ function spawn(cmd, args, options = {}) {
   return (result.stdout ?? "").trim();
 }
 
+/**
+ * npm is a .cmd shim on Windows. Newer Node versions refuse to spawn it
+ * directly (EINVAL), and `shell: true` with an args array is deprecated
+ * because the values are only concatenated (DEP0190). Node's documented
+ * alternative is to spawn cmd.exe ourselves:
+ * https://nodejs.org/api/child_process.html#spawning-bat-and-cmd-files-on-windows
+ * Args stay an array, so Node still quotes them; callers must pass fixed
+ * or validated values because cmd.exe re-parses the quoted command line.
+ */
+function spawnNpm(args, options = {}) {
+  if (process.platform !== "win32") return spawn(npmCmd, args, options);
+  return spawn(
+    process.env.ComSpec || "cmd.exe",
+    ["/d", "/s", "/c", npmCmd, ...args],
+    options,
+  );
+}
+
 /** Like spawn(), but returns null instead of exiting (optional probes). */
 function capture(cmd, args, options = {}) {
   const result = spawnSync(cmd, args, {
@@ -893,7 +911,7 @@ async function main() {
   if (!args.skipBump) {
     if (pkg.version !== version) {
       console.log(`\n==> Bumping gui/package.json to ${version}`);
-      spawn(npmCmd, ["version", version, "--no-git-tag-version"], {
+      spawnNpm(["version", version, "--no-git-tag-version"], {
         cwd: guiDir,
         stdio: "inherit",
       });
@@ -906,8 +924,7 @@ async function main() {
 
   if (!args.skipBuild) {
     console.log("\n==> Building NSIS bundle (can take several minutes)");
-    spawn(
-      npmCmd,
+    spawnNpm(
       ["run", "tauri", "--", "build", "--bundles", "nsis"],
       {
         cwd: guiDir,
