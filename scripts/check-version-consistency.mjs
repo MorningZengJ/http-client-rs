@@ -8,12 +8,20 @@
  *   - createUpdaterArtifacts + pubkey + GitHub release endpoint are configured
  *   - if release-artifacts/v<version>/latest.json exists, its version, URL,
  *     platform key and signature match the local installer/.sig
+ *   - when docs/release-notes/<version>/<locale>.md exists, latest.json
+ *     carries the same notes in `notes` (en) and `notes_i18n`
  *
  * Usage: node scripts/check-version-consistency.mjs
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_LOCALE,
+  localeList,
+  notesDirFor,
+  readLocalizedNotes,
+} from "./release-notes.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -87,6 +95,16 @@ function main() {
     issues.push(`plugins.updater.endpoints must include ${expectedEndpoint}`);
   }
 
+  const localizedDir = notesDirFor(root, pkg.version);
+  let localizedNotes = null;
+  if (existsSync(localizedDir)) {
+    try {
+      localizedNotes = readLocalizedNotes(localizedDir);
+    } catch (error) {
+      issues.push(error instanceof Error ? error.message : String(error));
+    }
+  }
+
   const outDir = path.join(root, "release-artifacts", `v${pkg.version}`);
   const latestPath = path.join(outDir, "latest.json");
   let latestStatus = "not present (skipped)";
@@ -97,6 +115,45 @@ function main() {
         issues.push(
           `latest.json version ${latest.version} does not match ${pkg.version}`,
         );
+      }
+      if (localizedNotes) {
+        const notesI18n = latest.notes_i18n;
+        if (
+          !notesI18n ||
+          typeof notesI18n !== "object" ||
+          Array.isArray(notesI18n)
+        ) {
+          issues.push(
+            `latest.json is missing notes_i18n (${localeList(localizedNotes)})`,
+          );
+        } else {
+          for (const locale of Object.keys(localizedNotes)) {
+            const value = notesI18n[locale];
+            if (typeof value !== "string" || value.trim() === "") {
+              issues.push(`latest.json notes_i18n is missing ${locale}`);
+            } else if (value.trim() !== localizedNotes[locale]) {
+              issues.push(
+                `latest.json notes_i18n.${locale} does not match ${locale}.md`,
+              );
+            }
+          }
+          for (const locale of Object.keys(notesI18n)) {
+            if (!(locale in localizedNotes)) {
+              issues.push(
+                `latest.json notes_i18n.${locale} has no ${locale}.md in the release notes directory`,
+              );
+            }
+          }
+          if (
+            typeof latest.notes !== "string" ||
+            latest.notes.trim() !== localizedNotes[DEFAULT_LOCALE]
+          ) {
+            issues.push(
+              `latest.json notes must equal ${DEFAULT_LOCALE}.md ` +
+                "(the fallback language)",
+            );
+          }
+        }
       }
       const platforms = Object.keys(latest.platforms ?? {});
       if (platforms.length !== 1 || platforms[0] !== "windows-x86_64") {
@@ -141,6 +198,11 @@ function main() {
   console.log(`${"tauri.conf version".padEnd(24)} ${tauriVersion}`);
   console.log(`${"updater pubkey".padEnd(24)} ${pubkey ? "configured" : "missing"}`);
   console.log(`${"updater endpoint".padEnd(24)} ${endpoints[0] ?? "missing"}`);
+  console.log(
+    `${"release notes".padEnd(24)} ${
+      localizedNotes ? localeList(localizedNotes) : "single/absent"
+    }`,
+  );
   console.log(`${"latest.json".padEnd(24)} ${latestStatus}`);
 
   if (issues.length > 0) {

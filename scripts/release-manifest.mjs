@@ -7,12 +7,22 @@
  *   node scripts/release-manifest.mjs \
  *     --version 0.2.0 \
  *     --installer target/release/bundle/nsis/httpc_0.2.0_x64-setup.exe \
+ *     [--notes-dir docs/release-notes/0.2.0] \
  *     [--tag v0.2.0] [--notes "..."] [--notes-file release-notes.md] \
  *     [--repo MorningZengJ/http-client-rs] [--out latest.json]
+ *
+ * --notes-dir reads one <locale>.md per language and writes both `notes`
+ * (the default `en` text, for older clients) and `notes_i18n`. It takes
+ * precedence over --notes/--notes-file.
  */
 import { existsSync, readFileSync, writeFileSync } from "node:fs";
 import path from "node:path";
 import { fileURLToPath } from "node:url";
+import {
+  DEFAULT_LOCALE,
+  localeList,
+  readLocalizedNotes,
+} from "./release-notes.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 
@@ -58,10 +68,24 @@ if (conf.plugins?.updater?.pubkey === "REPLACE_WITH_YOUR_TAURI_UPDATER_PUBKEY") 
   );
 }
 
-const notesFile = arg("notes-file");
-const notes = notesFile
-  ? readFileSync(path.resolve(root, notesFile), "utf8")
-  : arg("notes");
+const notesDir = arg("notes-dir");
+let notesI18n = null;
+let notes;
+if (notesDir) {
+  const dir = path.resolve(root, notesDir);
+  try {
+    notesI18n = readLocalizedNotes(dir);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+  if (!notesI18n) fail(`no .md release notes found in ${dir}`);
+  notes = notesI18n[DEFAULT_LOCALE];
+} else {
+  const notesFile = arg("notes-file");
+  notes = notesFile
+    ? readFileSync(path.resolve(root, notesFile), "utf8")
+    : arg("notes");
+}
 
 const signature = readFileSync(sigPath, "utf8").trim();
 const asset = path.basename(installerPath);
@@ -71,6 +95,7 @@ const pubDate = new Date().toISOString().replace(/\.\d{3}Z$/, "Z");
 const manifest = {
   version,
   notes,
+  ...(notesI18n ? { notes_i18n: notesI18n } : {}),
   pub_date: pubDate,
   platforms: {
     "windows-x86_64": { signature, url },
@@ -81,6 +106,9 @@ const outPath = path.resolve(out);
 writeFileSync(outPath, JSON.stringify(manifest, null, 2) + "\n", "utf8");
 
 console.log(`Wrote ${outPath}`);
+if (notesI18n) {
+  console.log(`Localized notes: ${localeList(notesI18n)} (fallback: ${DEFAULT_LOCALE})`);
+}
 console.log("");
 console.log(
   `Next: create/publish GitHub Release ${tag}, upload the installer, then upload ${path.basename(outPath)}.`,

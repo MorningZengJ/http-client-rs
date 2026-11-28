@@ -15,14 +15,17 @@
  * Usage:
  *   node scripts/release.mjs                    # interactive wizard (no args)
  *   node scripts/release.mjs --version 0.2.0 --notes-file release-notes.md
+ *   node scripts/release.mjs --version 0.2.0 --notes-dir docs/release-notes/0.2.0
  *   node scripts/release.mjs --version 0.2.0 --notes-file notes.md --publish
  *   node scripts/release.mjs --version 0.2.0 --notes "..." --dry-run
  *
  * Options:
  *   --version <x.y.z>    required
  *   --tag <tag>          default v<version>
- *   --notes <text>       release notes (or use --notes-file; omitted -> git log)
+ *   --notes <text>       release notes (or use --notes-file/--notes-dir)
  *   --notes-file <path>
+ *   --notes-dir <path>   directory with <locale>.md files (en.md required).
+ *                        Defaults to docs/release-notes/<version>/ when it exists.
  *   --repo <owner/repo>  default MorningZengJ/http-client-rs
  *   --key <path>         default %USERPROFILE%\.tauri\httpc-updater.key
  *   --skip-bump          versions already bumped
@@ -48,6 +51,12 @@ import os from "node:os";
 import path from "node:path";
 import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
+import {
+  combineLocalizedNotes,
+  localeList,
+  notesDirFor,
+  readLocalizedNotes,
+} from "./release-notes.mjs";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
 const guiDir = path.join(root, "gui");
@@ -75,6 +84,7 @@ function parseArgs(argv) {
     "tag",
     "notes",
     "notes-file",
+    "notes-dir",
     "repo",
     "key",
     "skip-bump",
@@ -167,6 +177,44 @@ function autoReleaseNotes() {
   ]);
   if (!log) return "";
   return previous ? `Changes since ${previous}:\n\n${log}` : `Changes:\n\n${log}`;
+}
+
+function readLocalizedNotesOrFail(dir) {
+  try {
+    return readLocalizedNotes(dir);
+  } catch (error) {
+    fail(error instanceof Error ? error.message : String(error));
+  }
+}
+
+/**
+ * Resolve the single notes source: --notes > --notes-file > --notes-dir >
+ * docs/release-notes/<version>/ (when present) > git log.
+ */
+function resolveNotes({ args, version }) {
+  const explicit = [
+    args.notes !== undefined,
+    !!args.notesFile,
+    !!args.notesDir,
+  ].filter(Boolean).length;
+  if (explicit > 1) {
+    fail("use only one of --notes, --notes-file, --notes-dir");
+  }
+
+  if (args.notes !== undefined) return { mode: "inline" };
+  if (args.notesFile) return { mode: "file" };
+
+  const dir = args.notesDir
+    ? path.resolve(root, args.notesDir)
+    : notesDirFor(root, version);
+  if (existsSync(dir)) {
+    const notes = readLocalizedNotesOrFail(dir);
+    if (notes) return { mode: "localized", dir, notes };
+    if (args.notesDir) fail(`no .md release notes found in ${dir}`);
+  } else if (args.notesDir) {
+    fail(`release notes directory not found: ${dir}`);
+  }
+  return { mode: "git" };
 }
 
 function bumpPatch(version) {
@@ -297,10 +345,25 @@ async function runWizard({ args, pkg }) {
     const version = await wizardAsk(prompter, "New version", suggested);
     parseSemver(version);
 
+    const defaultDir = `docs/release-notes/${version}`;
     const defaultNotes = `docs/release-notes/${version}.md`;
+    let notesDir = "";
     let notesFile = "";
     let notes;
-    if (existsSync(path.join(root, defaultNotes))) {
+    let localizedNotes = null;
+
+    if (existsSync(path.join(root, defaultDir))) {
+      localizedNotes = readLocalizedNotesOrFail(path.join(root, defaultDir));
+      if (localizedNotes) {
+        const useExisting = await wizardAsk(
+          prompter,
+          `Use existing release notes ${defaultDir}/ (${localeList(localizedNotes)})? (Y/n)`,
+          "y",
+        );
+        if (isYes(useExisting)) notesDir = defaultDir;
+      }
+    }
+    if (!notesDir && existsSync(path.join(root, defaultNotes))) {
       const useExisting = await wizardAsk(
         prompter,
         `Use existing release notes ${defaultNotes}? (Y/n)`,
@@ -308,7 +371,7 @@ async function runWizard({ args, pkg }) {
       );
       if (isYes(useExisting)) notesFile = defaultNotes;
     }
-    if (!notesFile) {
+    if (!notesDir && !notesFile) {
       const choice = await wizardAsk(
         prompter,
         "Release notes: [1] auto from git log, [2] existing file, [3] inline",
@@ -411,7 +474,11 @@ async function runWizard({ args, pkg }) {
     console.log("\nRelease plan:");
     console.log(`  version: ${version}`);
     console.log(
-      `  notes:   ${notesFile || (notes ? "(inline)" : "auto from git log")}`,
+      `  notes:   ${
+        notesDir
+          ? `${notesDir}/ (${localeList(localizedNotes)})`
+          : notesFile || (notes ? "(inline)" : "auto from git log")
+      }`,
     );
     console.log(`  build:   ${skipBuild ? "no (reuse existing installer)" : "yes"}`);
     console.log(
@@ -424,6 +491,7 @@ async function runWizard({ args, pkg }) {
     }
 
     args.version = version;
+    args.notesDir = notesDir || undefined;
     args.notesFile = notesFile || undefined;
     if (notes !== undefined) args.notes = notes;
     args.publish = publish;
@@ -700,6 +768,10 @@ async function main() {
     }
   }
 
+  // Validate the notes source before the (slow) build so a missing
+  // translation or malformed directory fails fast.
+  const notesInput = resolveNotes({ args, version });
+
   if (args.publish) {
     if (args.allowDirty && !args.dryRun) {
       fail("--publish cannot be combined with --allow-dirty; commit unrelated changes first");
@@ -782,8 +854,22 @@ async function main() {
     if (!args.skipBuild) {
       console.log(`  would run:  npm run tauri -- build --bundles nsis (in gui/)`);
     }
-    console.log("  would generate: latest.json, SHA256SUMS.txt, notes.md");
-    if (!args.notesFile && args.notes === undefined) {
+    console.log(
+      notesInput.mode === "localized"
+        ? "  would generate: latest.json (notes + notes_i18n), SHA256SUMS.txt, notes.md"
+        : "  would generate: latest.json, SHA256SUMS.txt, notes.md",
+    );
+    if (notesInput.mode === "localized") {
+      console.log(
+        `  would use:  ${path
+          .relative(root, notesInput.dir)
+          .replaceAll(path.sep, "/")}/ (${localeList(notesInput.notes)})`,
+      );
+    } else if (notesInput.mode === "file") {
+      console.log(`  would use:  ${args.notesFile}`);
+    } else if (notesInput.mode === "inline") {
+      console.log("  would use:  inline --notes text");
+    } else {
       console.log("  would derive release notes from git log");
     }
     console.log(
@@ -845,19 +931,30 @@ async function main() {
 
   const notesPath = path.join(outDir, "notes.md");
   let notes;
-  if (args.notesFile) {
+  if (notesInput.mode === "localized") {
+    notes = combineLocalizedNotes(notesInput.notes);
+    console.log(
+      `==> Using localized release notes from ${path
+        .relative(root, notesInput.dir)
+        .replaceAll(path.sep, "/")} ` +
+        `(${localeList(notesInput.notes)}; the GitHub body combines all languages)`,
+    );
+  } else if (notesInput.mode === "file") {
     notes = readFileSync(path.resolve(root, args.notesFile), "utf8");
-  } else if (args.notes !== undefined) {
+  } else if (notesInput.mode === "inline") {
     notes = args.notes;
   } else {
     notes = autoReleaseNotes();
-    console.log("==> Using release notes generated from git log (override with --notes/--notes-file)");
+    console.log(
+      "==> Using release notes generated from git log " +
+        "(override with --notes/--notes-file/--notes-dir)",
+    );
   }
   writeFileSync(notesPath, notes, "utf8");
 
   const latestPath = path.join(outDir, "latest.json");
   console.log(`\n==> Generating latest.json in ${outDir}`);
-  spawn(process.execPath, [
+  const manifestArgs = [
     path.join(root, "scripts", "release-manifest.mjs"),
     "--version",
     version,
@@ -871,7 +968,14 @@ async function main() {
     repo,
     "--out",
     latestPath,
-  ], { stdio: "inherit" });
+  ];
+  if (notesInput.mode === "localized") {
+    manifestArgs.push(
+      "--notes-dir",
+      path.relative(root, notesInput.dir).replaceAll(path.sep, "/"),
+    );
+  }
+  spawn(process.execPath, manifestArgs, { stdio: "inherit" });
 
   const sha256 = createHash("sha256")
     .update(readFileSync(installerOut))
