@@ -3262,6 +3262,92 @@ span.out-rule-chevron:hover {
   color: var(--lamp);
 }
 
+/* ================= update banner / dialog ================= */
+
+/* Top-right, unlike the bottom-right notification queue: update
+   prompts are persistent and actionable rather than error reports. */
+.update-banner {
+  position: fixed;
+  top: 12px;
+  right: 16px;
+  z-index: 60;
+  width: min(380px, calc(100vw - 32px));
+  padding: 10px 12px;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  box-shadow: 0 12px 36px rgb(0 0 0 / 45%);
+  color: var(--text);
+  font-family: var(--font-ui);
+}
+
+.update-banner-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.update-banner-icon {
+  flex: 0 0 auto;
+  color: var(--lamp);
+}
+
+.update-banner-title {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  font-size: 12.5px;
+  font-weight: 600;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.update-banner-close {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  background: transparent;
+  border: 0;
+  border-radius: 5px;
+  color: var(--muted);
+  cursor: pointer;
+}
+
+.update-banner-close:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.update-banner-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin-top: 8px;
+}
+
+.update-notes {
+  padding: 8px 10px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 6px;
+}
+
+.update-notes-body {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+.update-dialog-progress {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
 /* ================= notification banners ================= */
 
 /* Bottom-right floating queue; anchored at the status bar and growing

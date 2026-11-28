@@ -17,10 +17,13 @@ import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { UpdateDialog } from "./components/UpdateDialog";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToolStripe } from "./components/ToolStripe";
 import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
+import { useUpdates } from "./updates";
 import { bumpDebug } from "./debug";
 import { isMockRequested, mockNotifications, mockState } from "./mock";
 import {
@@ -153,6 +156,7 @@ function MoveOverlay() {
 function App() {
   const { t } = useTranslation();
   const settingsOpen = useStore((s) => s.settingsOpen);
+  const settingsLoaded = useStore((s) => s.settings !== null);
   const zones = useLayout((s) => s.zones);
   const visible = useLayout((s) => s.visible);
   const edgeSize = useLayout((s) => s.edgeSize);
@@ -167,6 +171,22 @@ function App() {
       void useStore.getState().restoreSession();
     }
   }, []);
+
+  // Updater state is independent of the workspace session. Initialize
+  // once, then check a few seconds after settings are known; the update
+  // store de-dupes StrictMode's double effects and honors the setting.
+  useEffect(() => {
+    if (!isTauri() || isMockRequested()) return;
+    void useUpdates.getState().init();
+  }, []);
+
+  useEffect(() => {
+    if (!isTauri() || isMockRequested() || !settingsLoaded) return;
+    const timer = window.setTimeout(() => {
+      void useUpdates.getState().autoCheck("startup");
+    }, 4000);
+    return () => window.clearTimeout(timer);
+  }, [settingsLoaded]);
 
   // Live workspace refresh: the Rust watcher emits after tree-shape
   // changes. Focus/visibility are cheap fallbacks for missed events.
@@ -507,6 +527,7 @@ function App() {
       </div>
       <StatusBar />
       <NotificationBanners />
+      <UpdateBanner />
       {/* Keyed by open-state: a crashed dialog resets on next open
           instead of staying broken for the whole session. */}
       <ErrorBoundary
@@ -519,6 +540,10 @@ function App() {
         )}
       >
         <SettingsModal />
+      </ErrorBoundary>
+      {/* A broken update dialog must not block the editor: fail closed. */}
+      <ErrorBoundary fallback={() => null}>
+        <UpdateDialog />
       </ErrorBoundary>
       <ErrorBoundary
         fallback={(error) => (

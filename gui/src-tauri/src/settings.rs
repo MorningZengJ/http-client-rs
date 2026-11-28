@@ -165,6 +165,12 @@ pub struct AppSettings {
     /// Run directory interceptors (`*.interceptor.js|ts`) for requests
     /// (trusted local scripts with network access; on by default).
     pub interceptors_enabled: bool,
+    /// Automatically check GitHub Releases at startup and when the
+    /// settings dialog opens. Manual "check now" is unaffected.
+    pub auto_check_updates: bool,
+    /// Download an available update in the background after a check.
+    /// Installation always requires explicit confirmation.
+    pub auto_download_updates: bool,
     /// Directory names skipped by workspace scans.
     pub ignored_dirs: Vec<String>,
     /// Where imported requests are inserted when appending to a `.http`
@@ -202,6 +208,8 @@ impl Default for AppSettings {
             word_wrap: true,
             trust_all_certs: false,
             interceptors_enabled: true,
+            auto_check_updates: true,
+            auto_download_updates: false,
             ignored_dirs: [
                 "node_modules",
                 "target",
@@ -417,6 +425,14 @@ mod tests {
         assert_eq!(
             healed.auto_save_idle_secs, 0,
             "idle save is off by default"
+        );
+        assert!(
+            healed.auto_check_updates,
+            "automatic update checks default on"
+        );
+        assert!(
+            !healed.auto_download_updates,
+            "automatic update downloads default off"
         );
         assert!(
             !healed.response_output.enabled,

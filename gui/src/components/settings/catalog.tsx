@@ -1,5 +1,6 @@
 import {
   IconCode,
+  IconDownload,
   IconFolder,
   IconKeyboard,
   IconLayoutGrid,
@@ -20,6 +21,7 @@ export type CategoryId =
   | "proxy"
   | "security"
   | "workspace"
+  | "updates"
   | "shortcuts";
 
 export interface CategoryMeta {
@@ -75,6 +77,13 @@ export const CATEGORIES = [
     eyebrow: "WORKSPACE",
     descKey: "settings.categories.workspace.desc",
     icon: IconFolder,
+  },
+  {
+    id: "updates",
+    labelKey: "settings.categories.updates.label",
+    eyebrow: "UPDATES",
+    descKey: "settings.categories.updates.desc",
+    icon: IconDownload,
   },
   {
     id: "shortcuts",

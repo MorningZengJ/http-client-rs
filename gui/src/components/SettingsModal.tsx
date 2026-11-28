@@ -9,6 +9,7 @@ import {
   rememberSystemLocale,
 } from "../i18n";
 import { useStore } from "../store";
+import { useUpdates } from "../updates";
 import type {
   AppSettings,
   ProxySettings,
@@ -24,6 +25,7 @@ import {
   ProxySection,
   SecuritySection,
   ShortcutsSection,
+  UpdatesSection,
   WorkspaceSection,
   type SectionProps,
 } from "./settings/sections";
@@ -93,6 +95,10 @@ export function SettingsModal() {
       // Entry point picks the page (status bar Proxy → 代理, gear → 通用);
       // later sidebar clicks live in `category` until the next open.
       setCategory(useStore.getState().settingsCategory);
+      // Opening Settings is a user-visible moment: refresh the update
+      // state (the update store throttles to once per 5 minutes and
+      // honors the automatic-check switch).
+      void useUpdates.getState().autoCheck("settings");
     })();
   }, [opened]);
 
@@ -226,6 +232,7 @@ export function SettingsModal() {
               setIgnoredText={setIgnoredText}
             />
           )}
+          {category === "updates" && <UpdatesSection {...props} />}
           {category === "shortcuts" && <ShortcutsSection {...props} />}
         </div>
       </>

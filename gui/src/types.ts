@@ -255,6 +255,10 @@ export interface AppSettings {
   word_wrap: boolean;
   trust_all_certs: boolean;
   interceptors_enabled: boolean;
+  /** Check GitHub Releases at startup and when Settings opens. */
+  auto_check_updates: boolean;
+  /** Download an available update in the background; install still asks. */
+  auto_download_updates: boolean;
   ignored_dirs: string[];
   import_append_position: ImportAppendPosition;
   run_request_key: string;

@@ -3,8 +3,10 @@ import { Select } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import {
   IconChevronDown,
+  IconCircleCheck,
   IconCircleFilled,
   IconCode,
+  IconDownload,
   IconGlobe,
   IconLoader2,
   IconSettings,
@@ -17,6 +19,7 @@ import { displayLanguageForPath } from "../editor/fileLanguage";
 import { formatBinding } from "../editor/shortcuts";
 import { formatBytes } from "../format";
 import { useActiveErrorCount } from "../notifications";
+import { useUpdates } from "../updates";
 
 /** Strip scheme + credentials from a proxy URL for display. */
 function prettyProxy(url: string): string {
@@ -45,6 +48,22 @@ export function StatusBar() {
   const toggleOffline = useStore((s) => s.toggleOffline);
   const cursor = useStore((s) => s.cursor);
   const formatter = useStore((s) => s.formatter);
+  const updatePhase = useUpdates((s) => s.phase);
+  const updateInfo = useUpdates((s) => s.info);
+  const updateProgress = useUpdates((s) => s.progress);
+  const updatePercent =
+    updateProgress?.total && updateProgress.total > 0
+      ? Math.min(
+          100,
+          Math.round(
+            (updateProgress.downloaded / updateProgress.total) * 100,
+          ),
+        )
+      : null;
+  const showUpdate =
+    updatePhase === "available" ||
+    updatePhase === "downloading" ||
+    updatePhase === "downloaded";
 
   const [online, setOnline] = useState(() => navigator.onLine);
   const [systemProxy, setSystemProxy] = useState<string | null>(null);
@@ -182,6 +201,38 @@ export function StatusBar() {
             {t("status.formatButton")}
           </button>
         </>
+      )}
+
+      {/* Update state stays visible after the floating banner is
+          dismissed; clicking opens the same details dialog. */}
+      {showUpdate && (
+        <button
+          type="button"
+          className="st-seg st-seg-btn"
+          title={t("status.updateTitle")}
+          onClick={() => useUpdates.getState().openDialog()}
+        >
+          {updatePhase === "downloaded" ? (
+            <IconCircleCheck size={14} />
+          ) : updatePhase === "downloading" ? (
+            <IconLoader2 size={12} className="st-spin" />
+          ) : (
+            <IconDownload size={14} />
+          )}
+          <span>
+            {updatePhase === "downloaded"
+              ? t("status.updateReady")
+              : updatePhase === "downloading"
+                ? updatePercent != null
+                  ? t("status.updateDownloading", {
+                      percent: updatePercent,
+                    })
+                  : t("status.updateDownloadingUnknown")
+                : t("status.updateAvailable", {
+                    version: updateInfo?.version ?? "?",
+                  })}
+          </span>
+        </button>
       )}
 
       {/* Real network state OR the simulated offline toggle — either
