@@ -9,15 +9,19 @@
  *   4. copies the installer/.sig to release-artifacts/<tag>/
  *   5. generates latest.json + notes.md + SHA256SUMS.txt
  *   6. prints the exact commit/tag/publish commands
+ *      (with --publish: commits the version bump, tags, pushes, and
+ *       creates the GitHub Release via gh)
  *
  * Usage:
+ *   node scripts/release.mjs                    # interactive wizard (no args)
  *   node scripts/release.mjs --version 0.2.0 --notes-file release-notes.md
+ *   node scripts/release.mjs --version 0.2.0 --notes-file notes.md --publish
  *   node scripts/release.mjs --version 0.2.0 --notes "..." --dry-run
  *
  * Options:
  *   --version <x.y.z>    required
  *   --tag <tag>          default v<version>
- *   --notes <text>       release notes (or use --notes-file)
+ *   --notes <text>       release notes (or use --notes-file; omitted -> git log)
  *   --notes-file <path>
  *   --repo <owner/repo>  default MorningZengJ/http-client-rs
  *   --key <path>         default %USERPROFILE%\.tauri\httpc-updater.key
@@ -25,6 +29,8 @@
  *   --skip-build         reuse the existing NSIS installer
  *   --allow-dirty        allow a dirty working tree
  *   --no-prompt          require TAURI_SIGNING_PRIVATE_KEY_PASSWORD from env
+ *   --publish            commit/tag/push and create the GitHub Release
+ *   --yes                skip the publish confirmation prompt
  *   --dry-run            validate + print the plan, change nothing
  */
 import { spawnSync } from "node:child_process";
@@ -40,6 +46,7 @@ import {
 } from "node:fs";
 import os from "node:os";
 import path from "node:path";
+import { createInterface } from "node:readline";
 import { fileURLToPath } from "node:url";
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), "..");
@@ -75,6 +82,8 @@ function parseArgs(argv) {
     "allow-dirty",
     "no-prompt",
     "dry-run",
+    "publish",
+    "yes",
   ]);
   const flags = new Set([
     "skip-bump",
@@ -82,6 +91,8 @@ function parseArgs(argv) {
     "allow-dirty",
     "no-prompt",
     "dry-run",
+    "publish",
+    "yes",
   ]);
   const out = {};
   for (let i = 0; i < argv.length; i += 1) {
@@ -119,6 +130,411 @@ function spawn(cmd, args, options = {}) {
     fail(`${cmd} ${args.join(" ")} failed with exit ${result.status}${detail ? `\n${detail}` : ""}`);
   }
   return (result.stdout ?? "").trim();
+}
+
+/** Like spawn(), but returns null instead of exiting (optional probes). */
+function capture(cmd, args, options = {}) {
+  const result = spawnSync(cmd, args, {
+    cwd: root,
+    encoding: "utf8",
+    ...options,
+  });
+  if (result.error || result.status !== 0) return null;
+  return (result.stdout ?? "").trim();
+}
+
+function ghReady() {
+  if (!capture("gh", ["--version"])) return false;
+  return capture("gh", ["auth", "status"]) !== null;
+}
+
+function versionTags() {
+  return (capture("git", ["tag", "--sort=-version:refname"]) ?? "")
+    .split("\n")
+    .map((tag) => tag.trim())
+    .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
+}
+
+/** Release notes from git log when the caller did not provide any. */
+function autoReleaseNotes() {
+  const tags = versionTags();
+  const previous = tags[0];
+  const log = capture("git", [
+    "log",
+    previous ? `${previous}..HEAD` : "-20",
+    "--pretty=format:- %s",
+    "--reverse",
+  ]);
+  if (!log) return "";
+  return previous ? `Changes since ${previous}:\n\n${log}` : `Changes:\n\n${log}`;
+}
+
+function bumpPatch(version) {
+  const [major, minor, patch] = parseSemver(version);
+  return `${major}.${minor}.${patch + 1}`;
+}
+
+function suggestVersion(current) {
+  // The first updater-enabled release is a minor bump; later ones are patches.
+  if (versionTags().length === 0) {
+    const [major, minor] = parseSemver(current);
+    return `${major}.${minor + 1}.0`;
+  }
+  return bumpPatch(current);
+}
+
+function isYes(value) {
+  return /^(y|yes)$/i.test(value);
+}
+
+/** One readline for the whole wizard; TTY prompts or piped answers. */
+function createPrompter() {
+  if (process.stdin.isTTY === true) {
+    const rl = createInterface({
+      input: process.stdin,
+      output: process.stdout,
+    });
+    let closed = false;
+    let pending = null;
+    rl.on("close", () => {
+      closed = true;
+      if (pending) {
+        const resolve = pending;
+        pending = null;
+        resolve({ eof: true, value: "" });
+      }
+    });
+    rl.on("SIGINT", () => {
+      rl.close();
+      process.exit(130);
+    });
+    return {
+      ask(prompt, defaultValue = "") {
+        if (closed) return Promise.resolve({ eof: true, value: "" });
+        return new Promise((resolve) => {
+          pending = resolve;
+          rl.question(
+            `${prompt}${defaultValue ? ` [${defaultValue}]` : ""}: `,
+            (answer) => {
+              pending = null;
+              resolve({ eof: false, value: answer.trim() || defaultValue });
+            },
+          );
+        });
+      },
+      close() {
+        if (!closed) rl.close();
+      },
+    };
+  }
+
+  // Piped input (tests/CI): collect lines; rl.question would lose buffered
+  // lines once the pipe closes.
+  const rl = createInterface({
+    input: process.stdin,
+    output: process.stdout,
+    terminal: false,
+  });
+  const lines = [];
+  const waiters = [];
+  let closed = false;
+
+  const settle = (line) => {
+    if (waiters.length > 0) {
+      const resolve = waiters.shift();
+      resolve(line);
+    } else {
+      lines.push(line);
+    }
+  };
+
+  rl.on("line", settle);
+  rl.on("close", () => {
+    closed = true;
+    while (waiters.length > 0) waiters.shift()(null);
+  });
+  rl.on("SIGINT", () => {
+    rl.close();
+    process.exit(130);
+  });
+
+  return {
+    ask(prompt, defaultValue = "") {
+      process.stdout.write(
+        `${prompt}${defaultValue ? ` [${defaultValue}]` : ""}: `,
+      );
+      const finish = (line) => ({
+        eof: false,
+        value: line.trim() || defaultValue,
+      });
+      if (lines.length > 0) return Promise.resolve(finish(lines.shift()));
+      if (closed) return Promise.resolve({ eof: true, value: "" });
+      return new Promise((resolve) => {
+        waiters.push((line) =>
+          resolve(line === null ? { eof: true, value: "" } : finish(line)),
+        );
+      });
+    },
+    close() {
+      if (!closed) rl.close();
+    },
+  };
+}
+
+async function wizardAsk(prompter, prompt, fallback) {
+  const result = await prompter.ask(prompt, fallback);
+  if (result.eof) {
+    fail("interactive input ended; pass --version for non-interactive use");
+  }
+  return result.value;
+}
+
+async function runWizard({ args, pkg }) {
+  const prompter = createPrompter();
+  try {
+    console.log(`\nhttpc release wizard (current ${pkg.version})`);
+    const suggested = suggestVersion(pkg.version);
+    const version = await wizardAsk(prompter, "New version", suggested);
+    parseSemver(version);
+
+    const defaultNotes = `docs/release-notes/${version}.md`;
+    let notesFile = "";
+    let notes;
+    if (existsSync(path.join(root, defaultNotes))) {
+      const useExisting = await wizardAsk(
+        prompter,
+        `Use existing release notes ${defaultNotes}? (Y/n)`,
+        "y",
+      );
+      if (isYes(useExisting)) notesFile = defaultNotes;
+    }
+    if (!notesFile) {
+      const choice = await wizardAsk(
+        prompter,
+        "Release notes: [1] auto from git log, [2] existing file, [3] inline",
+        "1",
+      );
+      if (choice === "2") {
+        const file = await wizardAsk(
+          prompter,
+          "Notes file (relative to repo root or absolute)",
+          defaultNotes,
+        );
+        const resolved = path.resolve(root, file);
+        if (!existsSync(resolved)) fail(`notes file not found: ${resolved}`);
+        notesFile = file;
+      } else if (choice === "3") {
+        const inline = await wizardAsk(prompter, "Notes text (single line)", "");
+        if (inline) notes = inline;
+      }
+    }
+
+    let publish = isYes(
+      await wizardAsk(
+        prompter,
+        "Publish to GitHub (commit/tag/push/gh release)? (y/N)",
+        "n",
+      ),
+    );
+    if (publish && !args.dryRun) {
+      if (!ghReady()) {
+        console.log("note: GitHub CLI (gh) is missing or not authenticated.");
+        const local = await wizardAsk(
+          prompter,
+          "Continue with local artifacts only? (Y/n)",
+          "y",
+        );
+        if (isYes(local)) {
+          publish = false;
+        } else {
+          console.log(
+            "Install gh (`winget install --id GitHub.cli`), run `gh auth login`, then rerun.",
+          );
+          return null;
+        }
+      }
+      if (publish) {
+        const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
+        if (dirty) {
+          console.log("note: working tree is dirty; publishing requires a clean tree.");
+          console.log(
+            dirty
+              .split("\n")
+              .slice(0, 10)
+              .map((line) => `  ${line}`)
+              .join("\n"),
+          );
+          const local = await wizardAsk(
+            prompter,
+            "Continue with local artifacts only? (Y/n)",
+            "y",
+          );
+          if (isYes(local)) {
+            publish = false;
+            args.allowDirty = true;
+          } else {
+            console.log("Commit/stash the changes, then rerun.");
+            return null;
+          }
+        }
+      }
+    }
+    if (!publish && !args.dryRun && !args.allowDirty) {
+      const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
+      if (dirty) {
+        console.log("note: working tree is dirty; local artifacts will not match a commit.");
+        const allow = await wizardAsk(
+          prompter,
+          "Continue with a dirty tree? (y/N)",
+          "n",
+        );
+        if (!isYes(allow)) {
+          console.log("release cancelled.");
+          return null;
+        }
+        args.allowDirty = true;
+      }
+    }
+    if (args.dryRun) {
+      const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
+      if (dirty) {
+        args.allowDirty = true;
+        console.log("note: dry run with a dirty tree (nothing is changed).");
+      }
+    }
+
+    const build = isYes(
+      await wizardAsk(prompter, "Build NSIS now? (Y/n)", "y"),
+    );
+    const skipBuild = !build;
+
+    console.log("\nRelease plan:");
+    console.log(`  version: ${version}`);
+    console.log(
+      `  notes:   ${notesFile || (notes ? "(inline)" : "auto from git log")}`,
+    );
+    console.log(`  build:   ${skipBuild ? "no (reuse existing installer)" : "yes"}`);
+    console.log(
+      `  publish: ${publish ? "yes" : "no (local artifacts + printed steps)"}`,
+    );
+    const proceed = isYes(await wizardAsk(prompter, "Proceed? (Y/n)", "y"));
+    if (!proceed) {
+      console.log("release cancelled.");
+      return null;
+    }
+
+    args.version = version;
+    args.notesFile = notesFile || undefined;
+    if (notes !== undefined) args.notes = notes;
+    args.publish = publish;
+    args.skipBuild = skipBuild;
+    // The plan + proceed prompt is the confirmation for the publish phase.
+    if (publish) args.yes = true;
+    return version;
+  } finally {
+    prompter.close();
+  }
+}
+
+function confirm(prompt) {
+  if (!process.stdin.isTTY) {
+    fail("confirmation requires a TTY; pass --yes for unattended publishing");
+  }
+  return new Promise((resolve) => {
+    const rl = createInterface({ input: process.stdin, output: process.stdout });
+    rl.question(`${prompt} [y/N] `, (answer) => {
+      rl.close();
+      resolve(/^(y|yes)$/i.test(answer.trim()));
+    });
+  });
+}
+
+async function publishRelease({
+  args,
+  version,
+  tag,
+  repo,
+  branch,
+  installerOut,
+  latestPath,
+  notesPath,
+}) {
+  console.log(`\n==> Publishing ${tag} to GitHub`);
+  if (!args.yes) {
+    const ok = await confirm(
+      `Commit version files, create/push tag ${tag}, and create the GitHub Release?`,
+    );
+    if (!ok) {
+      console.log("publish cancelled; local artifacts remain in release-artifacts/.");
+      return;
+    }
+  }
+
+  const versionFiles = [
+    "gui/package.json",
+    "gui/package-lock.json",
+    "Cargo.toml",
+    "Cargo.lock",
+  ];
+  spawn("git", ["add", ...versionFiles]);
+  const staged = spawnSync("git", ["diff", "--cached", "--quiet"], {
+    cwd: root,
+  });
+  if (staged.error) fail(`git diff failed: ${staged.error.message}`);
+  if (staged.status === 1) {
+    spawn("git", ["commit", "-m", `chore(release): ${tag}`]);
+  } else {
+    console.log("no version-file changes to commit; tagging the current HEAD");
+  }
+
+  spawn("git", ["tag", "-a", tag, "-m", `httpc ${version}`]);
+  spawn("git", ["push", "origin", branch]);
+  spawn("git", ["push", "origin", tag]);
+
+  spawn("gh", [
+    "release",
+    "create",
+    tag,
+    installerOut,
+    `${installerOut}.sig`,
+    latestPath,
+    "--title",
+    `httpc ${version}`,
+    "--notes-file",
+    notesPath,
+    "--latest",
+  ]);
+  console.log(`Release created: https://github.com/${repo}/releases/tag/${tag}`);
+
+  const endpoint = `https://github.com/${repo}/releases/latest/download/latest.json`;
+  let ready = false;
+  for (let attempt = 1; attempt <= 5; attempt += 1) {
+    try {
+      const response = await fetch(endpoint, { redirect: "follow" });
+      if (response.ok) {
+        const manifest = await response.json();
+        if (manifest.version === version) {
+          ready = true;
+          break;
+        }
+        console.log(
+          `  endpoint check ${attempt}/5: manifest version ${manifest.version ?? "?"} != ${version}`,
+        );
+      } else {
+        console.log(`  endpoint check ${attempt}/5: HTTP ${response.status}`);
+      }
+    } catch (error) {
+      console.log(
+        `  endpoint check ${attempt}/5: ${error instanceof Error ? error.message : String(error)}`,
+      );
+    }
+    await new Promise((resolve) => setTimeout(resolve, 2000));
+  }
+  console.log(
+    ready
+      ? `Endpoint verified: ${endpoint}`
+      : `Warning: ${endpoint} not ready yet; verify manually.`,
+  );
 }
 
 function parseSemver(value) {
@@ -244,14 +660,21 @@ async function main() {
     return;
   }
 
+  const pkg = JSON.parse(readFileSync(path.join(guiDir, "package.json"), "utf8"));
+  const cargoVersion = readCargoVersion();
+
+  if (!args.version) {
+    const chosen = await runWizard({ args, pkg });
+    if (!chosen) return;
+    args.version = chosen;
+  }
+
   const version = args.version;
   if (!version) fail("--version is required (e.g. --version 0.2.0)");
   parseSemver(version);
   const tag = args.tag || `v${version}`;
   const repo = args.repo || "MorningZengJ/http-client-rs";
 
-  const pkg = JSON.parse(readFileSync(path.join(guiDir, "package.json"), "utf8"));
-  const cargoVersion = readCargoVersion();
   if (compareSemver(version, pkg.version) < 0) {
     fail(`refusing to downgrade: gui/package.json is ${pkg.version}, target is ${version}`);
   }
@@ -274,6 +697,46 @@ async function main() {
         `--skip-bump requires gui/package.json and Cargo.toml to be ${version}; ` +
           `got ${pkg.version} / ${cargoVersion}`,
       );
+    }
+  }
+
+  if (args.publish) {
+    if (args.allowDirty && !args.dryRun) {
+      fail("--publish cannot be combined with --allow-dirty; commit unrelated changes first");
+    }
+    if (args.allowDirty) {
+      console.log("note: --allow-dirty is only tolerated for a publish dry-run.");
+    }
+    const existingTag = capture("git", ["tag", "--list", tag]);
+    if (existingTag) fail(`tag already exists locally: ${tag}`);
+    if (!args.dryRun && !ghReady()) {
+      fail(
+        "GitHub publishing requires the GitHub CLI (gh) and authentication.\n" +
+          "Install gh, run `gh auth login`, or omit --publish to only prepare local artifacts.",
+      );
+    }
+    if (args.dryRun && !ghReady()) {
+      console.log("note: --publish requested, but gh is missing/unauthenticated; the real run will stop.");
+    }
+    if (args.skipBump) {
+      const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
+      const allowed = new Set([
+        "gui/package.json",
+        "gui/package-lock.json",
+        "Cargo.toml",
+        "Cargo.lock",
+      ]);
+      const unexpected = dirty
+        .split("\n")
+        .filter(Boolean)
+        .map((line) => line.slice(3).trim().replaceAll("\\", "/"))
+        .filter((file) => !allowed.has(file));
+      if (unexpected.length > 0) {
+        fail(
+          "--publish requires a clean tree except for the version files.\n" +
+            `Unexpected changes:\n  ${unexpected.join("\n  ")}`,
+        );
+      }
     }
   }
 
@@ -320,6 +783,14 @@ async function main() {
       console.log(`  would run:  npm run tauri -- build --bundles nsis (in gui/)`);
     }
     console.log("  would generate: latest.json, SHA256SUMS.txt, notes.md");
+    if (!args.notesFile && args.notes === undefined) {
+      console.log("  would derive release notes from git log");
+    }
+    console.log(
+      args.publish
+        ? "  would publish: commit version files, tag, push, gh release create"
+        : "  would print: commit/tag/push/GitHub steps (pass --publish to automate)",
+    );
     console.log("\ndry run: nothing changed.");
     return;
   }
@@ -373,11 +844,18 @@ async function main() {
   copyFileSync(`${installer}.sig`, `${installerOut}.sig`);
 
   const notesPath = path.join(outDir, "notes.md");
-  const notes = args.notesFile
-    ? readFileSync(path.resolve(args.notesFile), "utf8")
-    : (args.notes ?? "");
+  let notes;
+  if (args.notesFile) {
+    notes = readFileSync(path.resolve(root, args.notesFile), "utf8");
+  } else if (args.notes !== undefined) {
+    notes = args.notes;
+  } else {
+    notes = autoReleaseNotes();
+    console.log("==> Using release notes generated from git log (override with --notes/--notes-file)");
+  }
   writeFileSync(notesPath, notes, "utf8");
 
+  const latestPath = path.join(outDir, "latest.json");
   console.log(`\n==> Generating latest.json in ${outDir}`);
   spawn(process.execPath, [
     path.join(root, "scripts", "release-manifest.mjs"),
@@ -392,7 +870,7 @@ async function main() {
     "--repo",
     repo,
     "--out",
-    path.join(outDir, "latest.json"),
+    latestPath,
   ], { stdio: "inherit" });
 
   const sha256 = createHash("sha256")
@@ -404,7 +882,8 @@ async function main() {
     "utf8",
   );
 
-  const branch = spawn("git", ["rev-parse", "--abbrev-ref", "HEAD"]) || "<branch>";
+  const branch =
+    capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]) || "<branch>";
   const rel = path.relative(root, outDir).replaceAll(path.sep, "/");
   const exe = `${rel}/${path.basename(installerOut)}`;
   const sig = `${exe}.sig`;
@@ -419,23 +898,43 @@ async function main() {
     notes.md
     SHA256SUMS.txt
     sha256 ${sha256}
+`);
 
+  if (args.publish) {
+    await publishRelease({
+      args,
+      version,
+      tag,
+      repo,
+      branch,
+      installerOut,
+      latestPath,
+      notesPath,
+    });
+  } else {
+    console.log(`
 Next steps (review before running):
   1. git diff -- gui/package.json gui/package-lock.json Cargo.toml Cargo.lock
   2. git add gui/package.json gui/package-lock.json Cargo.toml Cargo.lock
-     git commit -m "release: ${tag}"
-  3. git tag ${tag}
-     git push origin ${branch} --tags
+     git commit -m "chore(release): ${tag}"
+  3. git tag -a ${tag} -m "httpc ${version}"
+     git push origin ${branch}
+     git push origin ${tag}
   4. Create/publish GitHub Release ${tag} (NOT draft, NOT prerelease):
        upload ${exe}
+       upload ${sig}
        upload ${latest}
-       optional: ${sig}
        title: httpc ${version}
        notes: ${notesRel}
      Web: https://github.com/${repo}/releases/new?tag=${tag}
-     gh:  gh release create ${tag} "${exe}" "${latest}" --title "httpc ${version}" --notes-file "${notesRel}" --latest
+     gh:  gh release create ${tag} "${exe}" "${sig}" "${latest}" --title "httpc ${version}" --notes-file "${notesRel}" --latest
   5. Verify: https://github.com/${repo}/releases/latest/download/latest.json
 
+Or re-run with --publish (after \`gh auth login\`) to automate steps 2-4.
+`);
+  }
+
+  console.log(`
 First updater-enabled release: 0.2.0 must be installed manually (0.1.0 has no
 updater). Publish 0.2.1 afterwards to exercise the automatic update path.
 `);

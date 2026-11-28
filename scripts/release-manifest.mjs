@@ -60,7 +60,7 @@ if (conf.plugins?.updater?.pubkey === "REPLACE_WITH_YOUR_TAURI_UPDATER_PUBKEY") 
 
 const notesFile = arg("notes-file");
 const notes = notesFile
-  ? readFileSync(path.resolve(notesFile), "utf8")
+  ? readFileSync(path.resolve(root, notesFile), "utf8")
   : arg("notes");
 
 const signature = readFileSync(sigPath, "utf8").trim();
