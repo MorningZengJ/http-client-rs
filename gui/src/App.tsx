@@ -10,7 +10,7 @@ import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { getCurrentWindow } from "@tauri-apps/api/window";
 import { WorkspaceTree } from "./components/WorkspaceTree";
 import { RequestList } from "./components/RequestList";
-import { EditorPane } from "./components/EditorPane";
+import { EditorLayout } from "./components/EditorLayout";
 import { HistoryExchangePanel } from "./components/HistoryExchangePanel";
 import { ExternalConflictDialog } from "./components/ExternalConflictDialog";
 import { NotificationBanners } from "./components/NotificationBanners";
@@ -39,6 +39,7 @@ import {
   type ZoneId,
 } from "./layout";
 import { startResize } from "./layoutDrag";
+import { useEditorLayout } from "./editorLayout";
 import "./App.css";
 
 const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
@@ -163,10 +164,29 @@ function App() {
 
   useEffect(() => {
     if (isMockRequested()) {
-      useStore.setState(mockState());
+      const seeded = mockState();
+      useStore.setState(seeded);
       mockNotifications();
+      // Seed the split tree with the mock files (single main window).
+      useEditorLayout
+        .getState()
+        .seedTabs(
+          (seeded.tabs ?? []).map((tab) => tab.path),
+          seeded.activePath ?? null,
+        );
     } else {
-      void useStore.getState().restoreSession();
+      // The split tree is restored only after the session's tabs are
+      // open: the persisted layout is sanitized against them, so a file
+      // deleted since the last run simply drops out of its window.
+      void useStore
+        .getState()
+        .restoreSession()
+        .then(() => {
+          const { tabs } = useStore.getState();
+          useEditorLayout
+            .getState()
+            .restore(new Set(tabs.map((tab) => tab.path)));
+        });
     }
   }, []);
 
@@ -462,7 +482,7 @@ function App() {
             />
           )}
 
-          <EditorPane />
+          <EditorLayout />
 
           {rightVisible && (
             <div

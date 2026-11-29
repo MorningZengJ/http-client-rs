@@ -22,6 +22,7 @@ import {
   responseRefSignature,
 } from "./responseRefs";
 import { applySkin } from "./skins";
+import { useEditorLayout } from "./editorLayout";
 import { mergeImportEnvironment } from "./import/envFile";
 import { pathsTouchedBy, topmostPaths } from "./workspaceSelection";
 import type {
@@ -305,7 +306,9 @@ export interface AppState {
   selectHistory: (id: string) => void;
   /** Drop a history row (never touches the source .http file). */
   deleteHistory: (id: string) => void;
-  setActiveEnv: (env: string | null) => void;
+  /** Set a file's active environment; defaults to the globally active
+   *  tab (split panes pass their own file explicitly). */
+  setActiveEnv: (env: string | null, path?: string) => void;
   runSelected: () => Promise<void>;
   runAll: () => Promise<void>;
   /** Re-run a history entry from its source file (re-parsed, current env). */
@@ -1061,6 +1064,12 @@ export const useStore = create<AppState>((set, get) => {
       ),
     });
     persistTabs();
+    // Drop the deleted files from their editor windows.
+    for (const tab of oldTabs) {
+      if (affected(tab.path)) {
+        useEditorLayout.getState().unregisterTab(tab.path);
+      }
+    }
   }
 
   function notifyDeletion(outcome: DeleteOutcome): void {
@@ -1382,6 +1391,9 @@ export const useStore = create<AppState>((set, get) => {
       ),
     });
     persistTabs();
+    // Drop the closed file from its editor window (and clean up the
+    // window if that was its last tab).
+    useEditorLayout.getState().unregisterTab(tab.path);
   }
 
   async function reloadConflict(path: string): Promise<void> {
@@ -1806,6 +1818,9 @@ export const useStore = create<AppState>((set, get) => {
         });
         missingNotified.delete(normalizePath(opened.path));
         persistTabs();
+        // The file belongs to the focused editor window; with a single
+        // window that is the main leaf.
+        useEditorLayout.getState().registerTab(tab.path);
         scheduleRefresh(tab.path);
       } catch (error) {
         notify({
@@ -1825,6 +1840,9 @@ export const useStore = create<AppState>((set, get) => {
       if (get().activePath === path && !get().settingsActive) return;
       if (!tabByPath(path)) return;
       set({ activePath: path, settingsActive: false });
+      // The file may live in another split window: focus that window so
+      // the visible editor and the active file never disagree.
+      useEditorLayout.getState().focusTab(path);
       persistTabs();
       scheduleRefresh(path);
     },
@@ -2262,8 +2280,7 @@ export const useStore = create<AppState>((set, get) => {
       persistHistory(next);
     },
 
-    setActiveEnv(env) {
-      const path = get().activePath;
+    setActiveEnv(env, path = get().activePath ?? undefined) {
       if (!path) return;
       patchTab(path, { activeEnv: env });
       rememberActiveEnv(path, env);

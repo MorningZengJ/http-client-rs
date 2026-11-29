@@ -1,7 +1,13 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type CSSProperties,
+} from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
-import { activeTab, useStore } from "../store";
+import { useStore } from "../store";
 import { api } from "../api";
 import { TabBar } from "./TabBar";
 import { EditorToolbar } from "./EditorToolbar";
@@ -31,6 +37,13 @@ import { matchesBinding } from "../editor/shortcuts";
 import { monaco } from "../editor/setup";
 import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
 import { notify } from "../notifications";
+import {
+  useEditorLayout,
+  findLeaf,
+  MAIN_LEAF_ID,
+  EDGE_BAND,
+  type SplitZone,
+} from "../editorLayout";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
 // moments before the settings file has loaded.
@@ -42,9 +55,56 @@ const DEFAULT_FONT_SIZE = 13;
 // Editor component creates its instance (theme="httpc-dark").
 registerHttpLanguage();
 
-export function EditorPane() {
+/** Split-preview rectangle for one zone, relative to the editor area. */
+function previewRect(zone: SplitZone): CSSProperties {
+  switch (zone) {
+    case "left":
+      return { left: 0, top: 0, width: `${EDGE_BAND * 100}%`, height: "100%" };
+    case "right":
+      return {
+        left: `${(1 - EDGE_BAND) * 100}%`,
+        top: 0,
+        width: `${EDGE_BAND * 100}%`,
+        height: "100%",
+      };
+    case "top":
+      return { left: 0, top: 0, width: "100%", height: `${EDGE_BAND * 100}%` };
+    case "bottom":
+      return {
+        left: 0,
+        top: `${(1 - EDGE_BAND) * 100}%`,
+        width: "100%",
+        height: `${EDGE_BAND * 100}%`,
+      };
+    default:
+      return { inset: 0 };
+  }
+}
+
+/**
+ * One editor window of the split tree: its own tab strip, its own
+ * Monaco instance (models are shared through Monaco's global URI
+ * registry, so a tab moving between windows keeps its buffer, cursor
+ * and undo history), and its own active tab. The Settings surface
+ * lives only in the main window.
+ */
+export function EditorLeaf({
+  leafId,
+  style,
+}: {
+  leafId: string;
+  style?: CSSProperties;
+}) {
   const { t } = useTranslation();
-  const tab = useStore(activeTab);
+  const leaf = useEditorLayout((s) => findLeaf(s.layout, leafId));
+  const activeLeafId = useEditorLayout((s) => s.activeLeafId);
+  const preview = useEditorLayout((s) => s.preview);
+  const activeTabPath = leaf?.activeTabId ?? null;
+  const tab = useStore((s) =>
+    activeTabPath
+      ? (s.tabs.find((candidate) => candidate.path === activeTabPath) ?? null)
+      : null,
+  );
   const setContent = useStore((s) => s.setContent);
   const settings = useStore((s) => s.settings);
   const selectedIndex = tab?.selectedIndex ?? null;
@@ -65,6 +125,20 @@ export function EditorPane() {
   // Same story for the Ctrl+click link decorations.
   const linkDecorationsRef = useRef<Map<string, string[]>>(new Map());
 
+  /** Fresh read of this leaf's active tab. Handlers registered once on
+   *  mount must not close over the render-time path — the window's active
+   *  tab changes without re-registering them. */
+  const leafTab = () => {
+    const path = findLeaf(
+      useEditorLayout.getState().layout,
+      leafId,
+    )?.activeTabId;
+    return path
+      ? (useStore.getState().tabs.find((candidate) => candidate.path === path) ??
+          null)
+      : null;
+  };
+
   // Race-free: called from onMount (which may fire after React effects)
   // and from the requests effect.
   const applyDecorations = () => {
@@ -73,7 +147,7 @@ export function EditorPane() {
     if (!editor || !model) return;
     const uri = model.uri.toString();
     const stale = decorationsRef.current.get(uri) ?? [];
-    const current = activeTab(useStore.getState());
+    const current = leafTab();
     const next = model.deltaDecorations(
       stale,
       (current?.requests ?? []).map((request) => ({
@@ -99,7 +173,7 @@ export function EditorPane() {
     if (!editor || !model) return;
     const uri = model.uri.toString();
     const stale = linkDecorationsRef.current.get(uri) ?? [];
-    const current = activeTab(useStore.getState());
+    const current = leafTab();
     if (!current || current.kind !== "http") {
       const cleared = model.deltaDecorations(stale, []);
       linkDecorationsRef.current.set(uri, cleared);
@@ -132,7 +206,7 @@ export function EditorPane() {
   // position for the editor to apply once the tab is active.
   const followJump = async (lineNumber: number, column: number) => {
     const state = useStore.getState();
-    const tab = activeTab(state);
+    const tab = leafTab();
     const editor = editorRef.current;
     if (!tab || !editor || tab.kind !== "http") return;
     const line = editor.getModel()?.getLineContent(lineNumber) ?? "";
@@ -195,8 +269,7 @@ export function EditorPane() {
   // request at/above the cursor instead of requiring an exact line.
   const runAtCursor = () => {
     const editor = editorRef.current;
-    const state = useStore.getState();
-    const current = activeTab(state);
+    const current = leafTab();
     if (
       !editor ||
       !current ||
@@ -209,8 +282,8 @@ export function EditorPane() {
     for (let i = 0; i < current.requests.length; i++) {
       if (current.requests[i].line <= line) position = i;
     }
-    state.selectRequest(position);
-    void state.runSelected();
+    useStore.getState().selectRequest(position);
+    void useStore.getState().runSelected();
   };
 
   /**
@@ -258,7 +331,7 @@ export function EditorPane() {
 
   const formatBuffer = async () => {
     const editor = editorRef.current;
-    const current = activeTab(useStore.getState());
+    const current = leafTab();
     const model = editor?.getModel();
     if (!editor || !current || !model) return;
     const fail = (message: string) => {
@@ -405,17 +478,31 @@ export function EditorPane() {
     );
   };
 
-  // The status bar's 格式化 button drives `formatBuffer` above; the
-  // registered closure reads the latest render through a ref so it
-  // never goes stale (and unregisters with the pane).
+  // The status bar's 格式化 button drives `formatBuffer` above; only the
+  // focused window registers it, so the button always formats the file
+  // the user is actually looking at. Ownership is tracked per pane so a
+  // deactivating window never clears the newly focused window's
+  // registration (effects may run in either order).
   const formatRef = useRef(formatBuffer);
   useEffect(() => {
     formatRef.current = formatBuffer;
   });
+  const formatterOwnedRef = useRef(false);
   useEffect(() => {
-    useStore.getState().registerFormatter(() => formatRef.current());
-    return () => useStore.getState().registerFormatter(null);
-  }, []);
+    if (leafId === activeLeafId) {
+      useStore.getState().registerFormatter(() => formatRef.current());
+      formatterOwnedRef.current = true;
+    } else if (formatterOwnedRef.current) {
+      useStore.getState().registerFormatter(null);
+      formatterOwnedRef.current = false;
+    }
+    return () => {
+      if (formatterOwnedRef.current) {
+        useStore.getState().registerFormatter(null);
+        formatterOwnedRef.current = false;
+      }
+    };
+  }, [leafId, activeLeafId]);
 
   // run_request_key (Ctrl+Enter, "运行当前请求") runs at the cursor;
   // the editor key handler is registered once on mount, so it reads
@@ -441,7 +528,7 @@ export function EditorPane() {
         const line = event.target.position?.lineNumber;
         if (!line) return;
         const state = useStore.getState();
-        const current = activeTab(state);
+        const current = leafTab();
         if (!current || current.kind !== "http") return;
         const position = current.requests.findIndex((r) => r.line === line);
         if (position === -1) return;
@@ -479,7 +566,11 @@ export function EditorPane() {
 
     // Persist per-file cursor + scroll (debounced in editorViews.ts).
     const captureView = () => {
-      const path = useStore.getState().activePath;
+      // Read the window's current tab, not the mount-time one.
+      const path = findLeaf(
+        useEditorLayout.getState().layout,
+        leafId,
+      )?.activeTabId;
       const pos = editor.getPosition();
       if (!path || !pos) return;
       rememberEditorView(path, {
@@ -684,6 +775,12 @@ export function EditorPane() {
     return () => window.removeEventListener("beforeunload", flushEditorViews);
   }, []);
 
+  // Drop-zone preview for this window, when a tab drag hovers it.
+  const previewStyle =
+    preview && preview.kind === "split" && preview.leafId === leafId
+      ? previewRect(preview.zone)
+      : null;
+
   const renderEditorSurface = () => {
     if (!tab) {
       return (
@@ -697,7 +794,7 @@ export function EditorPane() {
 
     return (
       <>
-        <EditorToolbar />
+        <EditorToolbar tab={tab} />
         <div className="monaco-root">
           <Editor
             // JSON tabs (env / session files) get Monaco's official JSON
@@ -708,6 +805,12 @@ export function EditorPane() {
             theme="httpc-dark"
             value={tab.content}
             path={tab.path}
+            // Models are owned by the app store's tab registry and shared
+            // across editor windows; disposing one on pane unmount would
+            // drop undo history (and could pull a model out from under
+            // another pane after a tab move). openPath() disposes stale
+            // models explicitly when a closed file is reopened.
+            keepCurrentModel
             onChange={(value) => setContent(value ?? "")}
             onMount={onMount}
             options={{
@@ -738,16 +841,30 @@ export function EditorPane() {
     );
   };
 
+  const isMain = leafId === MAIN_LEAF_ID;
+  const isFocused = leafId === activeLeafId;
+
   // The editor is never unmounted while Settings is a tab: the settings
   // surface is rendered above the (hidden) Monaco instance, so cursor,
   // scroll and buffers survive switching between them.
   return (
-    <main className="editor-pane">
-      <TabBar />
-      <div className="editor-surface" hidden={settingsActive}>
+    <main
+      className={`editor-pane${isFocused ? " active-leaf" : ""}`}
+      style={style}
+      onPointerDownCapture={() => useEditorLayout.getState().setActiveLeaf(leafId)}
+    >
+      <TabBar leafId={leafId} />
+      <div
+        className="editor-surface leaf-editor-area"
+        data-leaf-editor={leafId}
+        hidden={isMain && settingsActive}
+      >
         {renderEditorSurface()}
+        {previewStyle && (
+          <div className="split-preview" style={previewStyle} aria-hidden />
+        )}
       </div>
-      {settingsOpen && (
+      {isMain && settingsOpen && (
         <div className="settings-surface" hidden={!settingsActive}>
           <ErrorBoundary
             fallback={(error) => (

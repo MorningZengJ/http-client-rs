@@ -8,7 +8,7 @@ import {
 } from "@tabler/icons-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
-import { activeTab, useStore } from "../store";
+import { activeTab, useStore, type OpenTab } from "../store";
 import { parentDir } from "../path";
 import { ImportDialog } from "./ImportDialog";
 
@@ -21,10 +21,15 @@ const NEW_ENV = "__new_env__";
  * all button. Env/interceptor tabs hide the whole row. Single requests run
  * from the gutter ▶ or Ctrl+Enter (run at cursor); saving is automatic
  * (debounced), Ctrl+S flushes.
+ *
+ * Split windows pass their own active tab (`tab`) so each pane's toolbar
+ * operates on the file that pane shows, not on whichever file happens to
+ * be globally focused.
  */
-export function EditorToolbar() {
+export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
   const { t } = useTranslation();
-  const tab = useStore(activeTab);
+  const storeTab = useStore(activeTab);
+  const tab = tabProp !== undefined ? tabProp : storeTab;
   const running = useStore((s) => s.running);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
   const runAll = useStore((s) => s.runAll);
@@ -80,7 +85,7 @@ export function EditorToolbar() {
             void newEnvironmentFile(dir);
             return; // keep the current selection in the closed select
           }
-          setActiveEnv(value);
+          setActiveEnv(value, tab.path);
         }}
         // Reachable even with no environments: the "New environment file"
         // entry must stay clickable.
