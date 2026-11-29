@@ -1268,25 +1268,21 @@ body.splitting-row * {
   color: var(--s2xx);
 }
 
-.tree-row.file.active {
-  background: var(--raised-2);
-  color: var(--text);
-  box-shadow: inset 2px 0 0 var(--lamp);
-}
-
-/* Multi-select tint; distinct from the active-tab lamp bar (both show). */
+/* Workspace selection reuses the active-row look: the open tab is
+   already selected, and multi-select rows share the same lamp bar
+   instead of a separate tint. */
+.tree-row.file.active,
 .tree-row.selected {
-  background: var(--lamp-dim);
-  color: var(--text);
-}
-
-.tree-row.selected:hover {
-  background: color-mix(in srgb, var(--lamp-dim) 70%, var(--raised));
-}
-
-.tree-row.file.active.selected {
   background: var(--raised-2);
+  color: var(--text);
   box-shadow: inset 2px 0 0 var(--lamp);
+}
+
+/* Keep the selection look on hover; (0,3,0) outranks `.tree-row:hover`
+   (0,2,0). The lamp bar comes from the rule above and is untouched. */
+.tree-row.selected:hover {
+  background: var(--raised-2);
+  color: var(--text);
 }
 
 .tree-row:focus-visible {
