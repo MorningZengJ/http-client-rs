@@ -422,7 +422,7 @@ async function runWizard({ args, pkg }) {
         console.log("note: GitHub CLI (gh) is missing or not authenticated.");
         const local = await wizardAsk(
           prompter,
-          "Continue with local artifacts only? (Y/n)",
+          "Skip publishing and build local artifacts only? (Y/n)",
           "y",
         );
         if (isYes(local)) {
@@ -447,14 +447,16 @@ async function runWizard({ args, pkg }) {
           );
           const local = await wizardAsk(
             prompter,
-            "Continue with local artifacts only? (Y/n)",
-            "y",
+            "Skip GitHub publishing and build local artifacts only? (y/N)",
+            "n",
           );
           if (isYes(local)) {
             publish = false;
             args.allowDirty = true;
           } else {
-            console.log("Commit/stash the changes, then rerun.");
+            console.log(
+              "Publishing needs a clean tree: commit or stash the changes above, then rerun.",
+            );
             return null;
           }
         }
@@ -1033,10 +1035,31 @@ async function main() {
       notesPath,
     });
   } else {
+    // The notes source may be dirty too (for example after the dirty-tree
+    // fallback); include it so following these steps leaves a complete
+    // release commit instead of silently dropping the notes changes.
+    const releaseFiles = [
+      "gui/package.json",
+      "gui/package-lock.json",
+      "Cargo.toml",
+      "Cargo.lock",
+    ];
+    if (notesInput.mode === "localized") {
+      releaseFiles.push(
+        path.relative(root, notesInput.dir).replaceAll(path.sep, "/"),
+      );
+    } else if (notesInput.mode === "file") {
+      releaseFiles.push(
+        path
+          .relative(root, path.resolve(root, args.notesFile))
+          .replaceAll(path.sep, "/"),
+      );
+    }
+    const files = releaseFiles.join(" ");
     console.log(`
 Next steps (review before running):
-  1. git diff -- gui/package.json gui/package-lock.json Cargo.toml Cargo.lock
-  2. git add gui/package.json gui/package-lock.json Cargo.toml Cargo.lock
+  1. git diff -- ${files}
+  2. git add ${files}
      git commit -m "chore(release): ${tag}"
   3. git tag -a ${tag} -m "httpc ${version}"
      git push origin ${branch}
@@ -1051,7 +1074,8 @@ Next steps (review before running):
      gh:  gh release create ${tag} "${exe}" "${sig}" "${latest}" --title "httpc ${version}" --notes-file "${notesRel}" --latest
   5. Verify: https://github.com/${repo}/releases/latest/download/latest.json
 
-Or re-run with --publish (after \`gh auth login\`) to automate steps 2-4.
+To automate steps 2-4 next time: commit or stash changes so the tree is clean,
+make sure \`gh auth status\` succeeds, then re-run with --publish.
 `);
   }
 
