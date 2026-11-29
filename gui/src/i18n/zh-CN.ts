@@ -199,6 +199,9 @@ const zhCN = {
     closeTabMessage: "关闭前保存对 {{file}} 的修改？",
     closeTabSave: "保存",
     closeTabDiscard: "不保存",
+    closeSettingsTitle: "设置未保存",
+    closeSettingsMessage: "关闭设置并放弃未保存的修改？",
+    closeSettingsDiscard: "放弃",
     closeTabCancel: "取消",
     fileNameRequired: "请输入文件名",
     fileNameInvalid: "文件名无效",
@@ -539,6 +542,15 @@ const zhCN = {
     saved: "已保存",
     testUrlRequired: "请先输入测试地址",
     navAria: "设置分类",
+    page: {
+      unsaved: "有未保存的修改",
+      revert: "撤销修改",
+    },
+    groups: {
+      preferences: "偏好设置",
+      network: "网络与安全",
+      application: "应用",
+    },
     categories: {
       general: {
         label: "通用",
@@ -572,6 +584,10 @@ const zhCN = {
         label: "快捷键",
         desc: "编辑器内运行与补全的按键",
       },
+      about: {
+        label: "关于",
+        desc: "版本、仓库与许可信息",
+      },
     },
     updates: {
       versionTitle: "版本",
@@ -586,11 +602,12 @@ const zhCN = {
     general: {
       language: {
         title: "语言",
+        label: "显示语言",
         description: "自动跟随系统语言；保存后生效。",
         auto: "自动（跟随系统）",
       },
       timing: {
-        title: "时序",
+        title: "请求执行",
       },
       timeout: {
         label: "请求超时（秒）",
@@ -717,8 +734,23 @@ const zhCN = {
       runAll: "运行全部请求",
       suggest: "触发代码提示",
       format: "格式化（选中或整篇）",
+      conflict: "{{binding}} 被多个命令占用",
+      restoreDefaults: "恢复默认",
       fixed:
         "固定键位：Ctrl+S 保存 · Ctrl+点击 跳转定义 · 中键关闭标签 · 行号区 ▶ 运行单请求",
+    },
+    about: {
+      appName: "httpc",
+      tagline: "轻量级桌面 .http 客户端",
+      versionSection: "版本",
+      appVersion: "应用",
+      tauriVersion: "Tauri",
+      reactVersion: "React",
+      rustCore: "Rust 核心",
+      projectSection: "项目",
+      repository: "GitHub 仓库",
+      openRepository: "打开仓库",
+      license: "开源许可",
     },
     widgets: {
       keyBindingDescription: "点击输入框后按下组合键",

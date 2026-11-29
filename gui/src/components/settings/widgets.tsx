@@ -168,19 +168,23 @@ export function KeyBindingInput({
   label,
   value,
   onChange,
+  width = 220,
 }: {
-  label: string;
+  label?: string;
   value: string;
   onChange: (binding: string) => void;
+  width?: number | string;
 }) {
   const { t } = useTranslation();
   return (
     <TextInput
-      label={label}
+      aria-label={label}
+      {...(label ? { label } : {})}
       description={value ? undefined : t("settings.widgets.keyBindingDescription")}
       value={formatBinding(value)}
       placeholder={t("settings.widgets.keyBindingPlaceholder")}
       readOnly
+      w={width}
       {...stField}
       onKeyDown={(event) => {
         event.preventDefault();

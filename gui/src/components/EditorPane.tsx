@@ -5,6 +5,8 @@ import { activeTab, useStore } from "../store";
 import { api } from "../api";
 import { TabBar } from "./TabBar";
 import { EditorToolbar } from "./EditorToolbar";
+import { ErrorBoundary } from "./ErrorBoundary";
+import { SettingsView } from "./settings/SettingsView";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
 import { registerRunRequestCompletions } from "../editor/interceptorHints";
 import { registerHttpLanguage } from "../editor/httpLanguage";
@@ -48,6 +50,8 @@ export function EditorPane() {
   const selectedIndex = tab?.selectedIndex ?? null;
   const requests = tab?.requests ?? [];
   const diagnostics = tab?.diagnostics ?? [];
+  const settingsOpen = useStore((s) => s.settingsOpen);
+  const settingsActive = useStore((s) => s.settingsActive);
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   // Flips true from onMount so effects that need a live editor re-run
@@ -680,59 +684,83 @@ export function EditorPane() {
     return () => window.removeEventListener("beforeunload", flushEditorViews);
   }, []);
 
-  if (!tab) {
-    return (
-      <main className="editor-pane">
-        <TabBar />
+  const renderEditorSurface = () => {
+    if (!tab) {
+      return (
         <div className="editor-empty">
           <div className="mark">httpc</div>
           <p>{t("editor.emptyTitle")}</p>
           <div className="hint">{t("editor.emptyHint")}</div>
         </div>
-      </main>
-    );
-  }
+      );
+    }
 
+    return (
+      <>
+        <EditorToolbar />
+        <div className="monaco-root">
+          <Editor
+            // JSON tabs (env / session files) get Monaco's official JSON
+            // language service: syntax validation + completions for free.
+            // Interceptor tabs use Monaco's JS/TS services (the full
+            // monaco-editor bundle is loaded in editor/setup.ts).
+            language={languageIdForPath(tab.path)}
+            theme="httpc-dark"
+            value={tab.content}
+            path={tab.path}
+            onChange={(value) => setContent(value ?? "")}
+            onMount={onMount}
+            options={{
+              fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
+              fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
+              lineHeight: 21,
+              minimap: { enabled: false },
+              glyphMargin: true,
+              automaticLayout: true,
+              scrollBeyondLastLine: false,
+              renderWhitespace: "none",
+              tabSize: 2,
+              // `<>` response-ref groups fold by default (Imports kind);
+              // spelled out although it is also Monaco's default.
+              foldingImportsByDefault: true,
+              wordWrap: settings?.word_wrap === false ? "off" : "on",
+              smoothScrolling: true,
+              padding: { top: 12, bottom: 12 },
+              scrollbar: {
+                verticalScrollbarSize: 10,
+                horizontalScrollbarSize: 10,
+              },
+            }}
+            loading={<div className="editor-empty">{t("editor.loading")}</div>}
+          />
+        </div>
+      </>
+    );
+  };
+
+  // The editor is never unmounted while Settings is a tab: the settings
+  // surface is rendered above the (hidden) Monaco instance, so cursor,
+  // scroll and buffers survive switching between them.
   return (
     <main className="editor-pane">
       <TabBar />
-      <EditorToolbar />
-      <div className="monaco-root">
-        <Editor
-          // JSON tabs (env / session files) get Monaco's official JSON
-          // language service: syntax validation + completions for free.
-          // Interceptor tabs use Monaco's JS/TS services (the full
-          // monaco-editor bundle is loaded in editor/setup.ts).
-          language={languageIdForPath(tab.path)}
-          theme="httpc-dark"
-          value={tab.content}
-          path={tab.path}
-          onChange={(value) => setContent(value ?? "")}
-          onMount={onMount}
-          options={{
-            fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
-            fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
-            lineHeight: 21,
-            minimap: { enabled: false },
-            glyphMargin: true,
-            automaticLayout: true,
-            scrollBeyondLastLine: false,
-            renderWhitespace: "none",
-            tabSize: 2,
-            // `<>` response-ref groups fold by default (Imports kind);
-            // spelled out although it is also Monaco's default.
-            foldingImportsByDefault: true,
-            wordWrap: settings?.word_wrap === false ? "off" : "on",
-            smoothScrolling: true,
-            padding: { top: 12, bottom: 12 },
-            scrollbar: {
-              verticalScrollbarSize: 10,
-              horizontalScrollbarSize: 10,
-            },
-          }}
-          loading={<div className="editor-empty">{t("editor.loading")}</div>}
-        />
+      <div className="editor-surface" hidden={settingsActive}>
+        {renderEditorSurface()}
       </div>
+      {settingsOpen && (
+        <div className="settings-surface" hidden={!settingsActive}>
+          <ErrorBoundary
+            fallback={(error) => (
+              <div className="settings-error">
+                {t("app.errorBoundaryTitle", { error: String(error) })}
+                <div className="hint">{t("app.errorBoundaryHint")}</div>
+              </div>
+            )}
+          >
+            <SettingsView />
+          </ErrorBoundary>
+        </div>
+      )}
     </main>
   );
 }

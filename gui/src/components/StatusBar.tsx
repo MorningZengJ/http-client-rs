@@ -48,6 +48,7 @@ export function StatusBar() {
   const toggleOffline = useStore((s) => s.toggleOffline);
   const cursor = useStore((s) => s.cursor);
   const formatter = useStore((s) => s.formatter);
+  const settingsActive = useStore((s) => s.settingsActive);
   const updatePhase = useUpdates((s) => s.phase);
   const updateInfo = useUpdates((s) => s.info);
   const updateProgress = useUpdates((s) => s.progress);
@@ -173,8 +174,8 @@ export function StatusBar() {
 
       {/* Editor readout (was its own row under the buffer): language ·
           cursor · encoding · size · 格式化, parked left of Online.
-          Hidden with no open tab. */}
-      {tab && (
+          Hidden with no open tab and while Settings owns the surface. */}
+      {tab && !settingsActive && (
         <>
           <span className="st-seg">
             <span className="lang-chip">

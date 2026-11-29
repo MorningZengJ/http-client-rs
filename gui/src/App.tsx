@@ -15,7 +15,6 @@ import { HistoryExchangePanel } from "./components/HistoryExchangePanel";
 import { ExternalConflictDialog } from "./components/ExternalConflictDialog";
 import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
-import { SettingsModal } from "./components/SettingsModal";
 import { StatusBar } from "./components/StatusBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateDialog } from "./components/UpdateDialog";
@@ -155,7 +154,6 @@ function MoveOverlay() {
 
 function App() {
   const { t } = useTranslation();
-  const settingsOpen = useStore((s) => s.settingsOpen);
   const settingsLoaded = useStore((s) => s.settings !== null);
   const zones = useLayout((s) => s.zones);
   const visible = useLayout((s) => s.visible);
@@ -282,7 +280,7 @@ function App() {
       const undo = key === "z" && !e.shiftKey;
       const redo = key === "y" || (key === "z" && e.shiftKey);
       if (!undo && !redo) return;
-      if (useStore.getState().settingsOpen) return;
+      if (useStore.getState().settingsActive) return;
       const target = e.target instanceof Element ? e.target : null;
       if (
         target?.closest(
@@ -328,7 +326,7 @@ function App() {
           | "Digit4"
       ];
       if (!idx) return;
-      if (useStore.getState().settingsOpen) return;
+      if (useStore.getState().settingsActive) return;
       e.preventDefault();
       useLayout.getState().toggleTool(idx);
     };
@@ -528,19 +526,6 @@ function App() {
       <StatusBar />
       <NotificationBanners />
       <UpdateBanner />
-      {/* Keyed by open-state: a crashed dialog resets on next open
-          instead of staying broken for the whole session. */}
-      <ErrorBoundary
-        key={settingsOpen ? "settings-open" : "settings-closed"}
-        fallback={(error) => (
-          <div className="settings-error">
-            {t("app.errorBoundaryTitle", { error: String(error) })}
-            <div className="hint">{t("app.errorBoundaryHint")}</div>
-          </div>
-        )}
-      >
-        <SettingsModal />
-      </ErrorBoundary>
       {/* A broken update dialog must not block the editor: fail closed. */}
       <ErrorBoundary fallback={() => null}>
         <UpdateDialog />

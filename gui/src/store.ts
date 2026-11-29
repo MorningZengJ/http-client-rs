@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
-import { message, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ask, message, open as openDialog } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { bumpDebug } from "./debug";
 import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
@@ -185,14 +185,23 @@ export interface AppState {
    * through the settings dialog, never from here.
    */
   settings: AppSettings | null;
-  /** The settings dialog is open. */
-  settingsOpen: boolean;
   /**
-   * Category the settings dialog opens on — written by
-   * `openSettings(category)`, read once per open by SettingsModal
-   * (sidebar picks afterwards live in the dialog's local state).
+   * The Settings workspace tab exists in the tab strip. It is a
+   * singleton pseudo-tab: never a file, never saved, never restored
+   * into the session.
+   */
+  settingsOpen: boolean;
+  /** The Settings view is the visible surface (a file tab may also be
+   *  active underneath; switching back restores it untouched). */
+  settingsActive: boolean;
+  /**
+   * Category shown by the Settings view. Lives here (not in the view)
+   * so switching tabs or reopening keeps the last location, and
+   * `openSettings(category)` can route from other pages.
    */
   settingsCategory: string;
+  /** The settings draft has unsaved edits (set by SettingsView). */
+  settingsDirty: boolean;
   /**
    * Simulated offline (status bar toggle), session-only: runs fail
    * fast until switched back; never persisted, restarts online.
@@ -230,8 +239,17 @@ export interface AppState {
   setSettings: (settings: AppSettings) => void;
   /** Persist + apply a skin immediately (appearance page, click-to-commit). */
   commitSkin: (skin: SkinKind) => Promise<void>;
+  /** Open (or focus) the Settings tab, optionally routed to a category. */
   openSettings: (category?: string) => void;
+  /** Close the Settings tab and drop its draft. */
   closeSettings: () => void;
+  /** Show the Settings view again (it is open but a file is active). */
+  activateSettings: () => void;
+  /** Close the Settings tab, confirming first when the draft is dirty. */
+  requestCloseSettings: () => Promise<void>;
+  /** Switch the Settings category (persists across tab switches). */
+  setSettingsCategory: (category: string) => void;
+  setSettingsDirty: (dirty: boolean) => void;
   /** Flip the simulated offline flag that gates `runSelected`/`runAll`. */
   toggleOffline: () => void;
 
@@ -1535,7 +1553,9 @@ export const useStore = create<AppState>((set, get) => {
     responseRefIndex: {},
     settings: null,
     settingsOpen: false,
+    settingsActive: false,
     settingsCategory: "general",
+    settingsDirty: false,
     offline: false,
     history: [],
     selectedHistoryId: null,
@@ -1602,11 +1622,50 @@ export const useStore = create<AppState>((set, get) => {
         });
       }
     },
-    openSettings(category = "general") {
-      set({ settingsOpen: true, settingsCategory: category });
+    openSettings(category) {
+      // Reopening an already-open tab keeps its draft and last
+      // category; an explicit category (status-bar proxy, a future
+      // deep link) routes the existing view instead of resetting it.
+      set({
+        settingsOpen: true,
+        settingsActive: true,
+        settingsCategory: category ?? get().settingsCategory,
+      });
     },
     closeSettings() {
-      set({ settingsOpen: false });
+      set({
+        settingsOpen: false,
+        settingsActive: false,
+        settingsDirty: false,
+      });
+    },
+    activateSettings() {
+      if (!get().settingsOpen) return;
+      set({ settingsActive: true });
+    },
+    async requestCloseSettings() {
+      if (get().settingsDirty) {
+        let confirmed = true;
+        try {
+          confirmed = await ask(i18n.t("store.closeSettingsMessage"), {
+            title: i18n.t("store.closeSettingsTitle"),
+            kind: "warning",
+            okLabel: i18n.t("store.closeSettingsDiscard"),
+            cancelLabel: i18n.t("common.cancel"),
+          });
+        } catch {
+          // No dialog backend (browser/mock): closing is the only
+          // sensible outcome, same as the pre-tab close button.
+        }
+        if (!confirmed) return;
+      }
+      get().closeSettings();
+    },
+    setSettingsCategory(category) {
+      set({ settingsCategory: category });
+    },
+    setSettingsDirty(dirty) {
+      if (get().settingsDirty !== dirty) set({ settingsDirty: dirty });
     },
     toggleOffline() {
       set({ offline: !get().offline });
@@ -1741,6 +1800,9 @@ export const useStore = create<AppState>((set, get) => {
         set({
           tabs: [...get().tabs, tab],
           activePath: tab.path,
+          // A newly opened file is what the user is looking at now;
+          // Settings stays in the strip but gives up the surface.
+          settingsActive: false,
         });
         missingNotified.delete(normalizePath(opened.path));
         persistTabs();
@@ -1758,8 +1820,11 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     activateTab(path) {
-      if (get().activePath === path || !tabByPath(path)) return;
-      set({ activePath: path });
+      // Clicking the already-active file still means "show the file"
+      // when the Settings view is currently on top.
+      if (get().activePath === path && !get().settingsActive) return;
+      if (!tabByPath(path)) return;
+      set({ activePath: path, settingsActive: false });
       persistTabs();
       scheduleRefresh(path);
     },

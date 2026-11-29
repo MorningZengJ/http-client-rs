@@ -66,7 +66,6 @@
   --st-border: #303641;
   --st-hover: #272c36;
   --st-accent-hover: color-mix(in srgb, var(--lamp) 86%, #ffffff);
-  --st-dlg-radius: 14px;
   --st-radius: 11px;
 }
 
@@ -1812,105 +1811,156 @@ body.splitting-row * {
   font-family: var(--font-mono);
 }
 
-.settings-body {
-  display: flex;
-  width: 100%;
+/* The editor and the settings surface share the pane; only one is
+   visible. `hidden` needs an explicit display rule because the flex
+   layout below would otherwise win over the UA stylesheet. */
+.editor-surface {
   flex: 1 1 auto;
   min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.editor-surface[hidden],
+.settings-surface[hidden] {
+  display: none;
+}
+
+.settings-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- settings workspace: rail + scrolling page + footer ---- */
+
+.settings-view {
+  --settings-rail-w: 200px;
+  --settings-pad: 28px;
+  --settings-gap: 28px;
+  --settings-row-h: 68px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
   background: var(--st-bg);
 }
 
-/* ---- sidebar: line icon + label, soft fill, brand edge ---- */
-
-.settings-nav {
-  flex: 0 0 152px;
+.settings-rail {
+  flex: 0 0 var(--settings-rail-w);
   display: flex;
   flex-direction: column;
-  gap: 3px;
-  padding: 12px 10px;
+  gap: 18px;
+  padding: 18px 10px;
+  overflow-y: auto;
   background: var(--st-sidebar);
   border-right: 1px solid var(--st-border);
-  /* The rail scrolls by itself when the category list outgrows the
-     dialog — independent from the content panel's scrollbar. */
-  overflow-y: auto;
 }
 
-.settings-nav-item {
+.settings-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-rail-title {
+  padding: 0 10px 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--st-text-3);
+}
+
+.settings-rail-item {
   position: relative;
   display: flex;
   align-items: center;
   gap: 9px;
-  background: none;
+  min-height: 30px;
+  padding: 6px 10px;
   border: none;
+  border-radius: 7px;
+  background: transparent;
   color: var(--st-text-2);
   font-family: var(--font-ui);
   font-size: 13px;
   text-align: left;
-  padding: 8px 26px 8px 11px;
-  border-radius: 8px;
   cursor: pointer;
   transition: background-color 140ms ease, color 140ms ease;
 }
 
-.settings-nav-item:hover {
+.settings-rail-item:hover {
   background: var(--st-hover);
   color: var(--st-text);
 }
 
-.settings-nav-icon {
+.settings-rail-icon {
   flex: 0 0 auto;
   color: var(--st-text-3);
   transition: color 140ms ease;
 }
 
-.settings-nav-item:hover .settings-nav-icon {
+.settings-rail-item:hover .settings-rail-icon {
   color: var(--st-text-2);
 }
 
-/* Selected: soft dark fill + thin brand edge + lit icon. The LED dot
-   stays behind `--sel-dot` (rack's tell, invisible elsewhere). */
-.settings-nav-item.active {
+/* Selected: soft low-saturation fill + 2px accent edge + lit icon. */
+.settings-rail-item.active {
   background: var(--st-hover);
   color: var(--st-text);
   font-weight: 500;
   box-shadow: inset 2px 0 0 var(--lamp);
 }
 
-.settings-nav-item.active .settings-nav-icon {
+.settings-rail-item.active .settings-rail-icon {
   color: var(--lamp);
 }
 
-.settings-nav-item.active::before {
-  content: "";
-  position: absolute;
-  right: 9px;
-  top: 50%;
-  width: 6px;
-  height: 6px;
-  transform: translateY(-50%);
-  border-radius: 50%;
-  background: var(--lamp);
-  box-shadow: 0 0 7px var(--lamp-glow);
-  opacity: var(--sel-dot, 0);
-}
-
-.settings-nav-label {
+.settings-rail-label {
   flex: 1;
   min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
-/* ---- panel: eyebrow → title → purpose → group cards ---- */
-
-.settings-panel {
-  flex: 1;
+.settings-main {
+  flex: 1 1 auto;
   min-width: 0;
-  padding: var(--panel-pad, 24px);
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
   overflow-y: auto;
 }
 
-.settings-panel-head {
-  padding-bottom: 14px;
-  margin-bottom: 16px;
+/* The surface is focused programmatically on activation; the visible
+   focus ring belongs to the controls, not the whole pane. */
+.settings-scroll:focus {
+  outline: none;
+}
+
+.settings-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: var(--settings-pad) var(--settings-pad) 44px;
+}
+
+.settings-loading {
+  padding: 24px 0;
+}
+
+/* ---- page: eyebrow → title → purpose → hairline ---- */
+
+.settings-page-head {
+  padding-bottom: 18px;
+  margin-bottom: 26px;
   border-bottom: 1px solid var(--st-border);
 }
 
@@ -1937,51 +1987,195 @@ body.splitting-row * {
   background: var(--lamp);
 }
 
-.settings-panel-title {
+.settings-page-title {
   margin-top: 8px;
   font-family: var(--font-ui);
-  font-size: 20px;
+  font-size: 22px;
   font-weight: 600;
   line-height: 1.25;
   letter-spacing: -0.01em;
   color: var(--st-text);
 }
 
-.settings-desc {
+.settings-page-desc {
   margin-top: 6px;
   font-size: 13px;
   line-height: 1.5;
   color: var(--st-text-2);
 }
 
-.settings-groups {
+/* ---- section: uppercase heading + rows separated by a hairline ---- */
+
+.settings-section {
   display: flex;
   flex-direction: column;
-  gap: 14px;
 }
 
-.settings-group {
-  display: flex;
-  flex-direction: column;
-  gap: 12px;
-  background: var(--st-card);
-  border: 1px solid var(--st-border);
-  border-radius: var(--st-radius, 11px);
-  padding: 20px 22px;
+.settings-section + .settings-section {
+  margin-top: var(--settings-gap);
 }
 
-.settings-group-title {
-  font-size: 13.5px;
+.settings-section-head {
+  margin-bottom: 4px;
+}
+
+.settings-section-title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
   font-weight: 600;
-  letter-spacing: 0.01em;
-  color: var(--st-text);
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--st-text-3);
 }
 
-.settings-group-hint {
-  margin-top: -6px;
+.settings-section-hint {
+  margin: 6px 0 0;
+  max-width: 620px;
   font-size: 12px;
   line-height: 1.5;
   color: var(--st-text-3);
+}
+
+.settings-section-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- row: text on the left, control on the right ---- */
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: var(--settings-row-h);
+  padding: 10px 0;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--st-border);
+}
+
+.settings-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.settings-row-info {
+  min-width: 0;
+}
+
+.settings-row-label {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--st-text);
+}
+
+.settings-row-desc {
+  margin-top: 3px;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-text-3);
+}
+
+.settings-row-control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-row.stacked .settings-row-control {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* Full-width control placed directly under a section heading. */
+.settings-control-block {
+  padding-top: 6px;
+}
+
+.settings-control-block .st-segment {
+  width: 100%;
+}
+
+.settings-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* ---- inline status lines ---- */
+
+.settings-status {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-status--muted {
+  color: var(--st-text-3);
+}
+
+.settings-status--success {
+  color: var(--s2xx);
+}
+
+.settings-status--error {
+  color: var(--s4xx);
+}
+
+.settings-status--warning {
+  color: var(--m-put);
+}
+
+/* ---- about: wordmark hero ---- */
+
+.settings-about-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: var(--settings-gap);
+  padding: 20px 22px;
+  background: var(--st-card);
+  border: 1px solid var(--st-border);
+  border-radius: var(--st-radius);
+}
+
+.settings-about-mark {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--lamp);
+  white-space: nowrap;
+}
+
+.settings-about-mark::before {
+  content: "▸ ";
+  opacity: 0.65;
+}
+
+.settings-about-name {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--st-text);
+}
+
+.settings-about-tagline {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-text-2);
 }
 
 /* ---- directory output-path tree (Settings → Workspace) ---- */
@@ -2113,8 +2307,8 @@ span.out-rule-chevron:hover {
 }
 
 .st-input {
-  height: 38px;
-  min-height: 38px;
+  height: 34px;
+  min-height: 34px;
 }
 
 .st-textarea {
@@ -2211,7 +2405,7 @@ span.out-rule-chevron:hover {
   display: inline-flex;
   align-items: center;
   gap: 7px;
-  height: 38px;
+  height: 34px;
   padding: 0 16px;
   background: var(--st-input);
   border: 1px solid var(--st-border);
@@ -2256,20 +2450,33 @@ span.out-rule-chevron:hover {
   color: var(--s4xx);
 }
 
-/* ---- footer: hairline, quiet cancel, brand save ---- */
+/* ---- footer: hairline, dirty marker, quiet revert, brand save ---- */
 
 .settings-footer {
   flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px var(--settings-pad);
   border-top: 1px solid var(--st-border);
   background: var(--st-bg);
-  padding: 13px 22px;
-  margin: 0;
+}
+
+.settings-footer-spacer {
+  flex: 1 1 auto;
+}
+
+.settings-unsaved {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--st-text-3);
 }
 
 .settings-footer .st-btn-cancel {
-  height: 38px;
+  height: 34px;
   padding: 0 16px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: #1d212a;
   border-color: var(--st-border);
   color: var(--st-text-2);
@@ -2283,9 +2490,9 @@ span.out-rule-chevron:hover {
 }
 
 .settings-footer .st-btn-save {
-  height: 38px;
+  height: 34px;
   padding: 0 18px;
-  border-radius: 9px;
+  border-radius: 8px;
   background: var(--lamp);
   border-color: transparent;
   color: #1c130a;
@@ -2304,23 +2511,6 @@ span.out-rule-chevron:hover {
 .settings-footer .st-btn-save:disabled {
   opacity: 0.5;
   filter: grayscale(30%);
-}
-
-.st-save-error {
-  color: var(--s4xx);
-  font-size: 12px;
-  align-self: center;
-}
-
-/* ---- title-bar close ---- */
-
-.settings-close {
-  transition: background-color 140ms ease, color 140ms ease;
-}
-
-.settings-close:hover {
-  background: var(--st-hover);
-  color: var(--st-text);
 }
 
 /* ---- appearance: skin picker ---- */
@@ -2489,11 +2679,63 @@ span.out-rule-chevron:hover {
   color: var(--st-text-2);
 }
 
-/* ---- reduced motion: dialog transitions only ---- */
+/* ---- responsive: keep the rail and rows readable when narrow ---- */
+
+@media (max-width: 1000px) {
+  .settings-view {
+    --settings-rail-w: 176px;
+    --settings-pad: 22px;
+  }
+}
+
+@media (max-width: 760px) {
+  .settings-view {
+    --settings-rail-w: 54px;
+    --settings-pad: 16px;
+    --settings-row-h: 60px;
+  }
+
+  .settings-rail {
+    padding: 14px 6px;
+    gap: 12px;
+  }
+
+  .settings-rail-title {
+    display: none;
+  }
+
+  .settings-rail-item {
+    justify-content: center;
+    padding: 8px 0;
+  }
+
+  .settings-rail-label {
+    display: none;
+  }
+
+  .settings-row {
+    gap: 14px;
+  }
+
+  .settings-row-control {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
+  .settings-row.stacked .settings-row-control {
+    flex: 1 1 auto;
+  }
+
+  .settings-footer {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- reduced motion: settings transitions only ---- */
 
 @media (prefers-reduced-motion: reduce) {
-  .settings-nav-item,
-  .settings-nav-icon,
+  .settings-rail-item,
+  .settings-rail-icon,
   .st-input,
   .st-textarea,
   .st-segment-item,
@@ -2501,7 +2743,6 @@ span.out-rule-chevron:hover {
   .skin-card,
   .settings-footer .st-btn-cancel,
   .settings-footer .st-btn-save,
-  .settings-close,
   .st-spin {
     transition: none;
     animation: none;
@@ -2585,6 +2826,12 @@ span.out-rule-chevron:hover {
 
 .tab-icon.f-file {
   color: var(--muted);
+}
+
+/* Settings is a workspace surface, not a file: tint its gear with the
+   active skin's accent so it reads as the entry point it is. */
+.tab-icon.f-settings {
+  color: var(--lamp);
 }
 
 .tab-name {

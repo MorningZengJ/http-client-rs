@@ -2,6 +2,7 @@ import {
   IconCode,
   IconDownload,
   IconFolder,
+  IconInfoCircle,
   IconKeyboard,
   IconLayoutGrid,
   IconPalette,
@@ -13,16 +14,20 @@ import {
  * The single source of truth for settings categories: nav label,
  * mono eyebrow (settings.toml truth), one-line purpose, and the
  * sidebar's line icon (Tabler — Mantine's official icon set).
+ *
+ * Categories are grouped into three semantic rails; the order here
+ * is the order shown in the rail.
  */
 export type CategoryId =
   | "general"
   | "appearance"
   | "editor"
+  | "shortcuts"
   | "proxy"
   | "security"
   | "workspace"
   | "updates"
-  | "shortcuts";
+  | "about";
 
 export interface CategoryMeta {
   id: CategoryId;
@@ -35,7 +40,7 @@ export interface CategoryMeta {
   icon: typeof IconCode;
 }
 
-export const CATEGORIES = [
+const CATEGORY_LIST: readonly CategoryMeta[] = [
   {
     id: "general",
     labelKey: "settings.categories.general.label",
@@ -56,6 +61,13 @@ export const CATEGORIES = [
     eyebrow: "EDITOR",
     descKey: "settings.categories.editor.desc",
     icon: IconCode,
+  },
+  {
+    id: "shortcuts",
+    labelKey: "settings.categories.shortcuts.label",
+    eyebrow: "SHORTCUTS",
+    descKey: "settings.categories.shortcuts.desc",
+    icon: IconKeyboard,
   },
   {
     id: "proxy",
@@ -86,17 +98,48 @@ export const CATEGORIES = [
     icon: IconDownload,
   },
   {
-    id: "shortcuts",
-    labelKey: "settings.categories.shortcuts.label",
-    eyebrow: "SHORTCUTS",
-    descKey: "settings.categories.shortcuts.desc",
-    icon: IconKeyboard,
+    id: "about",
+    labelKey: "settings.categories.about.label",
+    eyebrow: "ABOUT",
+    descKey: "settings.categories.about.desc",
+    icon: IconInfoCircle,
   },
-] as const satisfies readonly CategoryMeta[];
+];
+
+/** Groups of categories, shown as small low-contrast rail titles. */
+export interface SettingsGroup {
+  id: string;
+  /** Translation key for the group heading above its categories. */
+  labelKey: `settings.groups.${string}`;
+  categories: readonly CategoryMeta[];
+}
+
+export const SETTINGS_GROUPS = [
+  {
+    id: "preferences",
+    labelKey: "settings.groups.preferences",
+    categories: CATEGORY_LIST.slice(0, 4),
+  },
+  {
+    id: "network",
+    labelKey: "settings.groups.network",
+    categories: CATEGORY_LIST.slice(4, 6),
+  },
+  {
+    id: "application",
+    labelKey: "settings.groups.application",
+    categories: CATEGORY_LIST.slice(6),
+  },
+] as const satisfies readonly SettingsGroup[];
 
 export type CategoryLabelId = CategoryId;
 
+/** Is this string one of the known categories? */
+export function isCategoryId(value: string): value is CategoryId {
+  return CATEGORY_LIST.some((entry) => entry.id === value);
+}
+
 /** Meta for the active category (falls back to the first entry). */
 export function categoryMeta(id: string): CategoryMeta {
-  return CATEGORIES.find((entry) => entry.id === id) ?? CATEGORIES[0];
+  return CATEGORY_LIST.find((entry) => entry.id === id) ?? CATEGORY_LIST[0]!;
 }

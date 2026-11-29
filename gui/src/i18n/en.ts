@@ -205,6 +205,10 @@ const en = {
     closeTabMessage: "Save changes to {{file}} before closing?",
     closeTabSave: "Save",
     closeTabDiscard: "Discard",
+    closeSettingsTitle: "Unsaved settings",
+    closeSettingsMessage:
+      "Close Settings and discard the unsaved changes?",
+    closeSettingsDiscard: "Discard",
     closeTabCancel: "Cancel",
     fileNameRequired: "File name is required",
     fileNameInvalid: "Invalid file name",
@@ -563,6 +567,15 @@ const en = {
     saved: "Saved",
     testUrlRequired: "Enter a test URL first",
     navAria: "Settings categories",
+    page: {
+      unsaved: "Unsaved changes",
+      revert: "Revert",
+    },
+    groups: {
+      preferences: "Preferences",
+      network: "Network & Security",
+      application: "Application",
+    },
     categories: {
       general: {
         label: "General",
@@ -596,6 +609,10 @@ const en = {
         label: "Shortcuts",
         desc: "Keys for running and completion in the editor",
       },
+      about: {
+        label: "About",
+        desc: "Version, repository and license information",
+      },
     },
     updates: {
       versionTitle: "Version",
@@ -611,11 +628,12 @@ const en = {
     general: {
       language: {
         title: "Language",
+        label: "Display language",
         description: "Auto follows the system language; changes apply after Save.",
         auto: "Auto (System)",
       },
       timing: {
-        title: "Timing",
+        title: "Request execution",
       },
       timeout: {
         label: "Request timeout (seconds)",
@@ -744,8 +762,23 @@ const en = {
       runAll: "Run all requests",
       suggest: "Trigger code completion",
       format: "Format (selection or whole file)",
+      conflict: "{{binding}} is assigned to more than one command",
+      restoreDefaults: "Restore defaults",
       fixed:
         "Fixed keys: Ctrl+S save · Ctrl+Click go to definition · middle-click close tab · gutter ▶ run single request",
+    },
+    about: {
+      appName: "httpc",
+      tagline: "A lightweight .http client for the desktop",
+      versionSection: "Versions",
+      appVersion: "Application",
+      tauriVersion: "Tauri",
+      reactVersion: "React",
+      rustCore: "Rust core",
+      projectSection: "Project",
+      repository: "GitHub repository",
+      openRepository: "Open repository",
+      license: "License",
     },
     widgets: {
       keyBindingDescription: "Click the input, then press the shortcut",

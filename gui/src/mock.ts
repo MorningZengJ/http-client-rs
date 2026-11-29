@@ -7,7 +7,46 @@
 import type { AppState } from "./store";
 import { makeHistoryId } from "./history";
 import { useNotifications, type NotificationEntry } from "./notifications";
-import type { HistoryEntry, RunResult } from "./types";
+import type { AppSettings, HistoryEntry, RunResult } from "./types";
+
+/**
+ * Design-review settings snapshot. The Settings tab otherwise asks the
+ * backend for the real file and falls back to the store; seeding it
+ * here keeps `#mock` usable without Tauri.
+ */
+const mockSettings: AppSettings = {
+  request_timeout_secs: 30,
+  auto_save_idle_secs: 0,
+  font_family:
+    "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace",
+  font_size: 13,
+  completion_ignore_case: true,
+  word_wrap: true,
+  trust_all_certs: false,
+  interceptors_enabled: true,
+  auto_check_updates: true,
+  auto_download_updates: false,
+  ignored_dirs: ["node_modules", "target", "dist", "build"],
+  import_append_position: "tail",
+  run_request_key: "ctrl+enter",
+  run_all_key: "ctrl+alt+enter",
+  trigger_suggest_key: "alt+/",
+  format_key: "ctrl+alt+l",
+  skin: "console",
+  language: "en",
+  proxy: {
+    mode: "manual",
+    manual: {
+      protocol: "http",
+      host: "127.0.0.1",
+      port: 7890,
+      username: null,
+      password: null,
+    },
+    last_test_url: "https://example.com",
+  },
+  response_output: { enabled: false, dir: "", rules: [] },
+};
 
 export function isMockRequested(): boolean {
   return (
@@ -190,6 +229,7 @@ export function mockState(): Partial<AppState> {
   ];
 
   const state: Partial<AppState> = {
+    settings: mockSettings,
     tabs: [
       {
         path: "C:/demo/alarms.http",
