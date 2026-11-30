@@ -22,7 +22,8 @@ import {
   responseRefSignature,
 } from "./responseRefs";
 import { applySkin } from "./skins";
-import { useEditorLayout } from "./editorLayout";
+import { workspaceBridge } from "./workspaceBridge";
+import { SETTINGS_TAB_ID } from "./workspaceModel";
 import { mergeImportEnvironment } from "./import/envFile";
 import { pathsTouchedBy, topmostPaths } from "./workspaceSelection";
 import type {
@@ -134,6 +135,14 @@ export interface AppState {
   tabs: OpenTab[];
   /** Path of the visible tab; `null` when no tab is open. */
   activePath: string | null;
+  /**
+   * The latest "select this file in the workspace tree" request (IDEA's
+   * always-select-opened-file behavior). `seq` makes repeated requests
+   * for the same path distinct.
+   */
+  treeSelectRequest: { path: string; seq: number } | null;
+  /** Ask the workspace tree to collapse its selection to `path`. */
+  selectInTree: (path: string) => void;
   running: boolean;
   /**
    * Cursor target to apply once `path` becomes the active tab — set by
@@ -143,7 +152,8 @@ export interface AppState {
   pendingReveal: { path: string; line: number; column: number } | null;
   /**
    * `<>` groups to fold once the editor has applied `content` — set by
-   * execute() after an auto-insert, consumed (and cleared) by EditorPane.
+   * execute() after an auto-insert, consumed (and cleared) by the
+   * editor tab content.
    * `seq` disambiguates repeated requests for the same lines.
    */
   pendingFold: {
@@ -154,13 +164,13 @@ export interface AppState {
   } | null;
   /**
    * Editor cursor (Ln/Col) for the status bar — fed by Monaco events
-   * in EditorPane; stale once no tab is open (the bar hides the
+   * in the editor tab content; stale once no tab is open (the bar hides the
    * segment then, so it is never displayed).
    */
   cursor: { line: number; column: number };
   /**
-   * Formats the active buffer, registered by EditorPane for the
-   * status bar's 格式化 button; `null` while no pane is mounted.
+   * Formats the active buffer, registered by the active editor tab for
+   * the status bar's 格式化 button; `null` while no pane is mounted.
    */
   formatter: (() => void) | null;
   setCursor: (line: number, column: number) => void;
@@ -251,6 +261,17 @@ export interface AppState {
   /** Switch the Settings category (persists across tab switches). */
   setSettingsCategory: (category: string) => void;
   setSettingsDirty: (dirty: boolean) => void;
+  /**
+   * Reconcile the global UI state with the workspace model after a
+   * layout change. The model is the source of truth for the active
+   * file and for the Settings tab; this only writes store fields (it
+   * never calls back into the bridge, so no update loop can form).
+   */
+  syncFromModel: (next: {
+    activePath: string | null;
+    settingsOpen: boolean;
+    settingsActive: boolean;
+  }) => void;
   /** Flip the simulated offline flag that gates `runSelected`/`runAll`. */
   toggleOffline: () => void;
 
@@ -301,6 +322,8 @@ export interface AppState {
   /** Re-delete the most recently undone workspace deletion. */
   redoWorkspaceDelete: () => Promise<RedoOutcome | null>;
   setContent: (content: string) => void;
+  /** Write a tab's buffer by path (per-tab editor content). */
+  setContentAt: (path: string, content: string) => void;
   selectRequest: (index: number) => void;
   /** Show one history entry in the Request/Response panels. */
   selectHistory: (id: string) => void;
@@ -1064,10 +1087,11 @@ export const useStore = create<AppState>((set, get) => {
       ),
     });
     persistTabs();
-    // Drop the deleted files from their editor windows.
+    // Drop the deleted files from the editor layout (imperative close,
+    // no dirty prompt: the files are already gone from disk).
     for (const tab of oldTabs) {
       if (affected(tab.path)) {
-        useEditorLayout.getState().unregisterTab(tab.path);
+        workspaceBridge.closeTab(tab.path);
       }
     }
   }
@@ -1391,9 +1415,9 @@ export const useStore = create<AppState>((set, get) => {
       ),
     });
     persistTabs();
-    // Drop the closed file from its editor window (and clean up the
-    // window if that was its last tab).
-    useEditorLayout.getState().unregisterTab(tab.path);
+    // Drop the closed file from the editor layout; an emptied window is
+    // folded away by the workspace's own normalization.
+    workspaceBridge.closeTab(tab.path);
   }
 
   async function reloadConflict(path: string): Promise<void> {
@@ -1555,6 +1579,7 @@ export const useStore = create<AppState>((set, get) => {
   return {
     tabs: [],
     activePath: null,
+    treeSelectRequest: null,
     running: false,
     pendingReveal: null,
     pendingFold: null,
@@ -1643,6 +1668,9 @@ export const useStore = create<AppState>((set, get) => {
         settingsActive: true,
         settingsCategory: category ?? get().settingsCategory,
       });
+      // Settings is a regular, draggable tab now: add it to the focused
+      // window (or focus it when it is already open).
+      workspaceBridge.addSettingsTab(i18n.t("settings.title"));
     },
     closeSettings() {
       set({
@@ -1650,10 +1678,12 @@ export const useStore = create<AppState>((set, get) => {
         settingsActive: false,
         settingsDirty: false,
       });
+      workspaceBridge.closeTab(SETTINGS_TAB_ID);
     },
     activateSettings() {
       if (!get().settingsOpen) return;
       set({ settingsActive: true });
+      workspaceBridge.selectTab(SETTINGS_TAB_ID);
     },
     async requestCloseSettings() {
       if (get().settingsDirty) {
@@ -1678,6 +1708,25 @@ export const useStore = create<AppState>((set, get) => {
     },
     setSettingsDirty(dirty) {
       if (get().settingsDirty !== dirty) set({ settingsDirty: dirty });
+    },
+    syncFromModel(next) {
+      const state = get();
+      if (
+        state.activePath === next.activePath &&
+        state.settingsOpen === next.settingsOpen &&
+        state.settingsActive === next.settingsActive
+      ) {
+        return;
+      }
+      set(next);
+    },
+    selectInTree(path) {
+      set({
+        treeSelectRequest: {
+          path,
+          seq: (get().treeSelectRequest?.seq ?? 0) + 1,
+        },
+      });
     },
     toggleOffline() {
       set({ offline: !get().offline });
@@ -1818,9 +1867,9 @@ export const useStore = create<AppState>((set, get) => {
         });
         missingNotified.delete(normalizePath(opened.path));
         persistTabs();
-        // The file belongs to the focused editor window; with a single
-        // window that is the main leaf.
-        useEditorLayout.getState().registerTab(tab.path);
+        // The file joins the focused editor window (the workspace
+        // selects the new tab).
+        workspaceBridge.addTab(tab.path, tab.fileName);
         scheduleRefresh(tab.path);
       } catch (error) {
         notify({
@@ -1842,7 +1891,7 @@ export const useStore = create<AppState>((set, get) => {
       set({ activePath: path, settingsActive: false });
       // The file may live in another split window: focus that window so
       // the visible editor and the active file never disagree.
-      useEditorLayout.getState().focusTab(path);
+      workspaceBridge.selectTab(path);
       persistTabs();
       scheduleRefresh(path);
     },
@@ -2249,6 +2298,9 @@ export const useStore = create<AppState>((set, get) => {
     setContent(content) {
       const path = get().activePath;
       if (!path) return;
+      get().setContentAt(path, content);
+    },
+    setContentAt(path, content) {
       const tab = tabByPath(path);
       // Programmatic store→model sync (silent reload, `<>` insert) fires
       // Monaco's onChange with the content the store already has. Do not

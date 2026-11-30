@@ -3,13 +3,12 @@ import {
   useLayoutEffect,
   useRef,
   useState,
-  type CSSProperties,
 } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
+import type { TabNode } from "react-resizable-panels";
 import { useStore } from "../store";
 import { api } from "../api";
-import { TabBar } from "./TabBar";
 import { EditorToolbar } from "./EditorToolbar";
 import { ErrorBoundary } from "./ErrorBoundary";
 import { SettingsView } from "./settings/SettingsView";
@@ -35,15 +34,13 @@ import {
 } from "../editor/jump";
 import { matchesBinding } from "../editor/shortcuts";
 import { monaco } from "../editor/setup";
-import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
-import { notify } from "../notifications";
 import {
-  useEditorLayout,
-  findLeaf,
-  MAIN_LEAF_ID,
-  EDGE_BAND,
-  type SplitZone,
-} from "../editorLayout";
+  flushEditorViews,
+  readEditorView,
+  rememberEditorView,
+} from "../editorViews";
+import { notify } from "../notifications";
+import type { TabData } from "../workspaceModel";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
 // moments before the settings file has loaded.
@@ -55,63 +52,55 @@ const DEFAULT_FONT_SIZE = 13;
 // Editor component creates its instance (theme="httpc-dark").
 registerHttpLanguage();
 
-/** Split-preview rectangle for one zone, relative to the editor area. */
-function previewRect(zone: SplitZone): CSSProperties {
-  switch (zone) {
-    case "left":
-      return { left: 0, top: 0, width: `${EDGE_BAND * 100}%`, height: "100%" };
-    case "right":
-      return {
-        left: `${(1 - EDGE_BAND) * 100}%`,
-        top: 0,
-        width: `${EDGE_BAND * 100}%`,
-        height: "100%",
-      };
-    case "top":
-      return { left: 0, top: 0, width: "100%", height: `${EDGE_BAND * 100}%` };
-    case "bottom":
-      return {
-        left: 0,
-        top: `${(1 - EDGE_BAND) * 100}%`,
-        width: "100%",
-        height: `${EDGE_BAND * 100}%`,
-      };
-    default:
-      return { inset: 0 };
-  }
+/**
+ * The content of one workspace tab (see the Workspace's `renderTabContent`
+ * prop): a file tab renders its own Monaco editor (models are shared
+ * through Monaco's global URI registry, so a tab moving between tabsets
+ * keeps its buffer, cursor and undo history); the Settings tab renders
+ * the Settings view.
+ */
+export function TabContent({ tab }: { tab: TabNode<TabData> }) {
+  if (tab.data.kind === "settings") return <SettingsTabContent />;
+  return <EditorTabContent path={tab.id} />;
 }
 
-/**
- * One editor window of the split tree: its own tab strip, its own
- * Monaco instance (models are shared through Monaco's global URI
- * registry, so a tab moving between windows keeps its buffer, cursor
- * and undo history), and its own active tab. The Settings surface
- * lives only in the main window.
- */
-export function EditorLeaf({
-  leafId,
-  style,
-}: {
-  leafId: string;
-  style?: CSSProperties;
-}) {
+/** The Settings surface as a normal tab's content. */
+function SettingsTabContent() {
   const { t } = useTranslation();
-  const leaf = useEditorLayout((s) => findLeaf(s.layout, leafId));
-  const activeLeafId = useEditorLayout((s) => s.activeLeafId);
-  const preview = useEditorLayout((s) => s.preview);
-  const activeTabPath = leaf?.activeTabId ?? null;
-  const tab = useStore((s) =>
-    activeTabPath
-      ? (s.tabs.find((candidate) => candidate.path === activeTabPath) ?? null)
-      : null,
+  return (
+    <div className="settings-surface">
+      <ErrorBoundary
+        fallback={(error) => (
+          <div className="settings-error">
+            <div>{t("app.errorBoundaryTitle", { error: String(error) })}</div>
+            <div className="hint">{t("app.errorBoundaryHint")}</div>
+          </div>
+        )}
+      >
+        <SettingsView />
+      </ErrorBoundary>
+    </div>
   );
-  const setContent = useStore((s) => s.setContent);
+}
+
+/** One file tab's editor. Each visible tab mounts its own Monaco
+ *  instance; hidden tabs stay mounted (keep-mounted), so cursor, scroll
+ *  and undo history survive tab switches without remounts. */
+function EditorTabContent({ path }: { path: string }) {
+  const { t } = useTranslation();
+  const storeTab = useStore((s) =>
+    s.tabs.find((candidate) => candidate.path === path) ?? null,
+  );
+  const setContentAt = useStore((s) => s.setContentAt);
   const settings = useStore((s) => s.settings);
-  const selectedIndex = tab?.selectedIndex ?? null;
-  const requests = tab?.requests ?? [];
-  const diagnostics = tab?.diagnostics ?? [];
-  const settingsOpen = useStore((s) => s.settingsOpen);
-  const settingsActive = useStore((s) => s.settingsActive);
+  const setCursor = useStore((s) => s.setCursor);
+  // The status bar's formatter belongs to the globally active file, not
+  // to every tabset's selected tab (several panes can have one).
+  const isActiveFile = useStore((s) => s.activePath === path);
+
+  const selectedIndex = storeTab?.selectedIndex ?? null;
+  const requests = storeTab?.requests ?? [];
+  const diagnostics = storeTab?.diagnostics ?? [];
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   // Flips true from onMount so effects that need a live editor re-run
@@ -125,19 +114,12 @@ export function EditorLeaf({
   // Same story for the Ctrl+click link decorations.
   const linkDecorationsRef = useRef<Map<string, string[]>>(new Map());
 
-  /** Fresh read of this leaf's active tab. Handlers registered once on
-   *  mount must not close over the render-time path — the window's active
-   *  tab changes without re-registering them. */
-  const leafTab = () => {
-    const path = findLeaf(
-      useEditorLayout.getState().layout,
-      leafId,
-    )?.activeTabId;
-    return path
-      ? (useStore.getState().tabs.find((candidate) => candidate.path === path) ??
-          null)
-      : null;
-  };
+  /** Fresh read of this tab's store record. Handlers registered once on
+   *  mount must not close over the render-time record — content and
+   *  state change without re-registering them. */
+  const tabOfPath = () =>
+    useStore.getState().tabs.find((candidate) => candidate.path === path) ??
+    null;
 
   // Race-free: called from onMount (which may fire after React effects)
   // and from the requests effect.
@@ -147,7 +129,7 @@ export function EditorLeaf({
     if (!editor || !model) return;
     const uri = model.uri.toString();
     const stale = decorationsRef.current.get(uri) ?? [];
-    const current = leafTab();
+    const current = tabOfPath();
     const next = model.deltaDecorations(
       stale,
       (current?.requests ?? []).map((request) => ({
@@ -173,7 +155,7 @@ export function EditorLeaf({
     if (!editor || !model) return;
     const uri = model.uri.toString();
     const stale = linkDecorationsRef.current.get(uri) ?? [];
-    const current = leafTab();
+    const current = tabOfPath();
     if (!current || current.kind !== "http") {
       const cleared = model.deltaDecorations(stale, []);
       linkDecorationsRef.current.set(uri, cleared);
@@ -206,7 +188,7 @@ export function EditorLeaf({
   // position for the editor to apply once the tab is active.
   const followJump = async (lineNumber: number, column: number) => {
     const state = useStore.getState();
-    const tab = leafTab();
+    const tab = tabOfPath();
     const editor = editorRef.current;
     if (!tab || !editor || tab.kind !== "http") return;
     const line = editor.getModel()?.getLineContent(lineNumber) ?? "";
@@ -269,7 +251,7 @@ export function EditorLeaf({
   // request at/above the cursor instead of requiring an exact line.
   const runAtCursor = () => {
     const editor = editorRef.current;
-    const current = leafTab();
+    const current = tabOfPath();
     if (
       !editor ||
       !current ||
@@ -331,7 +313,7 @@ export function EditorLeaf({
 
   const formatBuffer = async () => {
     const editor = editorRef.current;
-    const current = leafTab();
+    const current = tabOfPath();
     const model = editor?.getModel();
     if (!editor || !current || !model) return;
     const fail = (message: string) => {
@@ -479,9 +461,9 @@ export function EditorLeaf({
   };
 
   // The status bar's 格式化 button drives `formatBuffer` above; only the
-  // focused window registers it, so the button always formats the file
-  // the user is actually looking at. Ownership is tracked per pane so a
-  // deactivating window never clears the newly focused window's
+  // selected tab registers it, so the button always formats the file
+  // the user is actually looking at. Ownership is tracked per content
+  // component so a deactivating tab never clears the newly selected one's
   // registration (effects may run in either order).
   const formatRef = useRef(formatBuffer);
   useEffect(() => {
@@ -489,7 +471,7 @@ export function EditorLeaf({
   });
   const formatterOwnedRef = useRef(false);
   useEffect(() => {
-    if (leafId === activeLeafId) {
+    if (isActiveFile) {
       useStore.getState().registerFormatter(() => formatRef.current());
       formatterOwnedRef.current = true;
     } else if (formatterOwnedRef.current) {
@@ -502,7 +484,7 @@ export function EditorLeaf({
         formatterOwnedRef.current = false;
       }
     };
-  }, [leafId, activeLeafId]);
+  }, [isActiveFile]);
 
   // run_request_key (Ctrl+Enter, "运行当前请求") runs at the cursor;
   // the editor key handler is registered once on mount, so it reads
@@ -528,7 +510,7 @@ export function EditorLeaf({
         const line = event.target.position?.lineNumber;
         if (!line) return;
         const state = useStore.getState();
-        const current = leafTab();
+        const current = tabOfPath();
         if (!current || current.kind !== "http") return;
         const position = current.requests.findIndex((r) => r.line === line);
         if (position === -1) return;
@@ -558,7 +540,7 @@ export function EditorLeaf({
     // don't reliably fire a cursor event on their own).
     const syncCursor = () => {
       const pos = editor.getPosition();
-      if (pos) useStore.getState().setCursor(pos.lineNumber, pos.column);
+      if (pos) setCursor(pos.lineNumber, pos.column);
     };
     editor.onDidChangeCursorPosition(syncCursor);
     editor.onDidChangeModel(syncCursor);
@@ -566,13 +548,8 @@ export function EditorLeaf({
 
     // Persist per-file cursor + scroll (debounced in editorViews.ts).
     const captureView = () => {
-      // Read the window's current tab, not the mount-time one.
-      const path = findLeaf(
-        useEditorLayout.getState().layout,
-        leafId,
-      )?.activeTabId;
       const pos = editor.getPosition();
-      if (!path || !pos) return;
+      if (!pos) return;
       rememberEditorView(path, {
         line: pos.lineNumber,
         column: pos.column,
@@ -616,19 +593,19 @@ export function EditorLeaf({
     const timer = window.setTimeout(applyLinkDecorations, 150);
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [tab?.content, tab?.path]);
+  }, [storeTab?.content, storeTab?.path]);
 
   // Apply a cross-file jump once its target tab is active.
   const pendingReveal = useStore((s) => s.pendingReveal);
   useEffect(() => {
     const editor = editorRef.current;
-    if (!editor || !pendingReveal || pendingReveal.path !== tab?.path) return;
+    if (!editor || !pendingReveal || pendingReveal.path !== path) return;
     const { line, column } = pendingReveal;
     editor.setPosition({ lineNumber: line + 1, column: column + 1 });
     editor.revealLineInCenterIfOutsideViewport(line + 1);
     editor.focus();
     useStore.getState().setPendingReveal(null);
-  }, [pendingReveal, tab?.path]);
+  }, [pendingReveal, path]);
 
   // Fold the `<>` groups an auto-insert just created. Monaco's own
   // Imports auto-fold runs only once per model (on open), so new groups
@@ -641,7 +618,11 @@ export function EditorLeaf({
     const contentOf = (path: string) =>
       store.tabs.find((t) => t.path === path)?.content;
     const editor = editorRef.current;
-    if (!editor || pendingFold.path !== tab?.path || contentOf(pendingFold.path) !== pendingFold.content) {
+    if (
+      !editor ||
+      pendingFold.path !== path ||
+      contentOf(pendingFold.path) !== pendingFold.content
+    ) {
       store.clearPendingFold(pendingFold.seq);
       return;
     }
@@ -650,7 +631,10 @@ export function EditorLeaf({
     const attempt = (tries: number) => {
       if (cancelled) return;
       const state = useStore.getState();
-      if (state.tabs.find((t) => t.path === pendingFold.path)?.content !== pendingFold.content) {
+      if (
+        state.tabs.find((t) => t.path === pendingFold.path)?.content !==
+        pendingFold.content
+      ) {
         // Edited while waiting — line numbers no longer trustworthy.
         state.clearPendingFold(seq);
         return;
@@ -672,7 +656,7 @@ export function EditorLeaf({
     return () => {
       cancelled = true;
     };
-  }, [pendingFold, tab?.path]);
+  }, [pendingFold, path]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -684,7 +668,7 @@ export function EditorLeaf({
     // Re-apply when the visible tab changes: decorations live on the
     // editor's current model, which is swapped with the tab.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [requests, tab?.path]);
+  }, [requests, storeTab?.path]);
 
   // Store→model content updates (e.g. the `<>` ref insert after a run)
   // arrive as the `value` prop; @monaco-editor/react then does a
@@ -697,29 +681,29 @@ export function EditorLeaf({
   // belongs to the Editor's own path effect.
   const syncedPathRef = useRef<string | null>(null);
   useLayoutEffect(() => {
-    if (!tab) {
+    if (!storeTab) {
       syncedPathRef.current = null;
       return;
     }
-    const pathChanged = syncedPathRef.current !== tab.path;
-    syncedPathRef.current = tab.path;
+    const pathChanged = syncedPathRef.current !== path;
+    syncedPathRef.current = path;
     const editor = editorRef.current;
     if (pathChanged || !editor) return;
     const model = editor.getModel();
-    if (!model || model.getValue() === tab.content) return;
+    if (!model || model.getValue() === storeTab.content) return;
     const position = editor.getPosition();
     const scrollTop = editor.getScrollTop();
     editor.executeEdits("store-sync", [
       {
         range: model.getFullModelRange(),
-        text: tab.content,
+        text: storeTab.content,
         forceMoveMarkers: true,
       },
     ]);
     editor.pushUndoStop();
     if (position) editor.setPosition(position);
     editor.setScrollTop(scrollTop);
-  }, [tab?.path, tab?.content]);
+  }, [path, storeTab?.content]);
 
   useEffect(() => {
     const editor = editorRef.current;
@@ -733,7 +717,7 @@ export function EditorLeaf({
     // Only selection changes should move the cursor, not list refreshes
     // while typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selectedIndex, tab?.path]);
+  }, [selectedIndex, path]);
 
   // Restore a file's last cursor/scroll from localStorage the first time
   // its model mounts this session. Runs after the synchronous
@@ -741,33 +725,32 @@ export function EditorLeaf({
   // open; later same-session switches are handled by @monaco-editor/react's
   // in-memory saveViewState. A cross-file jump to the same path is let
   // through to pendingReveal instead.
-  const restoredPathsRef = useRef<Set<string>>(new Set());
+  const restoredPathRef = useRef<string | null>(null);
   useEffect(() => {
-    const path = tab?.path;
-    if (!path || restoredPathsRef.current.has(path)) return;
+    if (restoredPathRef.current === path) return;
     const editor = editorRef.current;
     if (!editor) return;
     if (useStore.getState().pendingReveal?.path === path) return;
     const saved = readEditorView(path);
     if (!saved) {
-      restoredPathsRef.current.add(path);
+      restoredPathRef.current = path;
       return;
     }
     const raf = requestAnimationFrame(() => {
       const ed = editorRef.current;
       const model = ed?.getModel();
-      if (!ed || !model || restoredPathsRef.current.has(path)) return;
-      restoredPathsRef.current.add(path);
+      if (!ed || !model || restoredPathRef.current === path) return;
+      restoredPathRef.current = path;
       const pos = model.validatePosition({
         lineNumber: saved.line,
         column: saved.column,
       });
       ed.setPosition(pos);
       ed.setScrollTop(saved.scrollTop);
-      useStore.getState().setCursor(pos.lineNumber, pos.column);
+      setCursor(pos.lineNumber, pos.column);
     });
     return () => cancelAnimationFrame(raf);
-  }, [tab?.path, editorReady]);
+  }, [path, editorReady]);
 
   // Flush the debounced view-state write before the webview unloads.
   useEffect(() => {
@@ -775,109 +758,61 @@ export function EditorLeaf({
     return () => window.removeEventListener("beforeunload", flushEditorViews);
   }, []);
 
-  // Drop-zone preview for this window, when a tab drag hovers it.
-  const previewStyle =
-    preview && preview.kind === "split" && preview.leafId === leafId
-      ? previewRect(preview.zone)
-      : null;
-
-  const renderEditorSurface = () => {
-    if (!tab) {
-      return (
-        <div className="editor-empty">
-          <div className="mark">httpc</div>
-          <p>{t("editor.emptyTitle")}</p>
-          <div className="hint">{t("editor.emptyHint")}</div>
-        </div>
-      );
-    }
-
+  if (!storeTab) {
     return (
-      <>
-        <EditorToolbar tab={tab} />
-        <div className="monaco-root">
-          <Editor
-            // JSON tabs (env / session files) get Monaco's official JSON
-            // language service: syntax validation + completions for free.
-            // Interceptor tabs use Monaco's JS/TS services (the full
-            // monaco-editor bundle is loaded in editor/setup.ts).
-            language={languageIdForPath(tab.path)}
-            theme="httpc-dark"
-            value={tab.content}
-            path={tab.path}
-            // Models are owned by the app store's tab registry and shared
-            // across editor windows; disposing one on pane unmount would
-            // drop undo history (and could pull a model out from under
-            // another pane after a tab move). openPath() disposes stale
-            // models explicitly when a closed file is reopened.
-            keepCurrentModel
-            onChange={(value) => setContent(value ?? "")}
-            onMount={onMount}
-            options={{
-              fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
-              fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
-              lineHeight: 21,
-              minimap: { enabled: false },
-              glyphMargin: true,
-              automaticLayout: true,
-              scrollBeyondLastLine: false,
-              renderWhitespace: "none",
-              tabSize: 2,
-              // `<>` response-ref groups fold by default (Imports kind);
-              // spelled out although it is also Monaco's default.
-              foldingImportsByDefault: true,
-              wordWrap: settings?.word_wrap === false ? "off" : "on",
-              smoothScrolling: true,
-              padding: { top: 12, bottom: 12 },
-              scrollbar: {
-                verticalScrollbarSize: 10,
-                horizontalScrollbarSize: 10,
-              },
-            }}
-            loading={<div className="editor-empty">{t("editor.loading")}</div>}
-          />
-        </div>
-      </>
-    );
-  };
-
-  const isMain = leafId === MAIN_LEAF_ID;
-  const isFocused = leafId === activeLeafId;
-
-  // The editor is never unmounted while Settings is a tab: the settings
-  // surface is rendered above the (hidden) Monaco instance, so cursor,
-  // scroll and buffers survive switching between them.
-  return (
-    <main
-      className={`editor-pane${isFocused ? " active-leaf" : ""}`}
-      style={style}
-      onPointerDownCapture={() => useEditorLayout.getState().setActiveLeaf(leafId)}
-    >
-      <TabBar leafId={leafId} />
-      <div
-        className="editor-surface leaf-editor-area"
-        data-leaf-editor={leafId}
-        hidden={isMain && settingsActive}
-      >
-        {renderEditorSurface()}
-        {previewStyle && (
-          <div className="split-preview" style={previewStyle} aria-hidden />
-        )}
+      <div className="editor-empty">
+        <div className="mark">httpc</div>
+        <p>{t("editor.emptyTitle")}</p>
+        <div className="hint">{t("editor.emptyHint")}</div>
       </div>
-      {isMain && settingsOpen && (
-        <div className="settings-surface" hidden={!settingsActive}>
-          <ErrorBoundary
-            fallback={(error) => (
-              <div className="settings-error">
-                {t("app.errorBoundaryTitle", { error: String(error) })}
-                <div className="hint">{t("app.errorBoundaryHint")}</div>
-              </div>
-            )}
-          >
-            <SettingsView />
-          </ErrorBoundary>
-        </div>
-      )}
-    </main>
+    );
+  }
+
+  return (
+    <>
+      <EditorToolbar tab={storeTab} />
+      <div className="monaco-root">
+        <Editor
+          // JSON tabs (env / session files) get Monaco's official JSON
+          // language service: syntax validation + completions for free.
+          // Interceptor tabs use Monaco's JS/TS services (the full
+          // monaco-editor bundle is loaded in editor/setup.ts).
+          language={languageIdForPath(path)}
+          theme="httpc-dark"
+          value={storeTab.content}
+          path={path}
+          // Models are owned by the app store's tab registry and shared
+          // across editor tabs; disposing one on unmount would drop undo
+          // history (and could pull a model out from under another tab
+          // after a tab move). openPath() disposes stale models explicitly
+          // when a closed file is reopened.
+          keepCurrentModel
+          onChange={(value) => setContentAt(path, value ?? "")}
+          onMount={onMount}
+          options={{
+            fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
+            fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
+            lineHeight: 21,
+            minimap: { enabled: false },
+            glyphMargin: true,
+            automaticLayout: true,
+            scrollBeyondLastLine: false,
+            renderWhitespace: "none",
+            tabSize: 2,
+            // `<>` response-ref groups fold by default (Imports kind);
+            // spelled out although it is also Monaco's default.
+            foldingImportsByDefault: true,
+            wordWrap: settings?.word_wrap === false ? "off" : "on",
+            smoothScrolling: true,
+            padding: { top: 12, bottom: 12 },
+            scrollbar: {
+              verticalScrollbarSize: 10,
+              horizontalScrollbarSize: 10,
+            },
+          }}
+          loading={<div className="editor-empty">{t("editor.loading")}</div>}
+        />
+      </div>
+    </>
   );
 }

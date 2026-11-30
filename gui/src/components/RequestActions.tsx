@@ -15,7 +15,7 @@ import type { HistoryEntry } from "../types";
 /**
  * Open the source file and reveal the request's line (1-based in
  * `HttpRequest.line`; `pendingReveal` is 0-based). The reveal is set
- * before opening — same order as EditorPane's followJump — and dropped
+ * before opening — same order as TabContent's followJump — and dropped
  * again if the file never opened (openPath reports failures through
  * the notification panel instead of throwing, so a stale reveal must not
  * fire when the user opens that file later by hand).

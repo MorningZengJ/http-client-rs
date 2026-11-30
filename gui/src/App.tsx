@@ -39,7 +39,16 @@ import {
   type ZoneId,
 } from "./layout";
 import { startResize } from "./layoutDrag";
-import { useEditorLayout } from "./editorLayout";
+import {
+  loadPersistedModel,
+  setBootstrapping,
+  workspaceBridge,
+} from "./workspaceBridge";
+import {
+  buildDefaultModel,
+  normalizePersistedModel,
+  reconcileModel,
+} from "./workspaceModel";
 import "./App.css";
 
 const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
@@ -163,31 +172,45 @@ function App() {
   const stackSize = useLayout((s) => s.stackSize);
 
   useEffect(() => {
-    if (isMockRequested()) {
-      const seeded = mockState();
-      useStore.setState(seeded);
-      mockNotifications();
-      // Seed the split tree with the mock files (single main window).
-      useEditorLayout
-        .getState()
-        .seedTabs(
-          (seeded.tabs ?? []).map((tab) => tab.path),
-          seeded.activePath ?? null,
+    let cancelled = false;
+    const bootstrap = async () => {
+      if (isMockRequested()) {
+        const seeded = mockState();
+        useStore.setState(seeded);
+        mockNotifications();
+        // Seed the workspace with the mock files (single window).
+        workspaceBridge.setModel(
+          buildDefaultModel(
+            (seeded.tabs ?? []).map((tab) => tab.path),
+            seeded.activePath ?? null,
+          ),
         );
-    } else {
-      // The split tree is restored only after the session's tabs are
-      // open: the persisted layout is sanitized against them, so a file
-      // deleted since the last run simply drops out of its window.
-      void useStore
-        .getState()
-        .restoreSession()
-        .then(() => {
-          const { tabs } = useStore.getState();
-          useEditorLayout
-            .getState()
-            .restore(new Set(tabs.map((tab) => tab.path)));
-        });
-    }
+        return;
+      }
+      // The layout is restored only after the session's tabs are open:
+      // the persisted model is sanitized against them, so a file deleted
+      // since the last run simply drops out of its window. Tabs added
+      // while restoring must not overwrite the persisted layout first,
+      // hence the bootstrapping flag.
+      setBootstrapping(true);
+      try {
+        await useStore.getState().restoreSession();
+        if (cancelled) return;
+        const knownPaths = new Set(
+          useStore.getState().tabs.map((tab) => tab.path),
+        );
+        const persisted = loadPersistedModel();
+        const restored = normalizePersistedModel(persisted, knownPaths);
+        const model = restored ?? buildDefaultModel([], null);
+        workspaceBridge.setModel(reconcileModel(model, [...knownPaths]));
+      } finally {
+        setBootstrapping(false);
+      }
+    };
+    void bootstrap();
+    return () => {
+      cancelled = true;
+    };
   }, []);
 
   // Updater state is independent of the workspace session. Initialize

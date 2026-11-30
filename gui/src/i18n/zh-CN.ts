@@ -29,7 +29,6 @@ const zhCN = {
       left: "拖动调整左栏宽度（双击复位）",
       right: "拖动调整右栏宽度（双击复位）",
       bottom: "拖动调整底部面板高度（双击复位）",
-      editorPane: "拖动调整编辑器窗格大小（双击复位）",
     },
     errorBoundaryTitle: "设置界面出错：{{error}}",
     errorBoundaryHint: "重启应用或反馈此问题",
@@ -470,7 +469,6 @@ const zhCN = {
     name: "名称",
   },
   tabs: {
-    openFilesAria: "打开的文件",
     unsaved: "未保存的修改",
     close: "关闭",
     closeFile: "关闭 {{file}}",

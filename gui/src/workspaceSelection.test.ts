@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  collapseSelection,
   flattenVisible,
   indexNodes,
   pathsTouchedBy,
@@ -142,5 +143,19 @@ describe("pathsTouchedBy", () => {
         ["C:/ws/a.http", "C:/ws/sub"],
       ),
     ).toEqual(["C:/ws/a.http", "C:/ws/sub/c.rest"]);
+  });
+});
+
+describe("collapseSelection", () => {
+  it("collapses to the single opened file that exists in the tree", () => {
+    const result = collapseSelection("C:/ws/a.http", true);
+    expect([...result.selected]).toEqual(["C:/ws/a.http"]);
+    expect(result.anchor).toBe("C:/ws/a.http");
+  });
+
+  it("clears the selection when the opened file isn't in the tree", () => {
+    const result = collapseSelection("C:/elsewhere/x.http", false);
+    expect(result.selected.size).toBe(0);
+    expect(result.anchor).toBeNull();
   });
 });

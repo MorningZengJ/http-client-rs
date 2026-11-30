@@ -5,7 +5,7 @@ import { useStore } from "../store";
 import { registerHttpLanguage } from "../editor/httpLanguage";
 
 // Register language + theme at module load so `httpc-dark` exists
-// before the first viewer instance mounts (same pattern as EditorPane).
+// before the first viewer instance mounts (same pattern as TabContent).
 registerHttpLanguage();
 
 const DEFAULT_FONT_FAMILY =

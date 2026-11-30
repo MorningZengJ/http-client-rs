@@ -2,6 +2,7 @@ import {
   useCallback,
   useEffect,
   useMemo,
+  useRef,
   useState,
   type KeyboardEvent as ReactKeyboardEvent,
   type MouseEvent as ReactMouseEvent,
@@ -30,6 +31,7 @@ import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { isPathWithin } from "../path";
 import {
+  collapseSelection,
   flattenVisible,
   indexNodes,
   rangePaths,
@@ -444,6 +446,38 @@ export function WorkspaceTree() {
     setSelected(new Set());
     setAnchor(null);
   }, [roots]);
+
+  const selectRequest = useStore((s) => s.treeSelectRequest);
+  // Membership checks must not depend on the scan's identity: a
+  // background rescan (new Map every time) would otherwise re-run the
+  // effects below and clobber a multi-selection.
+  const allNodesRef = useRef(allNodes);
+  allNodesRef.current = allNodes;
+
+  // IDEA's "always select opened file": switching the active tab (tab
+  // bar click, keyboard navigation, close, programmatic activation)
+  // collapses the tree selection to that file, replacing any multi-select.
+  useEffect(() => {
+    if (!activePath) return;
+    const { selected, anchor } = collapseSelection(
+      activePath,
+      allNodesRef.current.has(activePath),
+    );
+    setSelected(selected);
+    setAnchor(anchor);
+  }, [activePath]);
+
+  // Clicking a tab that is already active doesn't change activePath, so
+  // the tab strip emits an explicit request on every file-tab click.
+  useEffect(() => {
+    if (!selectRequest) return;
+    const { selected, anchor } = collapseSelection(
+      selectRequest.path,
+      allNodesRef.current.has(selectRequest.path),
+    );
+    setSelected(selected);
+    setAnchor(anchor);
+  }, [selectRequest]);
 
   const requestDelete = useCallback(() => {
     if (selected.size === 0) return;

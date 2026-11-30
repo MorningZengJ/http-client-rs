@@ -12,7 +12,7 @@ import { monaco } from "./setup";
  * - 2nd argument → `### names` of the target file, read from disk via
  *   the `requests_in_file` command.
  *
- * Registered once from EditorPane's onMount alongside the `.http`
+ * Registered once from TabContent's onMount alongside the `.http`
  * language provider; no-ops for every other buffer/context.
  */
 let registered = false;

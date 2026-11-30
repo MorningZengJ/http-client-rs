@@ -106,6 +106,19 @@ export function rootEntries(
   }));
 }
 
+/**
+ * The selection to show when the opened file changes (IDEA's
+ * always-select-opened-file): collapse to the single requested path when
+ * it exists in the tree, or clear the selection when it doesn't.
+ */
+export function collapseSelection(
+  requested: string,
+  inTree: boolean,
+): { selected: Set<string>; anchor: string | null } {
+  if (!inTree) return { selected: new Set(), anchor: null };
+  return { selected: new Set([requested]), anchor: requested };
+}
+
 /** Subset of `paths` that lives under one of the `prefixes`. */
 export function pathsTouchedBy(
   paths: string[],

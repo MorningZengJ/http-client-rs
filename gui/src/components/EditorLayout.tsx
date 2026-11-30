@@ -1,100 +1,168 @@
-import { useEffect, type CSSProperties, type ReactElement } from "react";
+import { useEffect, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
-  useEditorLayout,
-  findLeaf,
-  startSplitDrag,
-  type EditorNode,
-  type EditorSplit,
-} from "../editorLayout";
+  Workspace,
+  useWorkspaceRef,
+  type BeforeModelChangeArgs,
+  type WorkspaceChangedMeta,
+  type WorkspaceModel,
+} from "react-resizable-panels";
 import { useStore } from "../store";
-import { EditorLeaf } from "./EditorPane";
-import { FileKindIcon } from "./FileKindIcon";
-import { displayName } from "./TabBar";
+import {
+  flushPersist,
+  schedulePersist,
+  setWorkspaceRef,
+  workspaceBridge,
+} from "../workspaceBridge";
+import {
+  buildDefaultModel,
+  decideCloseInterception,
+  findSelectedTab,
+  hasSettingsTab,
+  type TabData,
+} from "../workspaceModel";
+import { WorkspaceTab } from "./WorkspaceTab";
+import { TabContent } from "./TabContent";
+import { TabsetToolbar } from "./TabsetToolbar";
+
+// The initial layout before the startup restore replaces it; the Workspace
+// only reads `defaultModel` on mount.
+const INITIAL_MODEL = buildDefaultModel([], null);
 
 /**
- * Renders the editor split tree: split nodes become flex containers with
- * a draggable splitter between their two children, leaves become
- * EditorLeaf windows. Also hosts the floating tab-drag ghost and keeps
- * the store's global `activePath` in sync with the focused window.
+ * Renders the editor workspace. The react-resizable-panels Workspace is
+ * the single source of truth for the editor layout (tabsets, splits,
+ * drag and drop); the store keeps the file buffers and the Settings
+ * flags. Model changes are mirrored back into the store via
+ * `syncFromModel`, and user-initiated closes are intercepted so file
+ * saves and the Settings dirty prompt keep their store-owned flows.
  */
-
-function renderNode(
-  node: EditorNode,
-  childStyle?: CSSProperties,
-): ReactElement {
-  if (node.type === "leaf") {
-    return <EditorLeaf key={node.id} leafId={node.id} style={childStyle} />;
-  }
-  return (
-    <div
-      key={node.id}
-      className={`esplit ${node.direction === "horizontal" ? "row" : "col"}`}
-      style={childStyle}
-      data-split-node={node.id}
-      data-split-dir={node.direction}
-    >
-      {renderNode(node.children[0], childFlex(node.ratio))}
-      <SplitterHandle node={node} />
-      {renderNode(node.children[1], childFlex(1 - node.ratio))}
-    </div>
-  );
-}
-
-/** Inline flex share for one child of a split node. */
-function childFlex(ratio: number): CSSProperties {
-  return { flex: `${ratio} 1 0`, minWidth: 0, minHeight: 0 };
-}
-
-function SplitterHandle({ node }: { node: EditorSplit }) {
-  const { t } = useTranslation();
-  const horizontal = node.direction === "horizontal";
-  return (
-    <div
-      className={`esplit-handle ${horizontal ? "v" : "h"}`}
-      role="separator"
-      aria-orientation={horizontal ? "vertical" : "horizontal"}
-      title={t("app.splitter.editorPane")}
-      onPointerDown={(e) => startSplitDrag(node.id, e)}
-      onDoubleClick={() => useEditorLayout.getState().setRatio(node.id, 0.5)}
-    />
-  );
-}
-
-/** Floating chip that follows the pointer while a tab is dragged. */
-function TabDragGhost() {
-  const drag = useEditorLayout((s) => s.drag);
-  const tab = useStore((s) =>
-    drag ? (s.tabs.find((t) => t.path === drag.path) ?? null) : null,
-  );
-  if (!drag || !tab) return null;
-  return (
-    <div className="tab-drag-ghost" style={{ left: drag.x, top: drag.y }}>
-      <span className={`tab-icon f-${tab.kind}`}>
-        <FileKindIcon kind={tab.kind} size={16} />
-      </span>
-      <span className="tab-name">{displayName(tab.fileName)}</span>
-    </div>
-  );
-}
-
 export function EditorLayout() {
-  const layout = useEditorLayout((s) => s.layout);
-  const activeLeafId = useEditorLayout((s) => s.activeLeafId);
+  const { t } = useTranslation();
+  const ref = useWorkspaceRef<TabData, unknown>();
+  const syncFromModel = useStore((s) => s.syncFromModel);
+  const closeTab = useStore((s) => s.closeTab);
+  const requestCloseSettings = useStore((s) => s.requestCloseSettings);
 
-  // Focus follows the active window: the store's global active file is
-  // always the active window's active tab, so every surrounding surface
-  // (toolbar, request list, status bar) keeps showing the right file.
   useEffect(() => {
-    const leaf = findLeaf(layout, activeLeafId);
-    const path = leaf?.activeTabId;
-    if (path) useStore.getState().activateTab(path);
-  }, [activeLeafId, layout]);
+    setWorkspaceRef(ref.current);
+    return () => setWorkspaceRef(null);
+  }, [ref]);
+
+  // The debounced layout write must not lose the last change when the
+  // window closes.
+  useEffect(() => {
+    window.addEventListener("beforeunload", flushPersist);
+    return () => window.removeEventListener("beforeunload", flushPersist);
+  }, []);
+
+  /** Mirror the workspace model's active file / Settings state into the
+   *  store (never the other way around — that would form a loop).
+   *  Returns the tab selected in the active tabset. */
+  const syncModelState = (model: WorkspaceModel<TabData>) => {
+    const selected = findSelectedTab(model, workspaceBridge.getActiveTabsetId());
+    const isSettings = selected?.data.kind === "settings";
+    syncFromModel({
+      activePath: isSettings ? null : (selected?.id ?? null),
+      settingsOpen: hasSettingsTab(model),
+      settingsActive: isSettings,
+    });
+    return selected;
+  };
+
+  const onModelChanged = (
+    model: WorkspaceModel<TabData>,
+    meta: WorkspaceChangedMeta,
+  ) => {
+    schedulePersist(model);
+    // Imperative changes are initiated by the store (open/close/select),
+    // which has already set the matching active file and Settings flags.
+    // Reading them back from the "active tabset" would be wrong there:
+    // an imperative selectTab doesn't move the library's active tabset.
+    // User interactions and the startup model restore are mirrored.
+    if (meta.isUserInteraction || meta.reason === "set-model") {
+      syncModelState(model);
+    }
+  };
+
+  // Clicking anywhere in a pane focuses it (the library updates its
+  // active tabset on pointerdown); mirror the focus change once the
+  // library's handler has run, and make the workspace tree select the
+  // pane's file — IDEA's always-select-opened-file also covers clicks on
+  // the editor content, not only the tab strip.
+  //
+  // Tab presses are skipped here: the library selects a tab on click
+  // (not pointerdown), so syncing now would briefly surface the pane's
+  // previously selected tab; the tab click itself drives the store.
+  const syncFocusedTabset = (
+    event: ReactPointerEvent<HTMLDivElement>,
+  ) => {
+    if ((event.target as HTMLElement).closest("[data-tab]")) return;
+    window.setTimeout(() => {
+      const model = workspaceBridge.getModel();
+      if (!model) return;
+      const selected = syncModelState(model);
+      if (selected?.data.kind === "file") {
+        useStore.getState().selectInTree(selected.id);
+      }
+    }, 0);
+  };
+
+  const onBeforeModelChange = (
+    args: BeforeModelChangeArgs<TabData, unknown>,
+  ) => {
+    if (args.reason !== "close") return undefined;
+    const decision = decideCloseInterception(args.removedTabs);
+    if (!decision.block) return undefined;
+    // Route every removed tab through the store's async flows instead of
+    // letting the workspace drop them directly.
+    for (const route of decision.route) {
+      if (route.kind === "settings") void requestCloseSettings();
+      else void closeTab(route.path);
+    }
+    return false;
+  };
+
+  const renderEmptyTabset = () => (
+    <div className="editor-empty">
+      <div className="mark">httpc</div>
+      <p>{t("editor.emptyTitle")}</p>
+      <div className="hint">{t("editor.emptyHint")}</div>
+    </div>
+  );
 
   return (
-    <div className="editor-layout">
-      {renderNode(layout)}
-      <TabDragGhost />
+    <div className="editor-layout" onPointerDownCapture={syncFocusedTabset}>
+      <Workspace
+        defaultModel={INITIAL_MODEL}
+        workspaceRef={ref}
+        onModelChanged={onModelChanged}
+        onBeforeModelChange={onBeforeModelChange}
+        renderTab={(tab, props) => (
+          <WorkspaceTab tab={tab} {...props} />
+        )}
+        renderTabContent={(tab) => <TabContent tab={tab} />}
+        renderTabsetToolbar={(tabset) => (
+          <TabsetToolbar tabset={tabset} />
+        )}
+        renderEmptyTabset={renderEmptyTabset}
+        // Keep hidden tabs mounted: cursor, scroll and undo history then
+        // survive tab switches and tab moves without remounts.
+        hiddenTabBehavior="keep-mounted"
+        lazyTabContent
+        classNames={{
+          tabset: "ws-tabset",
+          header: "ws-header",
+          tabList: "ws-tab-list",
+          tab: "ws-tab",
+          toolbar: "ws-toolbar",
+          tabPanels: "ws-tab-panels",
+          tabContent: "ws-tab-content",
+          dropIndicator: "ws-drop-indicator",
+          dragPreview: "ws-drag-preview",
+          split: "ws-split",
+        }}
+      />
     </div>
   );
 }

@@ -27,7 +27,6 @@ const en = {
       left: "Drag to resize the left rail (double-click to reset)",
       right: "Drag to resize the right rail (double-click to reset)",
       bottom: "Drag to resize the bottom panel (double-click to reset)",
-      editorPane: "Drag to resize the editor panes (double-click to reset)",
     },
     errorBoundaryTitle: "Settings UI crashed: {{error}}",
     errorBoundaryHint: "Restart the app or report this issue",
@@ -495,7 +494,6 @@ const en = {
     name: "Name",
   },
   tabs: {
-    openFilesAria: "Open files",
     unsaved: "Unsaved changes",
     close: "Close",
     closeFile: "Close {{file}}",
