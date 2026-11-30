@@ -77,6 +77,11 @@ struct RunArgs {
     /// Disable directory interceptors (*.interceptor.js/ts)
     #[arg(long)]
     no_interceptor: bool,
+
+    /// Trace interceptor hook lifecycle: `trace:` lines with phase,
+    /// duration, and a request/response snapshot per hook
+    #[arg(long)]
+    script_debug: bool,
 }
 
 #[tokio::main]
@@ -118,33 +123,49 @@ fn list(file: &PathBuf) -> Result<()> {
 async fn run_single(args: RunArgs) -> Result<()> {
     let options = build_options(&args)?;
     let name = args.name.as_deref();
-    let result = httpc_core::run_file(&args.file, name, args.index, &options)
-        .await
-        .with_context(|| format!("request failed for {}", args.file.display()))?;
+    let report = httpc_core::run_file(&args.file, name, args.index, &options).await;
 
-    print_request_line(&result);
-    print_logs(&result.logs);
-    print_response(&result.response, args.verbose);
-    print_saved(&result.saved);
-    Ok(())
+    for result in &report.results {
+        print_request_line(result);
+        print_logs(&result.logs);
+        print_traces(&result.traces);
+        print_response(&result.response, args.verbose);
+        print_saved(&result.saved);
+    }
+    finish_report(report, &args)
 }
 
 async fn run_all(args: RunArgs) -> Result<()> {
     let options = build_options(&args)?;
-    let results = httpc_core::run_all(&args.file, &options)
-        .await
-        .with_context(|| format!("request failed for {}", args.file.display()))?;
+    let report = httpc_core::run_all(&args.file, &options).await;
 
-    for (position, result) in results.iter().enumerate() {
+    for (position, result) in report.results.iter().enumerate() {
         if position > 0 {
             println!();
         }
         print_request_line(result);
         print_logs(&result.logs);
+        print_traces(&result.traces);
         print_response(&result.response, args.verbose);
         print_saved(&result.saved);
     }
-    Ok(())
+    finish_report(report, &args)
+}
+
+/// Print the failed phase's buffered console output and source
+/// excerpt, then surface the error (the caller returns it to `main`).
+fn finish_report(report: httpc_core::RunReport, args: &RunArgs) -> Result<()> {
+    let Some(error) = report.error else {
+        return Ok(());
+    };
+    if !report.results.is_empty() {
+        println!();
+    }
+    print_logs(&report.pending_logs);
+    print_traces(&report.pending_traces);
+    print_error_snippet(&error);
+    Err(anyhow::Error::new(error)
+        .context(format!("request failed for {}", args.file.display())))
 }
 
 fn build_options(args: &RunArgs) -> Result<RunOptions> {
@@ -166,6 +187,7 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
         // The CLI never auto-saves — `>>` is its only save channel.
         auto_save: false,
         auto_save_dir: None,
+        trace_scripts: args.script_debug,
     })
 }
 
@@ -247,6 +269,101 @@ fn print_saved(saved: &[httpc_core::SavedFile]) {
                 "kept:".dimmed(),
                 file.path.display()
             );
+        }
+    }
+}
+
+/// `trace:` lines — hook lifecycle rows from `--script-debug`
+/// (`trace: onRequest [file] ok 12ms — GET url (3 headers, 128 B)`).
+fn print_traces(traces: &[httpc_core::intercept::ScriptTrace]) {
+    use httpc_core::intercept::TraceStatus;
+    for trace in traces {
+        let status = match trace.status {
+            TraceStatus::Ok => "ok".green(),
+            TraceStatus::Error => "error".red(),
+            TraceStatus::Timeout => "timeout".yellow(),
+        };
+        let origin = match (&trace.file, &trace.phase) {
+            (Some(file), phase) => {
+                let name = std::path::Path::new(file)
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| file.clone());
+                format!(" [{name} {phase}]")
+            }
+            (None, phase) => format!(" [{phase}]"),
+        };
+        let elapsed = trace
+            .elapsed_ms
+            .map(|ms| format!(" {ms}ms"))
+            .unwrap_or_default();
+        let summary = trace
+            .summary
+            .as_ref()
+            .map(format_summary)
+            .unwrap_or_default();
+        println!(
+            "{} {status}{origin}{elapsed}{summary}",
+            "trace:".dimmed()
+        );
+    }
+}
+
+/// ` — GET url (3 headers, 128 B)` / ` — 200 url (…)` for a trace
+/// summary; absent pieces are simply left out.
+fn format_summary(summary: &httpc_core::intercept::TraceSummary) -> String {
+    let head = match (&summary.method, summary.status) {
+        (Some(method), _) => method.clone(),
+        (None, Some(status)) => status.to_string(),
+        (None, None) => String::new(),
+    };
+    let url = summary.url.as_deref().unwrap_or("");
+    if head.is_empty() && url.is_empty() {
+        return String::new();
+    }
+    format!(
+        " — {head} {url} ({} headers, {} B)",
+        summary.headers, summary.body_bytes
+    )
+}
+
+/// Best-effort source excerpt around a structured script error: two
+/// context lines, the failing line, and a caret under the column.
+fn print_error_snippet(error: &httpc_core::HttpcError) {
+    let httpc_core::HttpcError::Interceptor {
+        file, position, ..
+    } = error
+    else {
+        return;
+    };
+    let Some(position) = position else {
+        return;
+    };
+    let Ok(source) = std::fs::read_to_string(file) else {
+        return;
+    };
+    let lines: Vec<&str> = source.lines().collect();
+    let failing = position.line as usize;
+    if failing == 0 || failing > lines.len() {
+        return;
+    }
+    eprintln!(
+        "{} {}:{}",
+        "at:".dimmed(),
+        file.display(),
+        position.line
+    );
+    let start = failing.saturating_sub(2);
+    let end = (failing + 1).min(lines.len());
+    for (offset, line) in lines[start..end].iter().enumerate() {
+        let number = start + offset + 1;
+        eprintln!("{number:>4} | {line}");
+        if number == failing {
+            let width = line.chars().count();
+            let pad = (position.column as usize)
+                .saturating_sub(1)
+                .min(width);
+            eprintln!("     | {}^", " ".repeat(pad));
         }
     }
 }

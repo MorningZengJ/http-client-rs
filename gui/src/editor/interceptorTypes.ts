@@ -69,8 +69,9 @@ declare function fetch(url: string, init?: FetchInit): Promise<FetchResponse>;
 
 /**
  * 拦截器引擎提供的 console（非浏览器实现，仅这 5 个级别）：
- * 输出写入本次运行日志（GUI 日志区 / CLI stderr 可见），
+ * 输出写入本次运行日志（GUI 日志区 / 脚本控制台 / CLI stderr 可见），
  * 字符串原样、Error 转 name: message、对象 JSON 序列化后拼接。
+ * 每行尽量附带调用位置（文件:行:列），失败时错误也带结构化堆栈。
  */
 interface Console {
   log(...args: any[]): void;

@@ -30,7 +30,10 @@ use crate::intercept::api;
 use crate::intercept::discover;
 use crate::intercept::fetcher::{FetchRequest, SharedFetcher, fetcher_for};
 use crate::intercept::loader::{DiskCache, InterceptorLoader, InterceptorResolver};
-use crate::intercept::{InterceptorMode, ScriptLog, VarsProvider, nested};
+use crate::intercept::{
+    InterceptorMode, ScriptFrame, ScriptLog, ScriptPosition, ScriptTrace, TraceStatus,
+    TraceSummary, VarsProvider, nested,
+};
 use crate::parser::HttpRequest;
 use crate::RunOptions;
 
@@ -49,12 +52,13 @@ const MEMORY_LIMIT: usize = 64 * 1024 * 1024;
 // JS failure capture
 // ---------------------------------------------------------------------------
 
-/// A JS-side failure: `message` + `stack` extracted from the thrown
-/// value (via `ctx.catch()`), plus the entry file when the failure
-/// happened while importing it (bootstrap records it before rethrowing).
+/// A JS-side failure: `message` + parsed `frames` extracted from the
+/// thrown value (via `ctx.catch()`), plus the entry file when the
+/// failure happened while importing it (bootstrap records it before
+/// rethrowing).
 struct JsFailure {
     message: String,
-    stack: String,
+    frames: Vec<ScriptFrame>,
     entry: Option<PathBuf>,
 }
 
@@ -77,13 +81,13 @@ impl JsFailure {
                 };
                 Self {
                     message,
-                    stack,
+                    frames: parse_stack(&stack),
                     entry: None,
                 }
             }
             other => Self {
                 message: other.to_string(),
-                stack: std::string::String::new(),
+                frames: Vec::new(),
                 entry: None,
             },
         }
@@ -93,16 +97,6 @@ impl JsFailure {
         self.entry = entry;
         self
     }
-
-    /// `message\nstack` (stack omitted when absent — loader-originated
-    /// errors have no JS frames).
-    fn text(&self) -> String {
-        if self.stack.is_empty() {
-            self.message.clone()
-        } else {
-            format!("{}\n{}", self.message, self.stack)
-        }
-    }
 }
 
 /// Best-effort string coercion of an arbitrary thrown value (strings
@@ -111,7 +105,95 @@ fn value_to_string<'js>(ctx: &Ctx<'js>, value: &rquickjs::Value<'js>) -> String 
     <std::string::String as FromJs>::from_js(ctx, value.clone()).unwrap_or_else(|_| format!("{value:?}"))
 }
 
+// ---------------------------------------------------------------------------
+// Stack parsing
+// ---------------------------------------------------------------------------
+
+/// Parse a QuickJS `.stack` string into frames. Tolerates the
+/// conventional `at fn (file:line:col)` and file-only
+/// `at file:line:col` shapes, Windows drive-letter colons (numbers
+/// are split from the right), and skips lines that are not frames
+/// (some engines prepend the error line).
+fn parse_stack(stack: &str) -> Vec<ScriptFrame> {
+    stack.lines().filter_map(parse_frame).collect()
+}
+
+fn parse_frame(line: &str) -> Option<ScriptFrame> {
+    let rest = line.trim().strip_prefix("at ")?.trim();
+    if rest.is_empty() {
+        return None;
+    }
+    // `fn (loc)` vs bare `loc`.
+    let (function, loc) = match rest.rfind(" (") {
+        Some(index) if rest.ends_with(')') => (
+            Some(rest[..index].trim().to_string()),
+            &rest[index + 2..rest.len() - 1],
+        ),
+        _ => (None, rest),
+    };
+    let (file, column) = split_trailing_number(loc)?;
+    let (file, line) = split_trailing_number(file)?;
+    Some(ScriptFrame {
+        file: file.to_string(),
+        line,
+        column,
+        function,
+    })
+}
+
+/// Split `":<digits>"` off the right end of `s` — parsing from the
+/// right keeps Windows drive-letter colons (`C:\x\y.js:12:5`) intact.
+fn split_trailing_number(s: &str) -> Option<(&str, u32)> {
+    let (head, tail) = s.rsplit_once(':')?;
+    let value: u32 = tail.parse().ok()?;
+    if head.is_empty() {
+        None
+    } else {
+        Some((head, value))
+    }
+}
+
+/// Whether a frame file looks like an interceptor entry (the files
+/// the editor can jump to).
+fn is_interceptor_file(file: &str) -> bool {
+    let lower = file.to_ascii_lowercase();
+    lower.ends_with(".interceptor.js") || lower.ends_with(".interceptor.ts")
+}
+
+/// Internal frames the hook dispatch contributes: `<eval>`-style
+/// anonymous names, plus `eval_script` — rquickjs's default filename
+/// for the eval'd bootstrap/dispatch code.
+fn is_internal_frame(file: &str) -> bool {
+    file.is_empty()
+        || file.contains('<')
+        || file.contains('>')
+        || file == "eval_script"
+}
+
+/// The frame to report as the failure position: the topmost frame in
+/// the failing interceptor file (or any `*.interceptor.*` file —
+/// stacks cross module boundaries), else the topmost non-internal
+/// frame, else `None`.
+fn top_position(frames: &[ScriptFrame], file: &Path) -> Option<ScriptPosition> {
+    let file = file.to_string_lossy();
+    frames
+        .iter()
+        .find(|frame| frame.file == file.as_ref() || is_interceptor_file(&frame.file))
+        .or_else(|| frames.iter().find(|frame| !is_internal_frame(&frame.file)))
+        .map(|frame| ScriptPosition {
+            line: frame.line,
+            column: frame.column,
+        })
+}
+
+// ---------------------------------------------------------------------------
+// Error construction
+// ---------------------------------------------------------------------------
+
 /// Build the blocking error the GUI banner / CLI stderr will show.
+/// For Rust-side failures (bad hook return types, engine init) — a JS
+/// failure goes through [`js_interceptor_error`] so its stack survives
+/// as structured fields.
 fn interceptor_error(file: &Path, phase: &str, detail: impl AsRef<str>) -> HttpcError {
     let detail = detail.as_ref();
     let message = if detail.is_empty() {
@@ -122,6 +204,27 @@ fn interceptor_error(file: &Path, phase: &str, detail: impl AsRef<str>) -> Httpc
     HttpcError::Interceptor {
         file: file.to_path_buf(),
         message,
+        phase: Some(phase.to_string()),
+        position: None,
+        stack: Vec::new(),
+    }
+}
+
+/// A JS throw: structured phase plus the parsed stack, with the
+/// topmost interceptor frame promoted to `position`. `message` keeps
+/// the `"{phase}: {detail}"` shape the raw text used to embed.
+fn js_interceptor_error(file: &Path, phase: &str, failure: &JsFailure) -> HttpcError {
+    let message = if failure.message.is_empty() {
+        phase.to_string()
+    } else {
+        format!("{phase}: {}", failure.message)
+    };
+    HttpcError::Interceptor {
+        file: file.to_path_buf(),
+        message,
+        phase: Some(phase.to_string()),
+        position: top_position(&failure.frames, file),
+        stack: failure.frames.clone(),
     }
 }
 
@@ -129,6 +232,9 @@ fn timeout_error(file: &Path, phase: &str, budget: Duration) -> HttpcError {
     HttpcError::Interceptor {
         file: file.to_path_buf(),
         message: format!("{phase} timed out after {}s", budget.as_secs()),
+        phase: Some(phase.to_string()),
+        position: None,
+        stack: Vec::new(),
     }
 }
 
@@ -182,7 +288,42 @@ const __httpcFmt = (args) => args.map((a) => {
   }
   return String(a);
 }).join(" ");
-const __httpcCtx = () => (__httpcCurrent ? JSON.stringify(__httpcCurrent) : null);
+// Call site of a console.* invocation: the first stack frame inside
+// the file currently executing, else any *.interceptor.* frame —
+// null when the engine's stack carries no attributable frame (the
+// line fields are then simply omitted from the log context).
+const __httpcLocate = () => {
+  try {
+    const lines = new Error().stack.split("\n");
+    let interceptorFrame = null;
+    for (const raw of lines) {
+      const t = raw.trim();
+      if (!t.startsWith("at ")) continue;
+      let loc = t.slice(3);
+      const open = loc.lastIndexOf(" (");
+      if (open !== -1 && loc.endsWith(")")) loc = loc.slice(open + 2, -1);
+      const m = /^(.*):(\d+):(\d+)$/.exec(loc);
+      if (!m) continue;
+      const frame = { line: Number(m[2]), column: Number(m[3]) };
+      const file = m[1];
+      if (__httpcCurrent && file === __httpcCurrent.file) return frame;
+      if (!interceptorFrame && /\.interceptor\.(js|ts)$/i.test(file)) interceptorFrame = frame;
+    }
+    return interceptorFrame;
+  } catch (e) {
+    return null;
+  }
+};
+const __httpcCtx = () => {
+  if (!__httpcCurrent) return null;
+  const ctx = { ...__httpcCurrent };
+  const loc = __httpcLocate();
+  if (loc) {
+    ctx.line = loc.line;
+    ctx.column = loc.column;
+  }
+  return JSON.stringify(ctx);
+};
 globalThis.console = {
   log: (...args) => __httpcLog("log", __httpcFmt(args), __httpcCtx()),
   info: (...args) => __httpcLog("info", __httpcFmt(args), __httpcCtx()),
@@ -491,6 +632,12 @@ pub struct InterceptorSet {
     /// `console.*` lines drained by [`take_logs`](Self::take_logs)
     /// after each request (shared with the `__httpcLog` host fn).
     logs: Arc<Mutex<Vec<ScriptLog>>>,
+    /// [`ScriptTrace`] records drained by [`take_traces`](Self::take_traces)
+    /// after each request. Rust-side only — no JS host shares it.
+    traces: Mutex<Vec<ScriptTrace>>,
+    /// Whether hook lifecycle records are collected at all
+    /// ([`RunOptions::trace_scripts`](crate::RunOptions::trace_scripts)).
+    trace: bool,
     /// Held so the runtime visibly outlives the context (drop order:
     /// context first, then runtime).
     _runtime: AsyncRuntime,
@@ -526,21 +673,45 @@ impl InterceptorSet {
         if options.interceptors == InterceptorMode::Disabled {
             return Ok(None);
         }
-        // Absolute even when the .http path was relative to the CWD:
-        // imports resolve against these names, and relative
-        // `runRequest` targets resolve against this file's directory.
         let http_path = std::path::absolute(http_path)
             .unwrap_or_else(|_| http_path.to_path_buf());
-        let exec = options.exec.clone();
-        let mut files = discover::find_interceptors(&http_path);
+        let files = discover::find_interceptors(&http_path);
         if files.is_empty() {
             return Ok(None);
         }
+        Self::prepare_files(files, http_path, options, fetcher, vars)
+            .await
+            .map(Some)
+    }
+
+    /// Load an explicit set of interceptor files — no discovery, no
+    /// mode check (the caller decides; script preview runs a single
+    /// file this way). `files` must be non-empty. `http_path` anchors
+    /// relative `runRequest` targets; both it and the files are
+    /// absolutized here (idempotent) so module imports resolve
+    /// against stable names.
+    pub(crate) async fn prepare_files(
+        files: Vec<PathBuf>,
+        http_path: PathBuf,
+        options: &RunOptions,
+        fetcher: SharedFetcher,
+        vars: VarsProvider,
+    ) -> Result<Self> {
+        debug_assert!(
+            !files.is_empty(),
+            "prepare_files requires at least one file"
+        );
+        // Absolute even when the caller's path was relative to the CWD:
+        // imports resolve against these names, and relative
+        // `runRequest` targets resolve against this file's directory.
+        let http_path = std::path::absolute(&http_path).unwrap_or_else(|_| http_path.clone());
+        let mut files = files;
         for file in &mut files {
             if let Ok(absolute) = std::path::absolute(file.as_path()) {
                 *file = absolute;
             }
         }
+        let exec = options.exec.clone();
 
         let cache = options.script_cache_dir.clone().map(DiskCache::new);
         if let Some(cache) = &cache {
@@ -598,9 +769,26 @@ impl InterceptorSet {
             Err(_) => return Err(timeout_error(&files[0], "load", LOAD_TIMEOUT)),
             Ok(Err(failure)) => {
                 let file = failure.entry.clone().unwrap_or_else(|| files[0].clone());
-                return Err(interceptor_error(&file, "load", failure.text()));
+                return Err(js_interceptor_error(&file, "load", &failure));
             }
             Ok(Ok(())) => {}
+        }
+
+        // Prepare-phase records (load + order) buffer locally: a
+        // failure below returns `Err` before `Self` exists, and the
+        // error itself already carries file/phase/position — only
+        // successful phases reach the run's first result.
+        let mut prepare_traces = Vec::new();
+        if options.trace_scripts {
+            for file in &files {
+                prepare_traces.push(ScriptTrace {
+                    phase: "load".to_string(),
+                    file: Some(file.to_string_lossy().into_owned()),
+                    status: TraceStatus::Ok,
+                    elapsed_ms: None,
+                    summary: None,
+                });
+            }
         }
 
         // Collect orders (may be async), then sort once.
@@ -609,6 +797,7 @@ impl InterceptorSet {
             // `await` in-source: async-eval does not flatten the hook's
             // promise; the envelope is unwrapped after awaiting.
             let source = format!("await __httpcOrder({index})");
+            let started = Instant::now();
             let outcome = run_guarded(&deadline, HOOK_TIMEOUT, context.async_with(async move |ctx| {
                 let promise = ctx
                     .eval_promise(source)
@@ -622,10 +811,22 @@ impl InterceptorSet {
                     .map_err(|err| JsFailure::from_js(&ctx, err))
             }))
             .await;
+            let elapsed_ms = started.elapsed().as_millis() as u64;
             let order = match outcome {
-                Ok(Ok(value)) => value,
+                Ok(Ok(value)) => {
+                    if options.trace_scripts {
+                        prepare_traces.push(ScriptTrace {
+                            phase: "order".to_string(),
+                            file: Some(file.to_string_lossy().into_owned()),
+                            status: TraceStatus::Ok,
+                            elapsed_ms: Some(elapsed_ms),
+                            summary: None,
+                        });
+                    }
+                    value
+                }
                 Ok(Err(failure)) => {
-                    return Err(interceptor_error(file, "order", failure.text()));
+                    return Err(js_interceptor_error(file, "order", &failure));
                 }
                 Err(_) => return Err(timeout_error(file, "order", HOOK_TIMEOUT)),
             };
@@ -641,14 +842,16 @@ impl InterceptorSet {
         });
         let sorted = entries.into_iter().map(|(_, _, index)| index).collect();
 
-        Ok(Some(Self {
+        Ok(Self {
             context,
             files,
             sorted,
             deadline,
             logs,
+            traces: Mutex::new(prepare_traces),
+            trace: options.trace_scripts,
             _runtime: runtime,
-        }))
+        })
     }
 
     /// Drain the `console.*` lines emitted since the last call —
@@ -657,6 +860,13 @@ impl InterceptorSet {
     /// prepare/order phase, which lands on the first result).
     pub fn take_logs(&self) -> Vec<ScriptLog> {
         std::mem::take(&mut *self.logs.lock().unwrap_or_else(|poison| poison.into_inner()))
+    }
+
+    /// Drain the [`ScriptTrace`] records emitted since the last call —
+    /// same once-per-request drain semantics as [`take_logs`](Self::take_logs)
+    /// (prepare/`order` records land on the first result).
+    pub fn take_traces(&self) -> Vec<ScriptTrace> {
+        std::mem::take(&mut *self.traces.lock().unwrap_or_else(|poison| poison.into_inner()))
     }
 
     /// Run every `onRequest` hook in order. Returns the request the
@@ -714,6 +924,7 @@ impl InterceptorSet {
     ) -> Result<Option<String>> {
         let file = &self.files[index];
         let source = format!("await {}", call_source(index, phase, argument, second));
+        let started = Instant::now();
         let outcome = run_guarded(
             &self.deadline,
             HOOK_TIMEOUT,
@@ -731,11 +942,91 @@ impl InterceptorSet {
             }),
         )
         .await;
+        let elapsed_ms = started.elapsed().as_millis() as u64;
         match outcome {
-            Err(_) => Err(timeout_error(file, phase, HOOK_TIMEOUT)),
-            Ok(Err(failure)) => Err(interceptor_error(file, phase, failure.text())),
-            Ok(Ok(value)) => Ok(value),
+            Err(_) => {
+                // Timeout: the summary is what the hook received —
+                // it never got to produce anything.
+                let summary = self.trace.then(|| summarize(argument));
+                self.push_trace(phase, index, TraceStatus::Timeout, elapsed_ms, summary);
+                Err(timeout_error(file, phase, HOOK_TIMEOUT))
+            }
+            Ok(Err(failure)) => {
+                let summary = self.trace.then(|| summarize(argument));
+                self.push_trace(phase, index, TraceStatus::Error, elapsed_ms, summary);
+                Err(js_interceptor_error(file, phase, &failure))
+            }
+            // Export absent: nothing ran, nothing to trace.
+            Ok(Ok(None)) => Ok(None),
+            Ok(Ok(Some(text))) => {
+                // Success traces what the hook produced; a non-JSON
+                // return simply gets no summary (the merge step below
+                // reports that as its own error).
+                let summary = self
+                    .trace
+                    .then(|| serde_json::from_str::<JsonValue>(&text).ok())
+                    .flatten()
+                    .as_ref()
+                    .map(summarize);
+                self.push_trace(phase, index, TraceStatus::Ok, elapsed_ms, summary);
+                Ok(Some(text))
+            }
         }
+    }
+
+    /// Record one hook lifecycle row when tracing is on.
+    fn push_trace(
+        &self,
+        phase: &str,
+        index: usize,
+        status: TraceStatus,
+        elapsed_ms: u64,
+        summary: Option<TraceSummary>,
+    ) {
+        if !self.trace {
+            return;
+        }
+        self.traces
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .push(ScriptTrace {
+                phase: phase.to_string(),
+                file: Some(self.files[index].to_string_lossy().into_owned()),
+                status,
+                elapsed_ms: Some(elapsed_ms),
+                summary,
+            });
+    }
+}
+
+/// Boundary snapshot for a trace row: coordinates and sizes only —
+/// never body contents (bodies may be huge or sensitive).
+fn summarize(value: &JsonValue) -> TraceSummary {
+    let object = value.as_object();
+    let field = |name: &str| object.and_then(|map| map.get(name));
+    let headers = field("headers")
+        .and_then(|value| value.as_object())
+        .map(|map| map.len())
+        .unwrap_or(0);
+    let body_bytes = match field("body") {
+        Some(JsonValue::String(text)) => text.len(),
+        Some(JsonValue::Null) | None => 0,
+        // Non-string bodies shouldn't occur in hook args; count the
+        // serialized form so the number stays meaningful.
+        Some(other) => other.to_string().len(),
+    };
+    TraceSummary {
+        method: field("method")
+            .and_then(|value| value.as_str())
+            .map(str::to_string),
+        url: field("url")
+            .and_then(|value| value.as_str())
+            .map(str::to_string),
+        status: field("status")
+            .and_then(|value| value.as_u64())
+            .and_then(|number| u16::try_from(number).ok()),
+        headers,
+        body_bytes,
     }
 }
 
@@ -862,8 +1153,9 @@ fn install_resend_request_host(
 /// Register `__httpcLog(level, message, contextJson)` — the sync host
 /// function behind `console.*`. Lines buffer in `logs` until
 /// [`InterceptorSet::take_logs`] drains them after the request; the
-/// context (`{file, phase}` or null) comes from the JS dispatch
-/// helpers, which know which interceptor is executing.
+/// context (`{file, phase, line?, column?}` or null) comes from the
+/// JS dispatch helpers, which know which interceptor is executing and
+/// where the call happened.
 fn install_log_host(
     ctx: &Ctx<'_>,
     logs: Arc<Mutex<Vec<ScriptLog>>>,
@@ -873,16 +1165,27 @@ fn install_log_host(
         move |level: std::string::String,
               message: std::string::String,
               context: Option<std::string::String>| {
-            let (file, phase) = context
+            let (file, phase, line, column) = context
                 .and_then(|json| {
                     let value: JsonValue = serde_json::from_str(&json).ok()?;
                     let object = value.as_object()?;
                     Some((
                         object.get("file")?.as_str()?.to_string(),
                         object.get("phase")?.as_str()?.to_string(),
+                        object.get("line").and_then(JsonValue::as_u64),
+                        object.get("column").and_then(JsonValue::as_u64),
                     ))
                 })
-                .map_or((None, None), |(file, phase)| (Some(file), Some(phase)));
+                .map_or((None, None, None, None), |(file, phase, line, column)| {
+                    (
+                        Some(file),
+                        Some(phase),
+                        // u64 → u32: line/columns are tiny; `as` keeps
+                        // the truncation local to this parse.
+                        line.map(|n| n as u32),
+                        column.map(|n| n as u32),
+                    )
+                });
             logs.lock()
                 .unwrap_or_else(|poison| poison.into_inner())
                 .push(ScriptLog {
@@ -890,6 +1193,8 @@ fn install_log_host(
                     message,
                     file,
                     phase,
+                    line,
+                    column,
                 });
         },
     )

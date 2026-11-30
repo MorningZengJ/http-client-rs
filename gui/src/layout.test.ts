@@ -130,7 +130,9 @@ describe("history → response merge migration", () => {
   it("docks the default merged Exchange window bottomLeft", () => {
     const d = defaultLayout();
     expect(d.zones.bottomLeft).toEqual(["response"]);
-    expect(d.zones.bottomRight).toEqual([]);
+    // The script console now docks bottomRight by default — what this
+    // migration cares about is that `response` is NOT left there.
+    expect(d.zones.bottomRight).not.toContain("response");
     expect("history" in d.visible).toBe(false);
     expect(d.historySize).toBeNull();
   });
@@ -139,7 +141,7 @@ describe("history → response merge migration", () => {
     const clean = sanitize(preMergePayload())!;
     expect(clean).not.toBeNull();
     expect(clean.zones.bottomLeft).toEqual(["response"]);
-    expect(clean.zones.bottomRight).toEqual([]);
+    expect(clean.zones.bottomRight).not.toContain("response");
     expect(clean.visible.response).toBe(true);
     expect("history" in clean.visible).toBe(false);
     expect(Object.values(clean.zones).flat()).not.toContain("history");
@@ -167,7 +169,9 @@ describe("history → response merge migration", () => {
       }),
     )!;
     expect(clean.zones.bottomLeft).toEqual(["requests"]);
-    expect(clean.zones.bottomRight).toEqual(["response"]);
+    // The payload keeps `response` bottomRight; the introduced script
+    // console appends to the same default zone behind it.
+    expect(clean.zones.bottomRight).toEqual(["response", "console"]);
   });
 
   it("reveals the merged window when only history was visible", () => {

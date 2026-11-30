@@ -15,6 +15,7 @@ import { HistoryExchangePanel } from "./components/HistoryExchangePanel";
 import { ExternalConflictDialog } from "./components/ExternalConflictDialog";
 import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
+import { ScriptConsole } from "./components/ScriptConsole";
 import { StatusBar } from "./components/StatusBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateDialog } from "./components/UpdateDialog";
@@ -56,6 +57,7 @@ const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   requests: () => <RequestList />,
   response: () => <HistoryExchangePanel />,
   notifications: () => <NotificationsPanel />,
+  console: () => <ScriptConsole />,
 };
 
 /** Visible tools on a zone, in stack order. */

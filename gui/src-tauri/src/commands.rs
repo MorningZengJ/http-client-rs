@@ -179,6 +179,22 @@ pub struct RunRequest {
     pub roots: Vec<String>,
 }
 
+/// Payload returned by [`run`]: completed results plus the structured
+/// first error, if any. A failed run keeps its results-so-far and
+/// carries the failed phase's buffered console lines/traces in
+/// `pending_*` — they used to die with the error string.
+#[derive(serde::Serialize)]
+pub struct RunOutcome {
+    pub results: Vec<RunResult>,
+    /// `None` on success; structured so the frontend can render a
+    /// clickable stack instead of parsing free text.
+    pub error: Option<httpc_core::ErrorInfo>,
+    /// Buffered `console.*` lines not attached to any result.
+    pub pending_logs: Vec<httpc_core::intercept::ScriptLog>,
+    /// Buffered trace records not attached to any result.
+    pub pending_traces: Vec<httpc_core::intercept::ScriptTrace>,
+}
+
 /// Run one request (or every request when `all` is true) from the
 /// editor buffer. Selection: `name` wins over `index`; both `None` picks
 /// the first request. Returns one result per executed request.
@@ -187,7 +203,7 @@ pub async fn run(
     request: RunRequest,
     settings: tauri::State<'_, SettingsStore>,
     app: tauri::AppHandle,
-) -> Result<Vec<RunResult>, String> {
+) -> Result<RunOutcome, String> {
     let RunRequest {
         path,
         content,
@@ -203,14 +219,19 @@ pub async fn run(
     let roots = output_paths::parse_roots(&roots);
     // Copy just the transport/output-relevant bits before any await; the
     // full AppSettings (including `ignored_dirs`) need not be cloned.
-    let (exec, interceptors, output_resolution) = {
+    let (exec, interceptors, output_resolution, trace_scripts) = {
         let snapshot = settings.get_ref();
         let interceptors =
             httpc_core::intercept::InterceptorMode::from_enabled(snapshot.interceptors_enabled);
         let resolution = snapshot.response_output.enabled.then(|| {
             output_paths::resolve_output_dir(&snapshot.response_output, &file_path, &roots)
         });
-        (snapshot.exec_options(), interceptors, resolution)
+        (
+            snapshot.exec_options(),
+            interceptors,
+            resolution,
+            snapshot.script_debug,
+        )
     };
     // A bad relative path is a warning, not a failed run: skip the save
     // and let the frontend surface `auto_save_error`.
@@ -231,19 +252,20 @@ pub async fn run(
         // frontend inserts the matching `<>` references into the buffer.
         auto_save,
         auto_save_dir,
+        trace_scripts,
     };
 
-    let mut results = if all {
-        httpc_core::run_all_str(&content, &file_path, &options)
-            .await
-            .map_err(to_string)?
+    let report = if all {
+        httpc_core::run_all_str(&content, &file_path, &options).await
     } else {
-        vec![
-            httpc_core::run_str(&content, &file_path, name.as_deref(), index, &options)
-                .await
-                .map_err(to_string)?,
-        ]
+        httpc_core::run_str(&content, &file_path, name.as_deref(), index, &options).await
     };
+    let httpc_core::RunReport {
+        mut results,
+        error,
+        pending_logs,
+        pending_traces,
+    } = report;
     if let Some(error) = output_error {
         for result in &mut results {
             if result.auto_save_error.is_none() {
@@ -251,7 +273,58 @@ pub async fn run(
             }
         }
     }
-    Ok(results)
+    Ok(RunOutcome {
+        results,
+        error: error.map(|error| error.info()),
+        pending_logs,
+        pending_traces,
+    })
+}
+
+/// Payload for [`run_script`].
+#[derive(serde::Deserialize)]
+pub struct ScriptRunRequest {
+    /// Absolute path of the `*.interceptor.js|ts` file to run alone.
+    pub script_path: String,
+    /// Optional `.http` context supplying variables and the request
+    /// the hooks see; `None` uses a synthetic default request.
+    pub http_path: Option<String>,
+    /// `### name` selection into `http_path` (wins over index).
+    pub request_name: Option<String>,
+    /// 0-based selection into `http_path` when no name is given.
+    pub request_index: Option<usize>,
+    pub environment: Option<String>,
+    /// Run `onResponse` with a synthetic 200 JSON response after
+    /// `onRequest`.
+    pub synthetic_response: bool,
+}
+
+/// Run one interceptor script standalone — load, `order()`,
+/// `onRequest()`, optional synthetic `onResponse()` — **without
+/// sending the request under test**. Traces are always on; in-script
+/// network calls (`fetch` / `runRequest` / `resendRequest`) stay live.
+#[tauri::command]
+pub async fn run_script(
+    request: ScriptRunRequest,
+    settings: tauri::State<'_, SettingsStore>,
+    app: tauri::AppHandle,
+) -> Result<httpc_core::intercept::ScriptPreviewReport, String> {
+    let options = {
+        let snapshot = settings.get_ref();
+        httpc_core::intercept::ScriptPreviewOptions {
+            http_path: request.http_path.as_deref().map(PathBuf::from),
+            request_name: request.request_name,
+            request_index: request.request_index,
+            env_name: request.environment,
+            synthetic_response: request.synthetic_response,
+            exec: snapshot.exec_options(),
+            script_cache_dir: Some(script_cache_dir(&app)?),
+        }
+    };
+    Ok(
+        httpc_core::intercept::run_script_preview(&PathBuf::from(&request.script_path), &options)
+            .await,
+    )
 }
 
 /// Index the `<>` references of an editor buffer against the configured

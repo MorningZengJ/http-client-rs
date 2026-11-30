@@ -107,6 +107,62 @@ export interface ScriptLog {
   message: string;
   file: string | null;
   phase: string | null;
+  /** 1-based call site of the `console.*` call — absent when the
+   *  engine could not attribute a frame to it. */
+  line?: number;
+  /** 1-based column accompanying `line`. */
+  column?: number;
+}
+
+/** 1-based line/column position inside a script file. */
+export interface ScriptPosition {
+  line: number;
+  column: number;
+}
+
+/** One parsed frame of a JS call stack. */
+export interface ScriptFrame {
+  file: string;
+  line: number;
+  column: number;
+  function?: string;
+}
+
+/** Structured view of a fatal run error (mirrors Rust `ErrorInfo`). */
+export interface RunErrorDto {
+  /** `interceptor` when a script failed, else `other`. */
+  kind: "interceptor" | "other";
+  /** `{phase}: {detail}` for script errors; the cause chain otherwise. */
+  message: string;
+  file?: string;
+  phase?: string;
+  /** Topmost interceptor-frame position of a JS throw. */
+  position?: ScriptPosition;
+  /** Full parsed call stack (empty for Rust-side failures). */
+  stack: ScriptFrame[];
+}
+
+/** Outcome of one traced script phase. */
+export type TraceStatus = "ok" | "error" | "timeout";
+
+/** Lightweight request/response snapshot at a hook boundary — counts
+ *  and coordinates only, never body contents. */
+export interface TraceSummary {
+  method: string | null;
+  url: string | null;
+  status: number | null;
+  headers: number;
+  body_bytes: number;
+}
+
+/** One traced script phase — a row of the execution timeline. */
+export interface ScriptTrace {
+  phase: string;
+  file: string | null;
+  status: TraceStatus;
+  /** Hook wall-clock duration; null for load frames. */
+  elapsed_ms: number | null;
+  summary: TraceSummary | null;
 }
 
 export interface RunResult {
@@ -122,6 +178,33 @@ export interface RunResult {
    *  succeeded. The frontend surfaces this as a warning. */
   auto_save_error?: string | null;
   logs: ScriptLog[];
+  /** Traced hook lifecycle records when the script-debug toggle was
+   *  on; absent on history entries written before tracing existed. */
+  traces?: ScriptTrace[];
+}
+
+/** Payload of the `run` command (mirrors Rust `RunOutcome`). */
+export interface RunOutcome {
+  results: RunResult[];
+  /** `null` on success; structured so failures render a clickable
+   *  stack instead of parsing free text. */
+  error: RunErrorDto | null;
+  /** Buffered console lines of a failed run, not attached to any result. */
+  pending_logs: ScriptLog[];
+  /** Buffered trace records of a failed run. */
+  pending_traces: ScriptTrace[];
+}
+
+/** Payload of the `run_script` command (mirrors ScriptPreviewReport). */
+export interface ScriptPreviewReport {
+  logs: ScriptLog[];
+  traces: ScriptTrace[];
+  error: RunErrorDto | null;
+  /** Request after `onRequest`; null when that phase failed. */
+  request_after: HttpRequest | null;
+  /** Response after the synthetic `onResponse`, when requested. */
+  response_after: ExecResponse | null;
+  duration_ms: number;
 }
 
 /** One recorded execution in the request-history panel. */
@@ -255,6 +338,9 @@ export interface AppSettings {
   word_wrap: boolean;
   trust_all_certs: boolean;
   interceptors_enabled: boolean;
+  /** Trace interceptor hook lifecycle into each run's results (the
+   *  execution timeline); off by default. */
+  script_debug: boolean;
   /** Check GitHub Releases at startup and when Settings opens. */
   auto_check_updates: boolean;
   /** Download an available update in the background; install still asks. */

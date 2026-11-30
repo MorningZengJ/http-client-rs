@@ -511,7 +511,14 @@ function EditorTabContent({ path }: { path: string }) {
         if (!line) return;
         const state = useStore.getState();
         const current = tabOfPath();
-        if (!current || current.kind !== "http") return;
+        if (!current) return;
+        // Interceptor tab: any gutter click runs the standalone
+        // preview (the toolbar's 运行脚本 is the visible affordance).
+        if (current.kind === "interceptor") {
+          void state.runScript();
+          return;
+        }
+        if (current.kind !== "http") return;
         const position = current.requests.findIndex((r) => r.line === line);
         if (position === -1) return;
         state.selectRequest(position);

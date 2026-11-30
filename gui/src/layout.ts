@@ -4,6 +4,7 @@ import {
   IconExchange,
   IconFolders,
   IconList,
+  IconTerminal,
   type TablerIcon,
 } from "@tabler/icons-react";
 
@@ -18,7 +19,8 @@ export type ToolId =
   | "workspace"
   | "requests"
   | "response"
-  | "notifications";
+  | "notifications"
+  | "console";
 export type EdgeId = "left" | "right" | "bottom";
 export type ZoneId =
   | "leftTop"
@@ -117,6 +119,15 @@ export const TOOLS = {
     defaultZone: "rightBottom",
     alt: "4",
   },
+  // Script console (preview runs + failed-run buffers). Hidden until
+  // the first "Run script" / failure reveals it (IDEA Run-window
+  // convention).
+  console: {
+    titleKey: "layout.tools.console",
+    icon: IconTerminal,
+    defaultZone: "bottomRight",
+    alt: "5",
+  },
 } as const satisfies Record<
   ToolId,
   { titleKey: string; icon: TablerIcon; defaultZone: ZoneId; alt: string }
@@ -127,7 +138,7 @@ export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
 /** Tools that land hidden when a payload (or a fresh install) says nothing
  *  about them — discovered via the stripe unread badge instead of eating
  *  dock space up front. Explicit true/false in the payload still wins. */
-const HIDDEN_BY_DEFAULT: readonly ToolId[] = ["notifications"];
+const HIDDEN_BY_DEFAULT: readonly ToolId[] = ["notifications", "console"];
 const isDefaultVisible = (id: ToolId) => !HIDDEN_BY_DEFAULT.includes(id);
 
 const LS_LAYOUT = "httpc.layout";
@@ -251,13 +262,14 @@ export function defaultLayout(): LayoutPersist {
       rightTop: [],
       rightBottom: ["notifications"],
       bottomLeft: ["response"],
-      bottomRight: [],
+      bottomRight: ["console"],
     },
     visible: {
       workspace: true,
       requests: true,
       response: true,
       notifications: false,
+      console: false,
     },
     edgeSize: { left: EDGE_DEFAULTS.left, right: EDGE_DEFAULTS.right, bottom: null },
     zoneSize: { left: null, right: null, bottom: null },

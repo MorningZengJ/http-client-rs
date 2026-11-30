@@ -16,11 +16,13 @@ import { ImportDialog } from "./ImportDialog";
 const NEW_ENV = "__new_env__";
 
 /**
- * Editor toolbar under the tab strip (IDEA's "Run with:" row), shown only
- * for `.http` tabs: environment selector, import entry and the orange Run
- * all button. Env/interceptor tabs hide the whole row. Single requests run
- * from the gutter ▶ or Ctrl+Enter (run at cursor); saving is automatic
- * (debounced), Ctrl+S flushes.
+ * Editor toolbar under the tab strip (IDEA's "Run with:" row): the
+ * environment selector, import entry and the orange Run all button for
+ * `.http` tabs; a single "Run script" button for interceptor tabs
+ * (standalone preview — no request under test). Env and other tabs
+ * hide the whole row. Single requests run from the gutter ▶ or
+ * Ctrl+Enter (run at cursor); saving is automatic (debounced), Ctrl+S
+ * flushes.
  *
  * Split windows pass their own active tab (`tab`) so each pane's toolbar
  * operates on the file that pane shows, not on whichever file happens to
@@ -33,10 +35,31 @@ export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
   const running = useStore((s) => s.running);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
   const runAll = useStore((s) => s.runAll);
+  const runScript = useStore((s) => s.runScript);
   const newEnvironmentFile = useStore((s) => s.newEnvironmentFile);
   const [importOpen, setImportOpen] = useState(false);
 
-  if (!tab || tab.kind !== "http") return null;
+  if (!tab) return null;
+
+  if (tab.kind === "interceptor") {
+    return (
+      <div className="editor-toolbar">
+        <span className="run-with">{t("toolbar.scriptPreview")}</span>
+        <span className="toolbar-spacer" />
+        <Button
+          className="btn-run"
+          size="xs"
+          leftSection={<IconPlayerPlay size={13} />}
+          onClick={() => void runScript()}
+          disabled={running}
+        >
+          {t("toolbar.runScript")}
+        </Button>
+      </div>
+    );
+  }
+
+  if (tab.kind !== "http") return null;
 
   const desktop = isTauri();
   const requestCount = tab.requests.length;

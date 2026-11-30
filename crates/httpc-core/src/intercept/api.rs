@@ -22,11 +22,15 @@ use crate::parser::{HttpRequest, RequestFlags};
 
 /// Blocking error for anything a script did wrong. `message` starts
 /// with the phase (`onRequest`, `onResponse`, …) so the final
-/// `interceptor <file> failed: <message>` reads top-down.
-pub(crate) fn error(file: &Path, message: impl Into<String>) -> HttpcError {
+/// `interceptor <file> failed: <message>` reads top-down; `phase` is
+/// repeated as a structured field for programmatic consumers.
+pub(crate) fn error(file: &Path, phase: &str, message: impl Into<String>) -> HttpcError {
     HttpcError::Interceptor {
         file: file.to_path_buf(),
         message: message.into(),
+        phase: Some(phase.to_string()),
+        position: None,
+        stack: Vec::new(),
     }
 }
 
@@ -123,7 +127,7 @@ fn headers_from_value_str(value: &Value) -> std::result::Result<Vec<(String, Str
 }
 
 fn headers_from_value(value: &Value, file: &Path, phase: &str) -> Result<Vec<(String, String)>> {
-    headers_from_value_str(value).map_err(|message| error(file, format!("{phase}: {message}")))
+    headers_from_value_str(value).map_err(|message| error(file, phase, format!("{phase}: {message}")))
 }
 
 /// The request object a hook sees.
@@ -166,6 +170,7 @@ pub(crate) fn request_from_value(
     let Some(obj) = value.as_object() else {
         return Err(error(
             file,
+            phase,
             format!(
                 "{phase}: expected a plain object request value (got {})",
                 json_kind(value)
@@ -186,6 +191,7 @@ pub(crate) fn request_from_value(
                     _ => {
                         return Err(error(
                             file,
+                            phase,
                             format!("{phase}: {}", type_error("name", "a string or null", val)),
                         ));
                     }
@@ -195,22 +201,24 @@ pub(crate) fn request_from_value(
                 let text = val.as_str().ok_or_else(|| {
                     error(
                         file,
+                        phase,
                         format!("{phase}: {}", type_error("method", "a string", val)),
                     )
                 })?;
                 Method::from_bytes(text.as_bytes())
-                    .map_err(|_| error(file, format!("{phase}: invalid method {text:?}")))?;
+                    .map_err(|_| error(file, phase, format!("{phase}: invalid method {text:?}")))?;
                 result.method = text.to_string();
             }
             "url" => {
                 let text = val.as_str().ok_or_else(|| {
                     error(
                         file,
+                        phase,
                         format!("{phase}: {}", type_error("url", "a string", val)),
                     )
                 })?;
                 Url::parse(text)
-                    .map_err(|err| error(file, format!("{phase}: invalid url {text:?}: {err}")))?;
+                    .map_err(|err| error(file, phase, format!("{phase}: invalid url {text:?}: {err}")))?;
                 result.url = text.to_string();
             }
             "headers" => {
@@ -223,6 +231,7 @@ pub(crate) fn request_from_value(
                     _ => {
                         return Err(error(
                             file,
+                            phase,
                             format!(
                                 "{phase}: {}; {}",
                                 type_error("body", "a string or null", val),
@@ -338,6 +347,7 @@ pub(crate) fn response_from_value(
     let Some(obj) = value.as_object() else {
         return Err(error(
             file,
+            phase,
             format!(
                 "{phase}: expected a plain object response value (got {})",
                 json_kind(value)
@@ -355,19 +365,21 @@ pub(crate) fn response_from_value(
                 let number = val.as_number().ok_or_else(|| {
                     error(
                         file,
+                        phase,
                         format!("{phase}: {}", type_error("status", "an integer", val)),
                     )
                 })?;
                 let number = number.as_u64().ok_or_else(|| {
                     error(
                         file,
+                        phase,
                         format!(
                             "{phase}: `status` must be an integer between 0 and 65535 (got number {number})"
                         ),
                     )
                 })?;
                 result.status = u16::try_from(number).map_err(|_| {
-                    error(file, format!("{phase}: `status` out of range: {number}"))
+                    error(file, phase, format!("{phase}: `status` out of range: {number}"))
                 })?;
             }
             "reason" => {
@@ -376,6 +388,7 @@ pub(crate) fn response_from_value(
                     .ok_or_else(|| {
                         error(
                             file,
+                            phase,
                             format!("{phase}: {}", type_error("reason", "a string", val)),
                         )
                     })?
@@ -387,6 +400,7 @@ pub(crate) fn response_from_value(
                     .ok_or_else(|| {
                         error(
                             file,
+                            phase,
                             format!("{phase}: {}", type_error("url", "a string", val)),
                         )
                     })?
@@ -399,6 +413,7 @@ pub(crate) fn response_from_value(
                 let text = val.as_str().ok_or_else(|| {
                     error(
                         file,
+                        phase,
                         format!(
                             "{phase}: {}; {}",
                             type_error("body", "a string", val),

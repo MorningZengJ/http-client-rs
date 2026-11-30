@@ -165,6 +165,10 @@ pub struct AppSettings {
     /// Run directory interceptors (`*.interceptor.js|ts`) for requests
     /// (trusted local scripts with network access; on by default).
     pub interceptors_enabled: bool,
+    /// Trace interceptor hook lifecycle into each run's results
+    /// (phase, duration, boundary snapshot — the execution timeline).
+    /// Off by default; script preview runs always trace.
+    pub script_debug: bool,
     /// Automatically check GitHub Releases at startup and when the
     /// settings dialog opens. Manual "check now" is unaffected.
     pub auto_check_updates: bool,
@@ -208,6 +212,7 @@ impl Default for AppSettings {
             word_wrap: true,
             trust_all_certs: false,
             interceptors_enabled: true,
+            script_debug: false,
             auto_check_updates: true,
             auto_download_updates: false,
             ignored_dirs: [

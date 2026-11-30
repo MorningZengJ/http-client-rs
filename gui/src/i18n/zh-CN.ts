@@ -52,6 +52,7 @@ const zhCN = {
       requests: "请求",
       exchange: "Exchange",
       notifications: "通知",
+      console: "脚本控制台",
     },
     stripeDragHint: "{{title}} (Alt+{{alt}}) — 拖动可重新停靠",
     stripeAria: "{{edge}}工具窗口栏",
@@ -335,6 +336,19 @@ const zhCN = {
     imageDecodeFailed: "图片无法解码；切到“原文”可查看 data URI。",
     imageAlt: "日志中的图片",
   },
+  console: {
+    empty: "暂无脚本输出。在拦截器标签页运行脚本，即可在此查看日志、追踪与错误。",
+    ok: "成功",
+    failed: "失败",
+    timeline: "执行时间线",
+    output: "控制台输出",
+    jumpToFrame: "跳转到源码",
+    status: {
+      ok: "成功",
+      error: "错误",
+      timeout: "超时",
+    },
+  },
   requestList: {
     openFile: "打开一个 <b>.http</b> 文件以查看其中的请求。",
     envFile:
@@ -485,6 +499,8 @@ const zhCN = {
     newEnv: "新建环境文件…",
     placeholder: "环境",
     runAll: "运行全部",
+    scriptPreview: "脚本：",
+    runScript: "运行脚本",
   },
   workspace: {
     folderHint: "{{path}} — 悬停 ＋ 在此创建文件",
@@ -630,6 +646,9 @@ const zhCN = {
         enable: "启用目录拦截器",
         enableDescription:
           "受信任的本地脚本，可发起网络请求（fetch、在线模块导入）",
+        scriptDebug: "脚本调试追踪",
+        scriptDebugDescription:
+          "记录每个 hook 的阶段、耗时与请求/响应快照，形成运行的执行时间线（脚本控制台）。",
       },
       cache: {
         title: "脚本缓存",

@@ -8,8 +8,9 @@ import type {
   ProbeResult,
   RedoOutcome,
   RequestSummary,
-  RunResult,
+  RunOutcome,
   SaveOutcome,
+  ScriptPreviewReport,
   UndoOutcome,
   VariableDefinition,
   WatchReport,
@@ -64,8 +65,8 @@ export const api = {
     environment: string | null;
     vars?: string[];
     roots: string[];
-  }): Promise<RunResult[]> {
-    return invoke<RunResult[]>("run", {
+  }): Promise<RunOutcome> {
+    return invoke<RunOutcome>("run", {
       request: {
         path: options.path,
         content: options.content,
@@ -75,6 +76,29 @@ export const api = {
         environment: options.environment,
         vars: options.vars ?? [],
         roots: options.roots,
+      },
+    });
+  },
+
+  /** Run one interceptor script standalone — no request under test.
+   *  Nested keys stay snake_case (serde field names), matching how
+   *  `save_settings` passes `AppSettings`. */
+  runScript(options: {
+    scriptPath: string;
+    httpPath?: string | null;
+    requestName?: string | null;
+    requestIndex?: number | null;
+    environment?: string | null;
+    syntheticResponse: boolean;
+  }): Promise<ScriptPreviewReport> {
+    return invoke<ScriptPreviewReport>("run_script", {
+      request: {
+        script_path: options.scriptPath,
+        http_path: options.httpPath ?? null,
+        request_name: options.requestName ?? null,
+        request_index: options.requestIndex ?? null,
+        environment: options.environment ?? null,
+        synthetic_response: options.syntheticResponse,
       },
     });
   },

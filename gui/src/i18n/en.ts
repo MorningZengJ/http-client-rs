@@ -50,6 +50,7 @@ const en = {
       requests: "Requests",
       exchange: "Exchange",
       notifications: "Notifications",
+      console: "Script console",
     },
     stripeDragHint: "{{title}} (Alt+{{alt}}) — drag to re-dock",
     stripeAria: "{{edge}} tool window bar",
@@ -349,6 +350,20 @@ const en = {
       "Could not decode the image; switch to Raw to view the data URI.",
     imageAlt: "Image in logs",
   },
+  console: {
+    empty:
+      "No script output yet. Run a script from an interceptor tab to see its logs, traces and errors here.",
+    ok: "ok",
+    failed: "failed",
+    timeline: "Execution timeline",
+    output: "Console output",
+    jumpToFrame: "Jump to source",
+    status: {
+      ok: "ok",
+      error: "error",
+      timeout: "timeout",
+    },
+  },
   requestList: {
     openFile: "Open a <b>.http</b> file to see its requests here.",
     envFile:
@@ -510,6 +525,8 @@ const en = {
     newEnv: "New environment file…",
     placeholder: "environment",
     runAll: "Run all",
+    scriptPreview: "Script:",
+    runScript: "Run script",
   },
   workspace: {
     folderHint: "{{path}} — hover ＋ to create a file here",
@@ -656,6 +673,9 @@ const en = {
         enable: "Enable directory interceptors",
         enableDescription:
           "Trusted local scripts that can make network requests (fetch, online module imports)",
+        scriptDebug: "Script debug tracing",
+        scriptDebugDescription:
+          "Record each hook's phase, duration and a request/response snapshot into the run's execution timeline (Script console).",
       },
       cache: {
         title: "Script cache",

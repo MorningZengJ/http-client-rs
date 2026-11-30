@@ -36,8 +36,10 @@ mod text;
 pub mod vars;
 pub mod workspace;
 
-pub use chain::{context_vars, context_vars_union, run_all, run_all_str, run_file, run_str};
-pub use error::{HttpcError, display_chain};
+pub use chain::{
+    RunReport, context_vars, context_vars_union, run_all, run_all_str, run_file, run_str,
+};
+pub use error::{ErrorInfo, HttpcError, display_chain};
 
 /// High-level options for [`run_file`] / [`run_all`].
 #[derive(Debug, Clone, Default)]
@@ -64,6 +66,11 @@ pub struct RunOptions {
     /// absolute directory. A missing directory is created on demand.
     /// A relative value falls back to the `.http` file's directory.
     pub auto_save_dir: Option<PathBuf>,
+    /// Emit [`intercept::ScriptTrace`] hook-lifecycle records into
+    /// [`RunResult::traces`] (CLI `--script-debug`, GUI script-debug
+    /// setting; script preview forces it on). Off by default so runs
+    /// that don't debug stay lean in memory and `history.json`.
+    pub trace_scripts: bool,
 }
 
 /// A file written by a `>>` directive.
@@ -97,4 +104,10 @@ pub struct RunResult {
     /// `console.*` lines emitted by interceptors for this request
     /// (the prepare/`order` phase lands on the first result).
     pub logs: Vec<intercept::ScriptLog>,
+    /// Traced hook lifecycle records for this request when
+    /// [`RunOptions::trace_scripts`] was on (prepare/`order` records
+    /// land on the first result, like `logs`). Always serialized;
+    /// history entries written before tracing existed simply lack the
+    /// field on the frontend, which treats it as optional.
+    pub traces: Vec<intercept::ScriptTrace>,
 }

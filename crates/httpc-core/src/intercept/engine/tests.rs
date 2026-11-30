@@ -109,6 +109,14 @@ fn expect_blocked(outcome: Result<Option<InterceptorSet>>) -> HttpcError {
     }
 }
 
+/// Unwrap a successful [`crate::RunReport`] into its single result.
+fn expect_run(report: crate::RunReport) -> crate::RunResult {
+    if let Some(error) = report.error {
+        panic!("run failed: {error}");
+    }
+    report.results.into_iter().next().expect("one result")
+}
+
 fn header<'a>(request: &'a HttpRequest, name: &str) -> Option<&'a str> {
     request
         .headers
@@ -240,6 +248,25 @@ async fn hook_exception_blocks_with_file_and_stack() {
     assert!(
         text.contains("at ") && text.contains(":1:"),
         "stack frame with position: {text}"
+    );
+    // Structured fields for programmatic consumers (GUI click-to-jump).
+    let HttpcError::Interceptor {
+        phase,
+        position,
+        stack,
+        ..
+    } = &err
+    else {
+        panic!("interceptor variant expected: {err:?}");
+    };
+    assert_eq!(phase.as_deref(), Some("onRequest"));
+    let position = position.expect("top interceptor frame");
+    assert_eq!(position.line, 2, "throw sits on line 2 of the fixture");
+    assert!(
+        stack
+            .iter()
+            .any(|frame| frame.file.ends_with("bad.interceptor.js")),
+        "stack keeps the interceptor frame: {stack:?}"
     );
 
     let _ = std::fs::remove_dir_all(&dir);
@@ -1011,9 +1038,11 @@ async fn run_request_sees_live_chain_vars_mid_run_all() {
     let path = dir.join("main.http");
     // Request 1 extracts `token` into the chain; request 2's hook must
     // see it through the live VarsProvider when resolving the target.
-    let results = crate::run_all(&path, &local_options())
-        .await
-        .expect("chain runs");
+    let report = crate::run_all(&path, &local_options()).await;
+    if let Some(error) = report.error {
+        panic!("chain runs: {error}");
+    }
+    let results = report.results;
     assert_eq!(results.len(), 2);
     let seen = results[1]
         .request
@@ -1101,9 +1130,9 @@ async fn run_result_carries_console_logs() {
 
     let path = dir.join("demo.http");
     let content = std::fs::read_to_string(&path).unwrap();
-    let result = crate::run_str(&content, &path, None, None, &local_options())
-        .await
-        .expect("run succeeds");
+    let result = expect_run(
+        crate::run_str(&content, &path, None, None, &local_options()).await,
+    );
     assert_eq!(result.logs.len(), 1, "{:?}", result.logs);
     assert_eq!(result.logs[0].level, "log");
     assert_eq!(result.logs[0].message, "seen GET");
@@ -1200,9 +1229,9 @@ export async function onResponse(response, request) {
 
     let path = dir.join("main.http");
     let content = std::fs::read_to_string(&path).unwrap();
-    let result = crate::run_str(&content, &path, None, None, &local_options())
-        .await
-        .expect("run succeeds");
+    let result = expect_run(
+        crate::run_str(&content, &path, None, None, &local_options()).await,
+    );
     assert_eq!(result.response.status, 200, "{:?}", result.response);
     assert!(result.response.body_text().contains("ok"), "retried body is final");
     assert_eq!(
@@ -1278,4 +1307,392 @@ async fn resend_request_invalid_object_blocks_with_file_and_phase() {
 
     let _ = std::fs::remove_dir_all(&dir1);
     let _ = std::fs::remove_dir_all(&dir2);
+}
+
+// ---------------------------------------------------------------------------
+// Structured diagnostics: stack parsing, positions, console call sites
+// ---------------------------------------------------------------------------
+
+#[test]
+fn parse_stack_reads_quickjs_frame_shapes() {
+    let stack = "    at /abs/bad.interceptor.js:2:13\n    at __httpcCall (eval_script:1:42)\n    at onRequest (native)\n    not a frame line\n";
+    let frames = parse_stack(stack);
+    assert_eq!(
+        frames.len(),
+        2,
+        "native/garbage lines are dropped: {frames:?}"
+    );
+    assert_eq!(frames[0].file, "/abs/bad.interceptor.js");
+    assert_eq!((frames[0].line, frames[0].column), (2, 13));
+    assert_eq!(frames[0].function, None, "throw-site frame has no function");
+    assert_eq!(frames[1].function.as_deref(), Some("__httpcCall"));
+    assert_eq!(frames[1].file, "eval_script");
+    assert_eq!((frames[1].line, frames[1].column), (1, 42));
+}
+
+#[test]
+fn parse_stack_keeps_windows_drive_colons() {
+    let frames = parse_stack(r"    at onRequest (C:\work\x.interceptor.ts:4:9)");
+    assert_eq!(frames.len(), 1, "{frames:?}");
+    assert_eq!(frames[0].file, r"C:\work\x.interceptor.ts");
+    assert_eq!((frames[0].line, frames[0].column), (4, 9));
+    assert_eq!(frames[0].function.as_deref(), Some("onRequest"));
+}
+
+#[test]
+fn top_position_prefers_interceptor_frames_over_internal_ones() {
+    let frames = parse_stack(
+        "    at eval_script:1:9\n    at helper (/w/util.interceptor.js:7:3)\n    at main (/w/main.interceptor.ts:12:5)",
+    );
+    let position = top_position(&frames, Path::new("/w/main.interceptor.ts"))
+        .expect("an interceptor frame exists");
+    assert_eq!(
+        (position.line, position.column),
+        (7, 3),
+        "topmost interceptor frame wins even when an internal frame is first"
+    );
+
+    let only_internal = parse_stack("    at eval_script:1:9\n    at <anonymous> (eval_script:2:1)");
+    assert_eq!(
+        top_position(&only_internal, Path::new("/w/x.interceptor.js")),
+        None,
+        "internal-only stacks degrade to no position"
+    );
+}
+
+#[test]
+fn interceptor_display_embeds_frames_after_the_message() {
+    let err = HttpcError::Interceptor {
+        file: "bad.interceptor.js".into(),
+        message: "onRequest: nope".into(),
+        phase: Some("onRequest".into()),
+        position: Some(ScriptPosition {
+            line: 2,
+            column: 13,
+        }),
+        stack: vec![ScriptFrame {
+            file: "bad.interceptor.js".into(),
+            line: 2,
+            column: 13,
+            function: None,
+        }],
+    };
+    assert_eq!(
+        err.to_string(),
+        "interceptor bad.interceptor.js failed: onRequest: nope\n    at bad.interceptor.js:2:13"
+    );
+    match err {
+        HttpcError::Interceptor {
+            phase,
+            position,
+            stack,
+            ..
+        } => {
+            assert_eq!(phase.as_deref(), Some("onRequest"));
+            assert_eq!(position.map(|p| p.line), Some(2));
+            assert_eq!(stack.len(), 1);
+        }
+        other => panic!("expected interceptor variant: {other:?}"),
+    }
+}
+
+#[test]
+fn script_log_deserializes_without_position_fields() {
+    // history.json entries written before line/column existed.
+    let old = r#"{"level":"log","message":"hi","file":"a.interceptor.js","phase":"onRequest"}"#;
+    let log: ScriptLog = serde_json::from_str(old).expect("old log entry");
+    assert_eq!(log.line, None);
+    assert_eq!(log.column, None);
+    assert_eq!(log.message, "hi");
+    assert_eq!(log.phase.as_deref(), Some("onRequest"));
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn console_lines_carry_call_site_positions() {
+    let dir = temp_dir("console-pos");
+    write(
+        &dir,
+        "log.interceptor.js",
+        "export function onRequest(request) {\n    console.log(\"hello\");\n}\n",
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    set.on_request(sample_request()).await.expect("hook runs");
+    let logs = set.take_logs();
+    assert_eq!(logs.len(), 1, "{logs:?}");
+    assert_eq!(logs[0].message, "hello");
+    assert_eq!(logs[0].phase.as_deref(), Some("onRequest"));
+    assert!(
+        logs[0]
+            .file
+            .as_deref()
+            .unwrap_or_default()
+            .ends_with("log.interceptor.js"),
+        "{logs:?}"
+    );
+    assert_eq!(
+        logs[0].line,
+        Some(2),
+        "console.log sits on line 2: {logs:?}"
+    );
+    assert!(logs[0].column.is_some(), "column attached: {logs:?}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Execution tracing
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn traces_capture_hook_lifecycle_when_enabled() {
+    let dir = temp_dir("trace-ok");
+    write(
+        &dir,
+        "traced.interceptor.js",
+        r#"export function onRequest(request) {
+            request.headers["X-Trace"] = "1";
+        }"#,
+    );
+    let mut opts = options();
+    opts.trace_scripts = true;
+    let set = prepare_mock(&dir, &opts, Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    set.on_request(sample_request()).await.expect("hook runs");
+    let traces = set.take_traces();
+    assert_eq!(traces.len(), 3, "load + order + onRequest: {traces:?}");
+    assert_eq!(traces[0].phase, "load");
+    assert_eq!(traces[0].status, TraceStatus::Ok);
+    assert_eq!(traces[0].elapsed_ms, None, "load has no per-file timer");
+    assert_eq!(traces[1].phase, "order");
+    assert!(traces[1].elapsed_ms.is_some(), "{traces:?}");
+    let hook = &traces[2];
+    assert_eq!(hook.phase, "onRequest");
+    assert_eq!(hook.status, TraceStatus::Ok);
+    assert!(
+        hook.file
+            .as_deref()
+            .unwrap_or_default()
+            .ends_with("traced.interceptor.js"),
+        "{traces:?}"
+    );
+    assert!(hook.elapsed_ms.is_some(), "{traces:?}");
+    let summary = hook.summary.as_ref().expect("produced-state summary");
+    assert_eq!(summary.method.as_deref(), Some("GET"));
+    assert_eq!(summary.url.as_deref(), Some("http://target.test/x"));
+    assert_eq!(
+        summary.headers, 2,
+        "summary shows the hook's PRODUCED state (Accept + X-Trace)"
+    );
+    assert_eq!(summary.body_bytes, 0, "empty body");
+    // Drained once — the next read is empty (same semantics as logs).
+    assert!(set.take_traces().is_empty());
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn traces_stay_empty_when_disabled() {
+    let dir = temp_dir("trace-off");
+    write(
+        &dir,
+        "plain.interceptor.js",
+        r#"export function onRequest(request) {
+            request.headers["X-A"] = "b";
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    set.on_request(sample_request()).await.expect("hook runs");
+    assert!(
+        set.take_traces().is_empty(),
+        "no tracing without trace_scripts"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_hook_traces_received_state() {
+    let dir = temp_dir("trace-err");
+    write(
+        &dir,
+        "boom.interceptor.js",
+        r#"export function onRequest() {
+            throw new Error("kaboom");
+        }"#,
+    );
+    let mut opts = options();
+    opts.trace_scripts = true;
+    let set = prepare_mock(&dir, &opts, Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+    set.on_request(sample_request())
+        .await
+        .expect_err("throw blocks");
+    let traces = set.take_traces();
+    let hook = traces
+        .iter()
+        .find(|trace| trace.phase == "onRequest")
+        .expect("hook trace survives the failure");
+    assert_eq!(hook.status, TraceStatus::Error);
+    assert!(hook.elapsed_ms.is_some(), "{traces:?}");
+    let summary = hook.summary.as_ref().expect("received-state summary");
+    assert_eq!(
+        summary.method.as_deref(),
+        Some("GET"),
+        "error summaries snapshot what the hook received"
+    );
+    assert_eq!(
+        traces.iter().filter(|trace| trace.phase == "load").count(),
+        1,
+        "load succeeded before the failure: {traces:?}"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// RunReport: failures keep the failed phase's buffered output
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_run_keeps_pending_console_lines() {
+    let dir = temp_dir("fail-logs");
+    write(
+        &dir,
+        "bad.interceptor.js",
+        "export function onRequest() {\n    console.log(\"before the throw\");\n    throw new Error(\"boom\");\n}\n",
+    );
+    let mut opts = options();
+    opts.trace_scripts = true;
+    let path = dir.join("api.http");
+    let report =
+        crate::run_str("GET http://target.test/\n", &path, None, None, &opts).await;
+
+    let error = report.error.expect("interceptor failure");
+    let text = error.to_string();
+    assert!(text.contains("boom"), "{text}");
+    let HttpcError::Interceptor { phase, position, .. } = &error else {
+        panic!("interceptor variant: {error:?}");
+    };
+    assert_eq!(phase.as_deref(), Some("onRequest"));
+    assert_eq!(
+        position.map(|p| p.line),
+        Some(3),
+        "throw sits on line 3"
+    );
+    assert!(report.results.is_empty(), "no result for a failed run");
+    assert_eq!(
+        report.pending_logs.len(),
+        1,
+        "{:?}",
+        report.pending_logs
+    );
+    assert_eq!(report.pending_logs[0].message, "before the throw");
+    assert!(
+        report.pending_traces.iter().any(|t| t.phase == "onRequest"),
+        "failed hook trace rides along: {:?}",
+        report.pending_traces
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+// ---------------------------------------------------------------------------
+// Script preview: standalone runs with no request under test
+// ---------------------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_runs_hooks_without_sending_the_request() {
+    let dir = temp_dir("preview-ok");
+    let script = write(
+        &dir,
+        "p.interceptor.js",
+        "export function order() { return 7; }\nexport function onRequest(request) {\n    request.headers[\"X-Preview\"] = \"1\";\n}\n",
+    );
+    let report = crate::intercept::run_script_preview(
+        &script,
+        &crate::intercept::ScriptPreviewOptions::default(),
+    )
+    .await;
+    assert!(report.error.is_none(), "{:?}", report.error);
+    let request = report.request_after.expect("request produced");
+    assert_eq!(header(&request, "X-Preview"), Some("1"));
+    assert_eq!(request.url, "https://example.com/", "synthetic default");
+    assert!(
+        report
+            .traces
+            .iter()
+            .any(|t| t.phase == "onRequest" && t.status == TraceStatus::Ok),
+        "traces always on for previews: {:?}",
+        report.traces
+    );
+    assert!(report.response_after.is_none(), "synthetic response off");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_failure_carries_structured_error_and_logs() {
+    let dir = temp_dir("preview-err");
+    let script = write(
+        &dir,
+        "bad.interceptor.js",
+        "export function onRequest() {\n    console.log(\"side effect\");\n    throw new Error(\"preview-boom\");\n}\n",
+    );
+    let report = crate::intercept::run_script_preview(
+        &script,
+        &crate::intercept::ScriptPreviewOptions::default(),
+    )
+    .await;
+    let error = report.error.expect("failure");
+    assert_eq!(error.kind, "interceptor");
+    assert_eq!(error.phase.as_deref(), Some("onRequest"));
+    let position = error.position.expect("position");
+    assert_eq!(position.line, 3, "throw sits on line 3");
+    assert!(!error.stack.is_empty(), "stack parsed: {:?}", error.stack);
+    assert_eq!(report.logs.len(), 1, "{:?}", report.logs);
+    assert_eq!(report.logs[0].message, "side effect");
+    assert!(report.request_after.is_none(), "failed phase produced none");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_runs_on_response_with_synthetic_200() {
+    let dir = temp_dir("preview-res");
+    let script = write(
+        &dir,
+        "r.interceptor.js",
+        "export function onResponse(response) {\n    response.headers[\"X-Seen\"] = String(response.status);\n}\n",
+    );
+    let report = crate::intercept::run_script_preview(
+        &script,
+        &crate::intercept::ScriptPreviewOptions {
+            synthetic_response: true,
+            ..Default::default()
+        },
+    )
+    .await;
+    assert!(report.error.is_none(), "{:?}", report.error);
+    let response = report.response_after.expect("synthetic response ran");
+    assert_eq!(response.status, 200);
+    assert!(
+        response
+            .headers
+            .iter()
+            .any(|(key, value)| key.eq_ignore_ascii_case("x-seen") && value == "200"),
+        "hook saw the synthetic status: {:?}",
+        response.headers
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
 }

@@ -15,7 +15,9 @@ import { analyzeMerge, mergeTooLarge } from "./editor/merge";
 import { classifyExternalChange } from "./externalChange";
 import { sanitizeHistory, upsertHistory } from "./history";
 import { notify } from "./notifications";
-import { basename, isPathWithin, normalizePath, samePath } from "./path";
+import { useLayout } from "./layout";
+import { basename, isPathWithin, normalizePath, parentDir, samePath } from "./path";
+import { describeRunError } from "./scriptDebug";
 import {
   collectResponseRefs,
   insertResponseRefs,
@@ -33,7 +35,10 @@ import type {
   HistoryEntry,
   RedoOutcome,
   RequestSummary,
+  RunErrorDto,
   RunResult,
+  ScriptLog,
+  ScriptTrace,
   SkinKind,
   UndoOutcome,
   WorkspaceNode,
@@ -130,6 +135,21 @@ export type SaveResult =
   | "blocked"
   | "closed";
 
+/** Payload shown in the script console tool window: a standalone
+ *  preview run, or the buffered output of a failed `.http` run. */
+export interface ScriptConsoleState {
+  /** Source label — the interceptor file name (preview) or the
+   *  `.http` file (failed run). */
+  title: string;
+  /** Epoch ms of the run that produced this payload. */
+  ranAt: number;
+  logs: ScriptLog[];
+  traces: ScriptTrace[];
+  error: RunErrorDto | null;
+  /** Preview wall-clock duration; null for a failed `.http` run. */
+  durationMs: number | null;
+}
+
 export interface AppState {
   /** Open tabs in MRU-agnostic creation order. */
   tabs: OpenTab[];
@@ -150,6 +170,11 @@ export interface AppState {
    * once applied.
    */
   pendingReveal: { path: string; line: number; column: number } | null;
+  /**
+   * Latest script-console payload (preview run or failed-run buffer);
+   * `null` until the first one lands. Revealed by `openScriptConsole`.
+   */
+  scriptConsole: ScriptConsoleState | null;
   /**
    * `<>` groups to fold once the editor has applied `content` — set by
    * execute() after an auto-insert, consumed (and cleared) by the
@@ -334,6 +359,10 @@ export interface AppState {
   setActiveEnv: (env: string | null, path?: string) => void;
   runSelected: () => Promise<void>;
   runAll: () => Promise<void>;
+  /** Show a payload in the script console tool window (revealing it). */
+  openScriptConsole: (state: ScriptConsoleState) => void;
+  /** Run the active interceptor tab's script standalone. */
+  runScript: () => Promise<void>;
   /** Re-run a history entry from its source file (re-parsed, current env). */
   rerunHistory: (id: string) => Promise<void>;
   save: () => Promise<void>;
@@ -829,7 +858,7 @@ export const useStore = create<AppState>((set, get) => {
         if (!afterSave) return;
         content = afterSave.content;
       }
-      const results = await api.run({
+      const outcome = await api.run({
         path,
         content,
         name: options.name ?? null,
@@ -838,6 +867,35 @@ export const useStore = create<AppState>((set, get) => {
         environment,
         roots: [...get().workspaceRoots],
       });
+      const { results, error, pending_logs, pending_traces } = outcome;
+      if (error) {
+        // Structured failure: notify from the DTO (no string parsing)
+        // and keep the failed phase's buffered console output visible
+        // in the script console instead of losing it with the error.
+        notify({
+          level: "error",
+          title:
+            error.kind === "interceptor"
+              ? i18n.t("store.interceptorErrorTitle")
+              : i18n.t("store.requestFailedTitle"),
+          detail: describeRunError(error),
+          source: i18n.t("source.run"),
+        });
+        get().openScriptConsole({
+          title: basename(path),
+          ranAt: Date.now(),
+          logs: pending_logs,
+          traces: pending_traces,
+          error,
+          durationMs: null,
+        });
+        // `run_all` may have completed requests before the failure —
+        // surface them on the tab like a successful batch would.
+        if (results.length > 0 && tabByPath(path)) {
+          patchTab(path, { results });
+        }
+        return;
+      }
       // Results belong to the tab that initiated the run, even when the
       // user switched tabs while the request was in flight.
       if (tabByPath(path)) patchTab(path, { results });
@@ -921,18 +979,97 @@ export const useStore = create<AppState>((set, get) => {
       // `>>` files and session values may have changed; re-analyze.
       scheduleRefresh(path);
     } catch (error) {
-      // Interceptor failures carry `interceptor <file> failed: …` —
-      // name them in the notification so the cause is obvious at a
-      // glance. A completed run records nothing (its result lives in
-      // the Exchange/History panels).
-      const text = String(error);
-      const title = text.startsWith("interceptor ")
-        ? i18n.t("store.interceptorErrorTitle")
-        : i18n.t("store.requestFailedTitle");
+      // Backend/IPC failures (bad input, command panics). Script
+      // errors travel structured inside the outcome instead.
       notify({
         level: "error",
-        title,
-        detail: text,
+        title: i18n.t("store.requestFailedTitle"),
+        detail: String(error),
+        source: i18n.t("source.run"),
+      });
+    } finally {
+      set({ running: false });
+    }
+  }
+
+  /** Reveal the script console tool window with `state`. */
+  function openScriptConsole(state: ScriptConsoleState): void {
+    set({ scriptConsole: state });
+    const layout = useLayout.getState();
+    if (!layout.visible.console) layout.toggleTool("console");
+  }
+
+  /** Run the active interceptor tab's script standalone: save the
+   *  buffer, execute the on-disk file's hooks against the
+   *  same-directory `.http` context when one is open (else a
+   *  synthetic request), and land the payload in the script console. */
+  async function runScript(): Promise<void> {
+    const tab = activeTab(get());
+    if (!tab || tab.kind !== "interceptor" || get().running) return;
+    if (get().offline) {
+      notify({
+        level: "error",
+        title: i18n.t("store.offlineTitle"),
+        detail: i18n.t("store.offlineDetail"),
+        source: i18n.t("source.run"),
+      });
+      return;
+    }
+    set({ running: true });
+    try {
+      // The preview loads the file from disk (module loader reads
+      // paths) — save first so the buffer's edits are the ones run.
+      if (tab.dirty) {
+        const saved = await saveTab(tab.path);
+        if (!isSavedResult(saved)) return;
+      }
+      const fresh = tabByPath(tab.path);
+      if (!fresh) return;
+      // Interceptors sit beside the `.http` files they serve — pair
+      // with an open sibling tab (saved first: the backend reads
+      // disk) so hooks see real variables and the selected request.
+      const sibling = get().tabs.find(
+        (t) =>
+          t.kind === "http" && samePath(parentDir(t.path), parentDir(fresh.path)),
+      );
+      if (sibling?.dirty) {
+        const saved = await saveTab(sibling.path);
+        if (!isSavedResult(saved)) return;
+      }
+      const context = sibling ? tabByPath(sibling.path) : undefined;
+      const index = context?.selectedIndex ?? null;
+      const report = await api.runScript({
+        scriptPath: fresh.path,
+        httpPath: context?.path ?? null,
+        requestName:
+          context && index != null
+            ? (context.requests[index]?.name ?? null)
+            : null,
+        requestIndex: context ? index : null,
+        environment: context?.activeEnv ?? null,
+        syntheticResponse: true,
+      });
+      openScriptConsole({
+        title: fresh.fileName,
+        ranAt: Date.now(),
+        logs: report.logs,
+        traces: report.traces,
+        error: report.error,
+        durationMs: report.duration_ms,
+      });
+      if (report.error) {
+        notify({
+          level: "error",
+          title: i18n.t("store.interceptorErrorTitle"),
+          detail: describeRunError(report.error),
+          source: i18n.t("source.run"),
+        });
+      }
+    } catch (error) {
+      notify({
+        level: "error",
+        title: i18n.t("store.requestFailedTitle"),
+        detail: String(error),
         source: i18n.t("source.run"),
       });
     } finally {
@@ -1583,6 +1720,7 @@ export const useStore = create<AppState>((set, get) => {
     treeSelectRequest: null,
     running: false,
     pendingReveal: null,
+    scriptConsole: null,
     pendingFold: null,
     cursor: { line: 1, column: 1 },
     formatter: null,
@@ -2355,6 +2493,10 @@ export const useStore = create<AppState>((set, get) => {
     runAll() {
       return execute({ all: true });
     },
+
+    openScriptConsole,
+
+    runScript,
 
     async rerunHistory(id) {
       const { running, offline, history } = get();

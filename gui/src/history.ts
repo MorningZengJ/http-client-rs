@@ -119,6 +119,9 @@ function isRunResult(value: unknown): value is RunResult {
     typeof response.elapsed === "object" &&
     response.elapsed !== null &&
     Array.isArray(r.saved) &&
-    Array.isArray(r.logs)
+    Array.isArray(r.logs) &&
+    // Tracing arrived later: entries written before it simply omit
+    // the field; a present one must still be a list.
+    (r.traces === undefined || Array.isArray(r.traces))
   );
 }

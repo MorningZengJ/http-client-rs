@@ -3530,6 +3530,170 @@ span.out-rule-chevron:hover {
   object-fit: contain;
 }
 
+/* ---- script console tool window (preview runs + failed-run buffers) ---- */
+
+.script-console {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-width: 0;
+  height: 100%;
+  overflow: auto;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+.script-console-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.script-console-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.script-chip {
+  padding: 0 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.script-chip-ok {
+  color: var(--muted);
+}
+
+.script-chip-failed {
+  color: var(--s4xx);
+  border-color: var(--s4xx);
+}
+
+.script-meta {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.script-error {
+  padding: 8px;
+  border: 1px solid var(--s4xx);
+  border-radius: 4px;
+}
+
+.script-error-msg {
+  color: var(--s4xx);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.script-error-frames {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.script-frame {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: left;
+  word-break: break-all;
+}
+
+button.script-frame-link {
+  cursor: pointer;
+}
+
+.script-frame-link:hover,
+.script-frame-link:focus-visible {
+  color: var(--lamp);
+  text-decoration: underline;
+}
+
+.script-frame-internal {
+  color: var(--faint);
+}
+
+.script-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+.script-section-title {
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.script-traces {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.script-trace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.trace-status {
+  flex: 0 0 auto;
+  width: 52px;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.script-trace-error .trace-status {
+  color: var(--s4xx);
+}
+
+.script-trace-timeout .trace-status {
+  color: var(--lamp);
+}
+
+.trace-phase {
+  color: var(--s2xx);
+}
+
+.trace-file {
+  color: var(--muted);
+}
+
+.trace-elapsed {
+  color: var(--faint);
+}
+
+.trace-summary {
+  min-width: 0;
+  color: var(--faint);
+  word-break: break-all;
+}
+
 /* ---- body pane: format/raw toolbar + read-only Monaco viewer ---- */
 
 .body-view {

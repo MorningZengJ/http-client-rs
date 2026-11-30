@@ -30,6 +30,7 @@ pub fn run() {
             commands::diagnostics,
             commands::completions,
             commands::run,
+            commands::run_script,
             commands::index_response_refs,
             commands::read_file,
             commands::save_file,

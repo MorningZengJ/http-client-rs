@@ -94,20 +94,35 @@ pub enum HttpcError {
 
     /// An interceptor script failed while loading, ordering, or running.
     /// `message` embeds the phase (`load` / `order` / `onRequest` /
-    /// `onResponse`). A JS throw or timeout also carries the JS error and
-    /// its stack — the type stripper preserves line layout, so stacks
-    /// point at original `.ts` lines. A hook that returns normally but
-    /// leaves a field with the wrong type is a Rust-side validation error
-    /// instead: it has no JS stack, and names the field, the expected
-    /// type, and the actual JSON kind (for example, `body` must be a
-    /// string, got object). A failed in-script `runRequest()` /
-    /// `resendRequest()` surfaces with a `runRequest:` / `resendRequest:`
-    /// prefix followed by the target-file detail (missing file, unknown
-    /// request, unresolved variable, transport failure, …).
-    #[error("interceptor {file} failed: {message}")]
+    /// `onResponse`) as `"{phase}: {detail}"`; `phase` repeats it as a
+    /// structured field for programmatic consumers. A JS throw carries
+    /// the parsed call stack in `stack` with the topmost interceptor
+    /// frame promoted to `position` — the type stripper preserves line
+    /// layout, so positions point at original `.ts` lines. A hook that
+    /// returns normally but leaves a field with the wrong type is a
+    /// Rust-side validation error instead: it has no JS stack, and
+    /// names the field, the expected type, and the actual JSON kind
+    /// (for example, `body` must be a string, got object). A failed
+    /// in-script `runRequest()` / `resendRequest()` surfaces with a
+    /// `runRequest:` / `resendRequest:` prefix followed by the
+    /// target-file detail (missing file, unknown request, unresolved
+    /// variable, transport failure, …).
+    ///
+    /// `Display` renders `interceptor {file} failed: {message}` plus
+    /// the parsed frames — the same top-down text the raw JS stack
+    /// used to produce, so string consumers keep working.
+    #[error("interceptor {file} failed: {message}{}", crate::intercept::render_stack(.stack))]
     Interceptor {
         file: PathBuf,
         message: String,
+        /// `load` / `order` / `onRequest` / `onResponse`, when known.
+        phase: Option<String>,
+        /// Topmost interceptor-file frame of the JS stack, when a JS
+        /// throw provided one.
+        position: Option<crate::intercept::ScriptPosition>,
+        /// Full parsed call stack (internal `<eval>` frames included)
+        /// for complete display; empty for Rust-side failures.
+        stack: Vec<crate::intercept::ScriptFrame>,
     },
 
     /// Kept intentionally terse: the transport cause (TLS, DNS,
@@ -138,6 +153,60 @@ pub fn display_chain(error: &(dyn std::error::Error + 'static)) -> String {
 
 /// Convenience result alias.
 pub type Result<T> = std::result::Result<T, HttpcError>;
+
+/// Serializable view of an error for cross-boundary transport (Tauri
+/// command results, script preview reports). The frontend mirrors
+/// this shape as `RunErrorDto`; `kind` distinguishes script failures
+/// (structured file/phase/position/stack) from everything else.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct ErrorInfo {
+    /// `interceptor` when a script failed, else `other`.
+    pub kind: &'static str,
+    /// Human text: `"{phase}: {detail}"` for interceptor errors (no
+    /// stack — frames travel separately), the display chain otherwise.
+    pub message: String,
+    /// Interceptor file that failed, when a script failed.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
+    /// `load` / `order` / `onRequest` / `onResponse`, when known.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub phase: Option<String>,
+    /// Topmost interceptor-frame position of a JS throw.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub position: Option<crate::intercept::ScriptPosition>,
+    /// Full parsed call stack (empty for Rust-side failures).
+    pub stack: Vec<crate::intercept::ScriptFrame>,
+}
+
+impl HttpcError {
+    /// The [`ErrorInfo`] view of this error.
+    pub fn info(&self) -> ErrorInfo {
+        match self {
+            HttpcError::Interceptor {
+                file,
+                message,
+                phase,
+                position,
+                stack,
+            } => ErrorInfo {
+                kind: "interceptor",
+                message: message.clone(),
+                file: Some(file.to_string_lossy().into_owned()),
+                phase: phase.clone(),
+                position: *position,
+                stack: stack.clone(),
+            },
+            other => ErrorInfo {
+                kind: "other",
+                message: display_chain(other),
+                file: None,
+                phase: None,
+                position: None,
+                stack: Vec::new(),
+            },
+        }
+    }
+}
 
 #[cfg(test)]
 mod tests {

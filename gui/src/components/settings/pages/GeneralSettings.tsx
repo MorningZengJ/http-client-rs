@@ -121,6 +121,12 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
           checked={draft.interceptors_enabled}
           onChange={(checked) => patch({ interceptors_enabled: checked })}
         />
+        <SettingsSwitch
+          label={t("settings.general.interceptors.scriptDebug")}
+          description={t("settings.general.interceptors.scriptDebugDescription")}
+          checked={draft.script_debug}
+          onChange={(checked) => patch({ script_debug: checked })}
+        />
         <SettingsRow
           label={t("settings.general.cache.title")}
           description={t("settings.general.cache.description")}

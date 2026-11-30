@@ -24,6 +24,7 @@ const mockSettings: AppSettings = {
   word_wrap: true,
   trust_all_certs: false,
   interceptors_enabled: true,
+  script_debug: false,
   auto_check_updates: true,
   auto_download_updates: false,
   ignored_dirs: ["node_modules", "target", "dist", "build"],

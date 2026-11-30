@@ -17,6 +17,59 @@ use crate::text::json_scalar_to_string;
 use crate::vars::{self, VarMap};
 use crate::{display_chain, intercept, HttpcError, RunOptions, RunResult, SavedFile};
 
+/// A run that stopped early: the fatal error plus whatever the
+/// interceptor buffers still held — drained before the engine is
+/// dropped so console lines and traces of the failed phase survive.
+#[derive(Debug)]
+pub(crate) struct RunFailure {
+    error: HttpcError,
+    pending_logs: Vec<intercept::ScriptLog>,
+    pending_traces: Vec<intercept::ScriptTrace>,
+}
+
+impl From<HttpcError> for RunFailure {
+    fn from(error: HttpcError) -> Self {
+        Self {
+            error,
+            pending_logs: Vec::new(),
+            pending_traces: Vec::new(),
+        }
+    }
+}
+
+/// Package a fatal error with the live interceptor buffers (or plain
+/// error conversion when no engine was built yet).
+fn drain_failure(
+    interceptors: Option<&intercept::InterceptorSet>,
+    error: HttpcError,
+) -> RunFailure {
+    match interceptors {
+        Some(set) => RunFailure {
+            error,
+            pending_logs: set.take_logs(),
+            pending_traces: set.take_traces(),
+        },
+        None => error.into(),
+    }
+}
+
+/// Outcome of a run: every result produced plus the first fatal
+/// error, if any. A failed run keeps its results-so-far and carries
+/// the failed phase's buffered console lines/traces in `pending_*`
+/// (they would otherwise die with the dropped engine).
+#[derive(Debug, Default)]
+pub struct RunReport {
+    /// Results completed before the failure (empty for a single
+    /// request that failed).
+    pub results: Vec<RunResult>,
+    /// First fatal error; `None` means the run fully succeeded.
+    pub error: Option<HttpcError>,
+    /// Buffered `console.*` lines not attached to any result.
+    pub pending_logs: Vec<intercept::ScriptLog>,
+    /// Buffered trace records not attached to any result.
+    pub pending_traces: Vec<intercept::ScriptTrace>,
+}
+
 /// Parse `path`, select a request, resolve variables, execute it, store
 /// extracted variables, and write `>>` save targets.
 ///
@@ -30,12 +83,20 @@ pub async fn run_file(
     name: Option<&str>,
     index: Option<usize>,
     options: &RunOptions,
-) -> Result<RunResult> {
+) -> RunReport {
     let path = path.as_ref();
-    let content = std::fs::read_to_string(path).map_err(|source| HttpcError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(source) => {
+            return RunReport {
+                error: Some(HttpcError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }),
+                ..RunReport::default()
+            };
+        }
+    };
     run_str(&content, path, name, index, options).await
 }
 
@@ -49,7 +110,28 @@ pub async fn run_str(
     name: Option<&str>,
     index: Option<usize>,
     options: &RunOptions,
-) -> Result<RunResult> {
+) -> RunReport {
+    match run_str_fallible(content, path, name, index, options).await {
+        Ok(result) => RunReport {
+            results: vec![result],
+            ..RunReport::default()
+        },
+        Err(failure) => RunReport {
+            results: Vec::new(),
+            error: Some(failure.error),
+            pending_logs: failure.pending_logs,
+            pending_traces: failure.pending_traces,
+        },
+    }
+}
+
+async fn run_str_fallible(
+    content: &str,
+    path: &Path,
+    name: Option<&str>,
+    index: Option<usize>,
+    options: &RunOptions,
+) -> std::result::Result<RunResult, RunFailure> {
     let file = parser::parse_str(content, path)?;
     let request = file.select(name, index)?.clone();
     let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
@@ -58,15 +140,29 @@ pub async fn run_str(
     let interceptors =
         intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
             .await?;
-    let mut result = run_one(&file, &request, &chain, options, &clients, interceptors.as_ref())
-        .await?;
-    if let Some(interceptors) = interceptors {
+    let mut result =
+        match run_one(&file, &request, &chain, options, &clients, interceptors.as_ref()).await {
+            Ok(result) => result,
+            Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
+        };
+    if let Some(interceptors) = &interceptors {
         result.logs = interceptors.take_logs();
+        result.traces = interceptors.take_traces();
     }
     if !request.extract.is_empty() {
         let mut guard = chain.write().unwrap_or_else(|poison| poison.into_inner());
-        guard.apply_extracts(&request, &result.response)?;
-        guard.session.save(&file.path)?;
+        let outcome = guard
+            .apply_extracts(&request, &result.response)
+            .and_then(|()| guard.session.save(&file.path));
+        if let Err(error) = outcome {
+            // The response ran; keep its console lines/traces with
+            // the failure instead of dropping them with `result`.
+            return Err(RunFailure {
+                error,
+                pending_logs: result.logs,
+                pending_traces: result.traces,
+            });
+        }
     }
     Ok(result)
 }
@@ -74,17 +170,40 @@ pub async fn run_str(
 /// Execute every request in the file in order. Variables extracted by
 /// `> name = source` rules become available to subsequent requests (both
 /// in this run and in later invocations via the session file).
-pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> Result<Vec<RunResult>> {
+pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> RunReport {
     let path = path.as_ref();
-    let content = std::fs::read_to_string(path).map_err(|source| HttpcError::Io {
-        path: path.to_path_buf(),
-        source,
-    })?;
+    let content = match std::fs::read_to_string(path) {
+        Ok(content) => content,
+        Err(source) => {
+            return RunReport {
+                error: Some(HttpcError::Io {
+                    path: path.to_path_buf(),
+                    source,
+                }),
+                ..RunReport::default()
+            };
+        }
+    };
     run_all_str(&content, path, options).await
 }
 
 /// Buffer variant of [`run_all`] (see [`run_str`]).
-pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> Result<Vec<RunResult>> {
+pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> RunReport {
+    let mut report = RunReport::default();
+    if let Err(failure) = run_all_str_fallible(content, path, options, &mut report).await {
+        report.error = Some(failure.error);
+        report.pending_logs = failure.pending_logs;
+        report.pending_traces = failure.pending_traces;
+    }
+    report
+}
+
+async fn run_all_str_fallible(
+    content: &str,
+    path: &Path,
+    options: &RunOptions,
+    report: &mut RunReport,
+) -> std::result::Result<(), RunFailure> {
     let file = parser::parse_str(content, path)?;
     let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
     // One client pair for the whole chain (reused across requests).
@@ -93,21 +212,32 @@ pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> Re
     let interceptors =
         intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
             .await?;
-    let mut results = Vec::with_capacity(file.requests.len());
     for request in &file.requests {
         let mut result =
-            run_one(&file, request, &chain, options, &clients, interceptors.as_ref()).await?;
+            match run_one(&file, request, &chain, options, &clients, interceptors.as_ref()).await {
+                Ok(result) => result,
+                Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
+            };
         if let Some(interceptors) = &interceptors {
             result.logs = interceptors.take_logs();
+            result.traces = interceptors.take_traces();
         }
         if !request.extract.is_empty() {
             let mut guard = chain.write().unwrap_or_else(|poison| poison.into_inner());
-            guard.apply_extracts(request, &result.response)?;
-            guard.session.save(&file.path)?;
+            let outcome = guard
+                .apply_extracts(request, &result.response)
+                .and_then(|()| guard.session.save(&file.path));
+            if let Err(error) = outcome {
+                return Err(RunFailure {
+                    error,
+                    pending_logs: result.logs,
+                    pending_traces: result.traces,
+                });
+            }
         }
-        results.push(result);
+        report.results.push(result);
     }
-    Ok(results)
+    Ok(())
 }
 
 /// Variables visible to editors and other non-CLI consumers: environment
@@ -278,6 +408,7 @@ async fn run_one(
         auto_saved,
         auto_save_error,
         logs: Vec::new(),
+        traces: Vec::new(),
     })
 }
 
