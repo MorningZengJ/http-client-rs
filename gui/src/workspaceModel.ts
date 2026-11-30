@@ -90,7 +90,7 @@ function firstTabset(
   return found;
 }
 
-/** Look up a tabset by id (across the layout tree). */
+/** Look up a tabset by id (across the layout tree and floating windows). */
 export function findTabsetById(
   model: WorkspaceModel<TabData>,
   id: string,
@@ -106,7 +106,28 @@ export function findTabsetById(
     walk(node.children[1]);
   };
   walk(model.root);
-  return found;
+  if (found) return found;
+  return model.floating?.find((tabset) => tabset.id === id) ?? null;
+}
+
+/** The selected tab of a tabset, or null when none is selected. */
+function selectedTabOf(
+  tabset: TabsetNode<TabData>,
+): TabNode<TabData> | null {
+  return tabset.tabs.find((tab) => tab.id === tabset.selectedId) ?? null;
+}
+
+/**
+ * The selected tab of one specific pane. A missing or empty pane yields
+ * null — unlike `findSelectedTab` there is no first-tabset fallback, so
+ * callers can tell "this pane has no file" from "fall back to another".
+ */
+export function findSelectedTabInTabset(
+  model: WorkspaceModel<TabData>,
+  tabsetId: string,
+): TabNode<TabData> | null {
+  const tabset = findTabsetById(model, tabsetId);
+  return tabset ? selectedTabOf(tabset) : null;
 }
 
 /** The first tabset of the layout that isn't `id` (for "close window"). */
@@ -142,8 +163,7 @@ export function findSelectedTab(
   const tabset =
     (activeTabsetId && findTabsetById(model, activeTabsetId)) ??
     firstTabset(model);
-  if (!tabset) return null;
-  return tabset.tabs.find((tab) => tab.id === tabset.selectedId) ?? null;
+  return tabset ? selectedTabOf(tabset) : null;
 }
 
 /** Whether the model currently holds the Settings tab. */

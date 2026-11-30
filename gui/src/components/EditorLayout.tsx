@@ -4,6 +4,7 @@ import {
   Workspace,
   useWorkspaceRef,
   type BeforeModelChangeArgs,
+  type TabNode,
   type WorkspaceChangedMeta,
   type WorkspaceModel,
 } from "react-resizable-panels";
@@ -11,6 +12,7 @@ import { useStore } from "../store";
 import {
   flushPersist,
   schedulePersist,
+  setFocusedTabsetId,
   setWorkspaceRef,
   workspaceBridge,
 } from "../workspaceBridge";
@@ -18,6 +20,7 @@ import {
   buildDefaultModel,
   decideCloseInterception,
   findSelectedTab,
+  findSelectedTabInTabset,
   hasSettingsTab,
   type TabData,
 } from "../workspaceModel";
@@ -56,11 +59,12 @@ export function EditorLayout() {
     return () => window.removeEventListener("beforeunload", flushPersist);
   }, []);
 
-  /** Mirror the workspace model's active file / Settings state into the
-   *  store (never the other way around — that would form a loop).
-   *  Returns the tab selected in the active tabset. */
-  const syncModelState = (model: WorkspaceModel<TabData>) => {
-    const selected = findSelectedTab(model, workspaceBridge.getActiveTabsetId());
+  /** Write one selected tab into the store (never the other way around —
+   *  that would form a loop). Returns the tab. */
+  const applySelectedTab = (
+    model: WorkspaceModel<TabData>,
+    selected: TabNode<TabData> | null,
+  ) => {
     const isSettings = selected?.data.kind === "settings";
     syncFromModel({
       activePath: isSettings ? null : (selected?.id ?? null),
@@ -68,6 +72,24 @@ export function EditorLayout() {
       settingsActive: isSettings,
     });
     return selected;
+  };
+
+  /** Mirror the workspace model's active file / Settings state into the
+   *  store after a model change (tab clicks, drags, closes, restore). */
+  const syncModelState = (model: WorkspaceModel<TabData>) =>
+    applySelectedTab(
+      model,
+      findSelectedTab(model, workspaceBridge.getActiveTabsetId()),
+    );
+
+  /** Pointer focus of one pane identified from the DOM. A pane that no
+   *  longer exists, or shows no tab, must not clear the active file. */
+  const syncTabsetState = (
+    model: WorkspaceModel<TabData>,
+    tabsetId: string,
+  ) => {
+    const selected = findSelectedTabInTabset(model, tabsetId);
+    return selected ? applySelectedTab(model, selected) : null;
   };
 
   const onModelChanged = (
@@ -85,27 +107,40 @@ export function EditorLayout() {
     }
   };
 
-  // Clicking anywhere in a pane focuses it (the library updates its
-  // active tabset on pointerdown); mirror the focus change once the
-  // library's handler has run, and make the workspace tree select the
-  // pane's file — IDEA's always-select-opened-file also covers clicks on
-  // the editor content, not only the tab strip.
+  // Clicking anywhere in a pane focuses it and makes the workspace tree
+  // select the pane's file — IDEA's always-select-opened-file covers
+  // clicks on the editor content, not only the tab strip.
   //
-  // Tab presses are skipped here: the library selects a tab on click
-  // (not pointerdown), so syncing now would briefly surface the pane's
-  // previously selected tab; the tab click itself drives the store.
+  // The focused pane is read from the DOM (`data-tabset-id`), not from
+  // the library's active tabset: tab content is portaled out of the
+  // Workspace's React branch, so pointerdowns inside it never traverse
+  // the TabsetView that maintains that library state (it would stay
+  // stale). The DOM ancestor chain still contains the tabset root.
+  //
+  // Tab presses only record the focused pane: the library selects a tab
+  // on click (not pointerdown), so syncing now would briefly surface
+  // the pane's previously selected tab; the tab click itself drives the
+  // store (see WorkspaceTab).
   const syncFocusedTabset = (
     event: ReactPointerEvent<HTMLDivElement>,
   ) => {
-    if ((event.target as HTMLElement).closest("[data-tab]")) return;
-    window.setTimeout(() => {
-      const model = workspaceBridge.getModel();
-      if (!model) return;
-      const selected = syncModelState(model);
-      if (selected?.data.kind === "file") {
-        useStore.getState().selectInTree(selected.id);
-      }
-    }, 0);
+    const target = event.target as Element;
+    const tabsetId =
+      target.closest("[data-tabset-id]")?.getAttribute("data-tabset-id") ??
+      null;
+    // New tabs follow the last pane the user pressed in, including
+    // panes the library's own active-tabset tracking misses.
+    if (tabsetId) setFocusedTabsetId(tabsetId);
+    if (!tabsetId) return;
+    if (target.closest("[data-tab]")) return;
+    const model = workspaceBridge.getModel();
+    if (!model) return;
+    // Synchronous (no timer): click handlers that read the global active
+    // file — toolbar Run all, gutter run — must see the new selection.
+    const selected = syncTabsetState(model, tabsetId);
+    if (selected?.data.kind === "file") {
+      useStore.getState().selectInTree(selected.id);
+    }
   };
 
   const onBeforeModelChange = (

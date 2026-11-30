@@ -17,15 +17,45 @@ import type { WorkspaceApi } from "./workspaceBridge";
 const {
   workspaceBridge,
   setWorkspaceRef,
+  setFocusedTabsetId,
   setBootstrapping,
   isBootstrapping,
   loadPersistedModel,
   schedulePersist,
 } = await import("./workspaceBridge");
+import type { WorkspaceModel } from "react-resizable-panels";
 import {
   SETTINGS_TAB_ID,
   buildDefaultModel,
+  fileTabNode,
+  type TabData,
 } from "./workspaceModel";
+
+/** Two side-by-side panes: "a" and "b". */
+function splitModel(): WorkspaceModel<TabData> {
+  return {
+    version: 1,
+    root: {
+      type: "split",
+      id: "s1",
+      orientation: "horizontal",
+      children: [
+        {
+          type: "tabset",
+          id: "a",
+          tabs: [fileTabNode("/a.http")],
+          selectedId: "/a.http",
+        },
+        {
+          type: "tabset",
+          id: "b",
+          tabs: [fileTabNode("/b.http")],
+          selectedId: "/b.http",
+        },
+      ],
+    },
+  };
+}
 
 /** Minimal imperative handle recording every call. */
 interface MockApi {
@@ -194,6 +224,82 @@ describe("workspaceBridge", () => {
 
     expect(workspaceBridge.getActiveTabsetId()).toBe("tabset-9");
     expect(workspaceBridge.getModel()?.root.type).toBe("tabset");
+  });
+
+  describe("focused pane", () => {
+    it("lands new tabs in the last pressed pane", () => {
+      const api = mockApi();
+      api.getActiveTabsetId.mockReturnValue("a");
+      api.getModel.mockReturnValue(splitModel());
+      setWorkspaceRef(api as unknown as WorkspaceApi);
+      setFocusedTabsetId("b");
+
+      workspaceBridge.addTab("/c.http");
+
+      expect(callsOf(api, "addTab")[0]!.args[1]).toEqual({ tabsetId: "b" });
+    });
+
+    it("falls back to the library's active tabset when the pane is gone", () => {
+      const api = mockApi();
+      api.getActiveTabsetId.mockReturnValue("a");
+      api.getModel.mockReturnValue(splitModel());
+      setWorkspaceRef(api as unknown as WorkspaceApi);
+      setFocusedTabsetId("gone");
+
+      workspaceBridge.addTab("/c.http");
+
+      expect(callsOf(api, "addTab")[0]!.args[1]).toEqual({ tabsetId: "a" });
+    });
+
+    it("accepts a floating window as the focused pane", () => {
+      const api = mockApi();
+      const model = splitModel();
+      model.floating = [
+        {
+          type: "tabset",
+          id: "f1",
+          tabs: [fileTabNode("/f.http")],
+          selectedId: "/f.http",
+          x: 10,
+          y: 10,
+          width: 320,
+          height: 240,
+        },
+      ];
+      api.getActiveTabsetId.mockReturnValue("a");
+      api.getModel.mockReturnValue(model);
+      setWorkspaceRef(api as unknown as WorkspaceApi);
+      setFocusedTabsetId("f1");
+
+      workspaceBridge.addTab("/c.http");
+
+      expect(callsOf(api, "addTab")[0]!.args[1]).toEqual({ tabsetId: "f1" });
+    });
+
+    it("falls back to the root tabset when no pane is known", () => {
+      const api = mockApi();
+      api.getActiveTabsetId.mockReturnValue(undefined);
+      api.getModel.mockReturnValue(splitModel());
+      setWorkspaceRef(api as unknown as WorkspaceApi);
+      setFocusedTabsetId("gone");
+
+      workspaceBridge.addTab("/c.http");
+
+      expect(callsOf(api, "addTab")[0]!.args[1]).toEqual({ tabsetId: "a" });
+    });
+
+    it("is cleared when the model is replaced", () => {
+      const api = mockApi();
+      api.getActiveTabsetId.mockReturnValue("a");
+      api.getModel.mockReturnValue(splitModel());
+      setWorkspaceRef(api as unknown as WorkspaceApi);
+      setFocusedTabsetId("b");
+
+      workspaceBridge.setModel(splitModel());
+      workspaceBridge.addTab("/c.http");
+
+      expect(callsOf(api, "addTab")[0]!.args[1]).toEqual({ tabsetId: "a" });
+    });
   });
 
   describe("persistence", () => {

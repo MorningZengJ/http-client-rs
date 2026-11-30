@@ -6,6 +6,7 @@ import {
 import {
   SETTINGS_TAB_ID,
   fileTabNode,
+  findTabsetById,
   hasSettingsTab,
   rootTabsetId,
   settingsTabNode,
@@ -22,6 +23,13 @@ const LS_WORKSPACE = "httpc.workspace";
 /** The Workspace host injects its imperative handle here on mount. */
 let workspaceRef: WorkspaceApi | null = null;
 
+/**
+ * Pane the user last pressed in, derived from the DOM by the host. The
+ * library's active tabset never sees pointerdowns on portaled tab
+ * content, so the app tracks the focused pane separately.
+ */
+let focusedTabsetId: string | null = null;
+
 /** True while the startup session restore is adding tabs; the host
  *  calls addTab for every opened file, and those must not overwrite the
  *  persisted layout before it has been restored. */
@@ -29,6 +37,13 @@ let bootstrapping = false;
 
 export function setWorkspaceRef(ref: WorkspaceApi | null): void {
   workspaceRef = ref;
+  // A detached host cannot carry a focused pane into the next mount.
+  if (!ref) focusedTabsetId = null;
+}
+
+/** Record the pane the user last pressed in (see `focusedTabsetId`). */
+export function setFocusedTabsetId(id: string | null): void {
+  focusedTabsetId = id;
 }
 
 export function getWorkspaceRef(): WorkspaceApi | null {
@@ -43,13 +58,21 @@ export function isBootstrapping(): boolean {
   return bootstrapping;
 }
 
-/** Tabset a new tab lands in: the active tabset, else the root one. */
+/** Tabset a new tab lands in: the last pane the user pressed in, else
+ *  the library's active tabset, else the root one. */
 function defaultTabsetId(): string | undefined {
   const ref = workspaceRef;
   if (!ref) return undefined;
+  const model = ref.getModel();
+  // The last pressed pane is the most recent signal; the library's own
+  // active tabset misses presses inside portaled tab content, so it is
+  // only a fallback. Validate against the model: the pane may have been
+  // closed or merged since.
+  if (focusedTabsetId && model && findTabsetById(model, focusedTabsetId)) {
+    return focusedTabsetId;
+  }
   const active = ref.getActiveTabsetId();
   if (active) return active;
-  const model = ref.getModel();
   return model ? (rootTabsetId(model) ?? undefined) : undefined;
 }
 
@@ -117,6 +140,8 @@ export const workspaceBridge = {
 
   /** Replace the model (startup restore only). */
   setModel(model: WorkspaceModel<TabData>): void {
+    // Tabset ids from the previous model are meaningless after a swap.
+    focusedTabsetId = null;
     workspaceRef?.setModel(model);
   },
 };

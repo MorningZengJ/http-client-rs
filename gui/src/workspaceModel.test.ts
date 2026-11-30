@@ -8,6 +8,8 @@ import {
   decideCloseInterception,
   fileTabNode,
   findSelectedTab,
+  findSelectedTabInTabset,
+  findTabsetById,
   hasSettingsTab,
   normalizePersistedModel,
   reconcileModel,
@@ -159,6 +161,36 @@ describe("workspaceModel", () => {
       expect(findSelectedTab(nested, "c")?.id).toBe("/c.http");
       expect(findSelectedTab(nested, null)?.id).toBe("/a.http");
       expect(findSelectedTab(nested, "missing")?.id).toBe("/a.http");
+    });
+
+    it("finds a tabset inside a floating window", () => {
+      const withFloating: WorkspaceModel<TabData> = {
+        ...nested,
+        floating: [
+          {
+            type: "tabset",
+            id: "f1",
+            tabs: [fileTabNode("/f.http")],
+            selectedId: "/f.http",
+            x: 10,
+            y: 10,
+            width: 320,
+            height: 240,
+          },
+        ],
+      };
+      expect(findTabsetById(withFloating, "f1")?.id).toBe("f1");
+      expect(findSelectedTab(withFloating, "f1")?.id).toBe("/f.http");
+    });
+
+    it("reads one pane's selected tab without falling back", () => {
+      expect(findSelectedTabInTabset(nested, "c")?.id).toBe("/c.http");
+      expect(findSelectedTabInTabset(nested, "missing")).toBeNull();
+      const empty: WorkspaceModel<TabData> = {
+        version: 1,
+        root: tabset("empty", []),
+      };
+      expect(findSelectedTabInTabset(empty, "empty")).toBeNull();
     });
 
     it("detects the Settings tab and the root tabset", () => {
