@@ -30,6 +30,33 @@ pub(crate) fn error(file: &Path, message: impl Into<String>) -> HttpcError {
     }
 }
 
+/// JSON kind name for a [`Value`], in serde `invalid type` style.
+/// Validation messages report the kind only — never the value — so
+/// response bodies and header values (sensitive or huge) are never
+/// echoed into the error.
+fn json_kind(value: &Value) -> &'static str {
+    match value {
+        Value::Null => "null",
+        Value::Bool(_) => "boolean",
+        Value::Number(_) => "number",
+        Value::String(_) => "string",
+        Value::Array(_) => "array",
+        Value::Object(_) => "object",
+    }
+}
+
+/// `` `field` must be {expected} (got {kind}) `` — the canonical type
+/// error text. `expected` is the human phrase already in use for the
+/// field, e.g. "a string" or "a string or null".
+fn type_error(field: &str, expected: &str, got: &Value) -> String {
+    format!("`{field}` must be {expected} (got {})", json_kind(got))
+}
+
+/// Fix hint appended to `body` type errors: hooks see the raw text,
+/// so values parsed from it must be stringified back.
+const BODY_HINT: &str =
+    "hooks receive `body` as raw text — write parsed values back with JSON.stringify";
+
 /// Headers as a plain object: duplicate names are joined with `", "`,
 /// except `set-cookie` which is joined with `"\n"` (split back on the
 /// way in — header values cannot contain raw newlines, so the round
@@ -66,13 +93,17 @@ pub(crate) fn headers_to_map(headers: &[(String, String)]) -> Map<String, Value>
 /// and the `resendRequest` fresh parser wrap them for their callers.
 fn headers_from_value_str(value: &Value) -> std::result::Result<Vec<(String, String)>, String> {
     let Some(obj) = value.as_object() else {
-        return Err("`headers` must be an object mapping names to strings".to_string());
+        return Err(type_error(
+            "headers",
+            "an object mapping names to strings",
+            value,
+        ));
     };
     let mut headers = Vec::with_capacity(obj.len());
     for (name, val) in obj {
         let text = val
             .as_str()
-            .ok_or_else(|| format!("header {name:?} must be a string"))?;
+            .ok_or_else(|| format!("header {name:?} must be a string (got {})", json_kind(val)))?;
         HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| format!("invalid header name {name:?}"))?;
         if name.eq_ignore_ascii_case("set-cookie") {
@@ -135,7 +166,10 @@ pub(crate) fn request_from_value(
     let Some(obj) = value.as_object() else {
         return Err(error(
             file,
-            format!("{phase}: expected a plain object request value"),
+            format!(
+                "{phase}: expected a plain object request value (got {})",
+                json_kind(value)
+            ),
         ));
     };
     let orig = request_to_value(original);
@@ -152,23 +186,29 @@ pub(crate) fn request_from_value(
                     _ => {
                         return Err(error(
                             file,
-                            format!("{phase}: `name` must be a string or null"),
+                            format!("{phase}: {}", type_error("name", "a string or null", val)),
                         ));
                     }
                 };
             }
             "method" => {
-                let text = val
-                    .as_str()
-                    .ok_or_else(|| error(file, format!("{phase}: `method` must be a string")))?;
+                let text = val.as_str().ok_or_else(|| {
+                    error(
+                        file,
+                        format!("{phase}: {}", type_error("method", "a string", val)),
+                    )
+                })?;
                 Method::from_bytes(text.as_bytes())
                     .map_err(|_| error(file, format!("{phase}: invalid method {text:?}")))?;
                 result.method = text.to_string();
             }
             "url" => {
-                let text = val
-                    .as_str()
-                    .ok_or_else(|| error(file, format!("{phase}: `url` must be a string")))?;
+                let text = val.as_str().ok_or_else(|| {
+                    error(
+                        file,
+                        format!("{phase}: {}", type_error("url", "a string", val)),
+                    )
+                })?;
                 Url::parse(text)
                     .map_err(|err| error(file, format!("{phase}: invalid url {text:?}: {err}")))?;
                 result.url = text.to_string();
@@ -183,7 +223,11 @@ pub(crate) fn request_from_value(
                     _ => {
                         return Err(error(
                             file,
-                            format!("{phase}: `body` must be a string or null"),
+                            format!(
+                                "{phase}: {}; {}",
+                                type_error("body", "a string or null", val),
+                                BODY_HINT
+                            ),
                         ));
                     }
                 };
@@ -204,7 +248,10 @@ pub(crate) fn request_from_value(
 /// `resendRequest:` envelope error.
 pub(crate) fn request_from_value_fresh(value: &Value) -> std::result::Result<HttpRequest, String> {
     let Some(obj) = value.as_object() else {
-        return Err("request must be a plain object".to_string());
+        return Err(format!(
+            "request must be a plain object (got {})",
+            json_kind(value)
+        ));
     };
     let method = match obj.get("method") {
         None => return Err("`method` is required".to_string()),
@@ -214,7 +261,7 @@ pub(crate) fn request_from_value_fresh(value: &Value) -> std::result::Result<Htt
             text.clone()
         }
         Some(Value::String(_)) => return Err("`method` must be a non-empty string".to_string()),
-        Some(_) => return Err("`method` must be a string".to_string()),
+        Some(val) => return Err(type_error("method", "a string", val)),
     };
     let url = match obj.get("url") {
         None => return Err("`url` is required".to_string()),
@@ -223,12 +270,12 @@ pub(crate) fn request_from_value_fresh(value: &Value) -> std::result::Result<Htt
             text.clone()
         }
         Some(Value::String(_)) => return Err("`url` must be a non-empty string".to_string()),
-        Some(_) => return Err("`url` must be a string".to_string()),
+        Some(val) => return Err(type_error("url", "a string", val)),
     };
     let name = match obj.get("name") {
         None | Some(Value::Null) => None,
         Some(Value::String(name)) => Some(name.clone()),
-        Some(_) => return Err("`name` must be a string or null".to_string()),
+        Some(val) => return Err(type_error("name", "a string or null", val)),
     };
     let headers = match obj.get("headers") {
         None => Vec::new(),
@@ -237,7 +284,13 @@ pub(crate) fn request_from_value_fresh(value: &Value) -> std::result::Result<Htt
     let body = match obj.get("body") {
         None | Some(Value::Null) => None,
         Some(Value::String(body)) => Some(body.clone()),
-        Some(_) => return Err("`body` must be a string or null".to_string()),
+        Some(val) => {
+            return Err(format!(
+                "{}; {}",
+                type_error("body", "a string or null", val),
+                BODY_HINT
+            ));
+        }
     };
     Ok(HttpRequest {
         name,
@@ -285,7 +338,10 @@ pub(crate) fn response_from_value(
     let Some(obj) = value.as_object() else {
         return Err(error(
             file,
-            format!("{phase}: expected a plain object response value"),
+            format!(
+                "{phase}: expected a plain object response value (got {})",
+                json_kind(value)
+            ),
         ));
     };
     let orig = response_to_value(original);
@@ -296,31 +352,60 @@ pub(crate) fn response_from_value(
         }
         match key.as_str() {
             "status" => {
-                let number = val.as_u64().ok_or_else(|| {
-                    error(file, format!("{phase}: `status` must be an integer"))
+                let number = val.as_number().ok_or_else(|| {
+                    error(
+                        file,
+                        format!("{phase}: {}", type_error("status", "an integer", val)),
+                    )
+                })?;
+                let number = number.as_u64().ok_or_else(|| {
+                    error(
+                        file,
+                        format!(
+                            "{phase}: `status` must be an integer between 0 and 65535 (got number {number})"
+                        ),
+                    )
                 })?;
                 result.status = u16::try_from(number).map_err(|_| {
                     error(file, format!("{phase}: `status` out of range: {number}"))
                 })?;
             }
             "reason" => {
-                result.reason = val.as_str().ok_or_else(|| {
-                    error(file, format!("{phase}: `reason` must be a string"))
-                })?.to_string();
+                result.reason = val
+                    .as_str()
+                    .ok_or_else(|| {
+                        error(
+                            file,
+                            format!("{phase}: {}", type_error("reason", "a string", val)),
+                        )
+                    })?
+                    .to_string();
             }
             "url" => {
                 result.url = val
                     .as_str()
-                    .ok_or_else(|| error(file, format!("{phase}: `url` must be a string")))?
+                    .ok_or_else(|| {
+                        error(
+                            file,
+                            format!("{phase}: {}", type_error("url", "a string", val)),
+                        )
+                    })?
                     .to_string();
             }
             "headers" => {
                 result.headers = headers_from_value(val, file, phase)?;
             }
             "body" => {
-                let text = val
-                    .as_str()
-                    .ok_or_else(|| error(file, format!("{phase}: `body` must be a string")))?;
+                let text = val.as_str().ok_or_else(|| {
+                    error(
+                        file,
+                        format!(
+                            "{phase}: {}; {}",
+                            type_error("body", "a string", val),
+                            BODY_HINT
+                        ),
+                    )
+                })?;
                 let original_text = String::from_utf8_lossy(&original.body);
                 result.body = if text == original_text.as_ref() {
                     // Untouched (or rewritten identically): keep the
@@ -448,6 +533,7 @@ mod tests {
             request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
                 .expect_err("method: 42 must block");
         assert!(err.to_string().contains("onRequest"), "phase in message: {err}");
+        assert!(err.to_string().contains("(got number)"), "actual kind: {err}");
 
         let mut bad_url = request_to_value(&request);
         bad_url["url"] = json_str("not a url");
@@ -497,7 +583,7 @@ mod tests {
         let err =
             response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
                 .expect_err("status must be an integer");
-        assert!(err.to_string().contains("must be an integer"), "{err}");
+        assert!(err.to_string().contains("must be an integer (got string)"), "actual kind: {err}");
     }
 
     #[test]
@@ -561,7 +647,7 @@ mod tests {
             (
                 "method wrong type",
                 serde_json::json!({ "method": 42, "url": "http://a.test/x" }),
-                "`method` must be a string",
+                "`method` must be a string (got number)",
             ),
             (
                 "method empty",
@@ -576,7 +662,7 @@ mod tests {
             (
                 "url wrong type",
                 serde_json::json!({ "method": "GET", "url": 42 }),
-                "`url` must be a string",
+                "`url` must be a string (got number)",
             ),
             (
                 "url invalid",
@@ -586,7 +672,7 @@ mod tests {
             (
                 "headers not an object",
                 serde_json::json!({ "method": "GET", "url": "http://a.test/x", "headers": null }),
-                "`headers` must be an object",
+                "`headers` must be an object mapping names to strings (got null)",
             ),
             (
                 "header bad name",
@@ -596,12 +682,12 @@ mod tests {
             (
                 "body wrong type",
                 serde_json::json!({ "method": "GET", "url": "http://a.test/x", "body": 42 }),
-                "`body` must be a string or null",
+                "`body` must be a string or null (got number)",
             ),
             (
                 "name wrong type",
                 serde_json::json!({ "method": "GET", "url": "http://a.test/x", "name": 42 }),
-                "`name` must be a string or null",
+                "`name` must be a string or null (got number)",
             ),
         ];
         for (label, value, expected) in cases {
@@ -611,6 +697,88 @@ mod tests {
                 "{label}: expected {expected:?} in {err:?}"
             );
         }
+    }
+
+    #[test]
+    fn validation_errors_carry_actual_json_kind() {
+        // Request side: every type error names the field, the expected
+        // type, and the kind of the value the hook actually provided.
+        let request = request();
+        let mut bad = request_to_value(&request);
+        bad["name"] = Value::Bool(true);
+        let err = request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
+            .expect_err("name: boolean blocks");
+        let text = err.to_string();
+        assert!(text.contains("onRequest"), "{text}");
+        assert!(
+            text.contains("`name` must be a string or null (got boolean)"),
+            "{text}"
+        );
+
+        // Body errors carry the raw-text hint, never the value itself.
+        let mut bad = request_to_value(&request);
+        bad["body"] = Value::Number(42.into());
+        let err = request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
+            .expect_err("body: number blocks");
+        let text = err.to_string();
+        assert!(
+            text.contains("`body` must be a string or null (got number)"),
+            "{text}"
+        );
+        assert!(text.contains("JSON.stringify"), "hint present: {text}");
+
+        // Header values report the offending kind.
+        let mut bad = request_to_value(&request);
+        bad["headers"]["X-Tag"] = Value::Number(7.into());
+        let err = request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
+            .expect_err("header: number blocks");
+        assert!(
+            err.to_string()
+                .contains("header \"X-Tag\" must be a string (got number)"),
+            "{err}"
+        );
+
+        // Response side: status distinguishes "wrong kind" from a
+        // number that is not a valid status.
+        let response = response_with(b"{\"old\":1}".to_vec());
+        let mut bad = response_to_value(&response);
+        bad["status"] = Value::Number((-1).into());
+        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
+            .expect_err("status: -1 blocks");
+        let text = err.to_string();
+        assert!(text.contains("between 0 and 65535"), "{text}");
+        assert!(text.contains("(got number -1)"), "{text}");
+
+        let mut bad = response_to_value(&response);
+        bad["status"] = json_str("200");
+        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
+            .expect_err("status: string blocks");
+        assert!(
+            err.to_string()
+                .contains("`status` must be an integer (got string)"),
+            "{err}"
+        );
+
+        let mut bad = response_to_value(&response);
+        bad["reason"] = Value::Null;
+        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
+            .expect_err("reason: null blocks");
+        assert!(
+            err.to_string()
+                .contains("`reason` must be a string (got null)"),
+            "{err}"
+        );
+
+        let mut bad = response_to_value(&response);
+        bad["body"] = serde_json::json!({ "token": "ABC" });
+        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
+            .expect_err("body: object blocks");
+        let text = err.to_string();
+        assert!(
+            text.contains("`body` must be a string (got object)"),
+            "{text}"
+        );
+        assert!(text.contains("JSON.stringify"), "hint present: {text}");
     }
 
     fn json_str(text: &str) -> Value {

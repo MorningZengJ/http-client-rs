@@ -303,7 +303,10 @@ export async function onResponse(response, request) { // 可选：收到响应�
   **每天首次运行自动清一次**；设置页「清除缓存」按钮随时手动清
 - **错误语义**：脚本异常或超时（钩子 5s / 加载 10s）**阻断本次请求**——GUI 右下角
   错误横幅与通知面板、CLI stderr 显示 `interceptor <文件> failed:` + 错误消息 + JS 堆栈
-  （`.ts` 报原始行号），绝不静默忽略
+  （`.ts` 报原始行号），绝不静默忽略。钩子正常返回但字段类型不对属于 Rust 侧校验错误
+  （没有 JS 堆栈）：消息会指出字段与实际 JSON 类型，如
+  ``onResponse: `body` must be a string (got object)``；`body` 非字符串时还会提示用
+  `JSON.stringify` 写回解析后的值
 - **安全提示**：拦截器是**受信任的本地代码**——可发起网络请求（`fetch`、在线导入），
   只挂载并运行你信任的目录
 

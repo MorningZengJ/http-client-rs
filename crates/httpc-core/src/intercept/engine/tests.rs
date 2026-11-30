@@ -417,6 +417,45 @@ async fn response_hooks_feed_extraction_sources() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn response_object_body_error_reports_field_phase_and_file() {
+    let dir = temp_dir("bodyobj");
+    write(
+        &dir,
+        "bodyobj.interceptor.js",
+        r#"export function onResponse(response) {
+            response.body = JSON.parse(response.body);
+        }"#,
+    );
+    let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
+        .await
+        .expect("prepare")
+        .expect("found");
+
+    let response = ExecResponse {
+        status: 200,
+        reason: "OK".into(),
+        url: "http://target.test/".into(),
+        headers: vec![],
+        body: b"{\"code\":\"290001\"}".to_vec(),
+        elapsed: Duration::from_millis(1),
+    };
+    let err = set
+        .on_response(&sample_request(), response)
+        .await
+        .expect_err("object body blocks");
+    let text = err.to_string();
+    assert!(text.contains("bodyobj.interceptor.js"), "{text}");
+    assert!(text.contains("onResponse"), "{text}");
+    assert!(
+        text.contains("`body` must be a string (got object)"),
+        "{text}"
+    );
+    assert!(text.contains("JSON.stringify"), "hint present: {text}");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[test]
 fn fetch_init_parsing_routes_into_the_request() {
     let mock = MockFetcher::with(&[("http://x.test/write", 201, "ok")]);

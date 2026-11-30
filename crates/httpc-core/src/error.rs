@@ -94,11 +94,16 @@ pub enum HttpcError {
 
     /// An interceptor script failed while loading, ordering, or running.
     /// `message` embeds the phase (`load` / `order` / `onRequest` /
-    /// `onResponse`), the JS error, and its stack — the type stripper
-    /// preserves line layout, so stacks point at original `.ts` lines.
-    /// A failed in-script `runRequest()` surfaces with a `runRequest:`
-    /// prefix followed by the target-file detail (missing file,
-    /// unknown request, unresolved variable, transport failure, …).
+    /// `onResponse`). A JS throw or timeout also carries the JS error and
+    /// its stack — the type stripper preserves line layout, so stacks
+    /// point at original `.ts` lines. A hook that returns normally but
+    /// leaves a field with the wrong type is a Rust-side validation error
+    /// instead: it has no JS stack, and names the field, the expected
+    /// type, and the actual JSON kind (for example, `body` must be a
+    /// string, got object). A failed in-script `runRequest()` /
+    /// `resendRequest()` surfaces with a `runRequest:` / `resendRequest:`
+    /// prefix followed by the target-file detail (missing file, unknown
+    /// request, unresolved variable, transport failure, …).
     #[error("interceptor {file} failed: {message}")]
     Interceptor {
         file: PathBuf,

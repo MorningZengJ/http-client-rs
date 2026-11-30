@@ -510,7 +510,8 @@ const ENV_TEMPLATE = '{\n  "dev": {\n    "host": "https://example.com"\n  }\n}\n
  */
 const INTERCEPTOR_TEMPLATE_COMMON = `// 目录拦截器：本文件对同目录下所有 .http 生效（仅同目录，不向上查找）。
 // 执行顺序由 order() 返回值升序决定（缺省 0，平局按文件名）。
-// 任一钩子抛异常或超时（5s）会阻断本次请求，并显示文件名与 JS 堆栈。
+// 任一钩子抛异常或超时（5s）会阻断本次请求，并显示文件名；JS 异常附堆栈，
+// 字段类型校验错误（如 body 被改成对象）则显示字段与实际 JSON 类型。
 //
 // 导入（Deno 风格，按需取消注释）：
 // import { helper } from "./helper.ts";                 // 本地 TS/JS（自动剥离类型）
