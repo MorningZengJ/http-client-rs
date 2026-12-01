@@ -1,7 +1,13 @@
+import { useRef, useState } from "react";
 import { ActionIcon, TextInput } from "@mantine/core";
 import { IconCheck, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import { bindingFromEvent, formatBinding } from "../../editor/shortcuts";
+import {
+  bindingFromEvent,
+  formatBinding,
+  isBindableBinding,
+  normalizeBinding,
+} from "../../editor/shortcuts";
 import type { SkinMeta } from "../../skins";
 import type { ProbeResult, ProxyMode, SkinKind } from "../../types";
 import { stField } from "./primitives";
@@ -163,37 +169,91 @@ export function SkinCard({
   );
 }
 
-/** Captures the next key combination as a stored binding string. */
+/**
+ * Click-to-record shortcut input.
+ *
+ * Focusing the field starts recording: the next valid combination is
+ * written through `onChange` and the field blurs. Escape cancels, Tab
+ * keeps its focus-move semantics, modifier-only presses are ignored.
+ * `onCancel` lets the caller drop a temporary "add binding" slot when
+ * recording ends without a value.
+ */
 export function KeyBindingInput({
   label,
   value,
   onChange,
-  width = 220,
+  onCancel,
+  autoFocus,
+  width = 200,
 }: {
   label?: string;
   value: string;
   onChange: (binding: string) => void;
+  onCancel?: () => void;
+  autoFocus?: boolean;
   width?: number | string;
 }) {
   const { t } = useTranslation();
+  const [recording, setRecording] = useState(false);
+  const [invalid, setInvalid] = useState<string | null>(null);
+  // A successful capture blurs the field; the blur handler must not
+  // treat the still-empty temporary slot as a cancel.
+  const capturedRef = useRef(false);
   return (
     <TextInput
       aria-label={label}
       {...(label ? { label } : {})}
-      description={value ? undefined : t("settings.widgets.keyBindingDescription")}
-      value={formatBinding(value)}
+      description={
+        value ? undefined : t("settings.widgets.keyBindingDescription")
+      }
+      error={invalid}
+      value={recording ? "" : formatBinding(value)}
       placeholder={t("settings.widgets.keyBindingPlaceholder")}
       readOnly
+      autoFocus={autoFocus}
       w={width}
+      data-keybinding-recorder="true"
       {...stField}
+      onFocus={() => {
+        setRecording(true);
+        setInvalid(null);
+      }}
+      onBlur={() => {
+        setRecording(false);
+        setInvalid(null);
+        if (!value && !capturedRef.current) onCancel?.();
+        capturedRef.current = false;
+      }}
       onKeyDown={(event) => {
+        // Tab must keep moving focus; everything else belongs to the
+        // recorder (including Ctrl+S / Alt+1).
+        if (event.key === "Tab") {
+          setRecording(false);
+          return;
+        }
         event.preventDefault();
         event.stopPropagation();
+        if (event.nativeEvent.isComposing || event.repeat) return;
+        if (event.key === "Escape") {
+          setRecording(false);
+          event.currentTarget.blur();
+          return;
+        }
         const binding = bindingFromEvent(event.nativeEvent);
-        if (binding) onChange(binding);
+        if (!binding) return; // modifier-only: keep recording
+        const normalized = normalizeBinding(binding);
+        if (!isBindableBinding(normalized)) {
+          setInvalid(t("settings.shortcuts.invalidBinding"));
+          return;
+        }
+        setInvalid(null);
+        setRecording(false);
+        capturedRef.current = true;
+        onChange(normalized);
+        event.currentTarget.blur();
       }}
       rightSection={
-        value ? (
+        value && !recording ? (
           <ActionIcon
             variant="subtle"
             size="sm"

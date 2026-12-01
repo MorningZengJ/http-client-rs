@@ -54,7 +54,8 @@ const zhCN = {
       notifications: "通知",
       console: "脚本控制台",
     },
-    stripeDragHint: "{{title}} (Alt+{{alt}}) — 拖动可重新停靠",
+    stripeDragHint: "{{title}}（{{binding}}）—— 拖动可重新停靠",
+    stripeDragHintUnbound: "{{title}} —— 拖动可重新停靠",
     stripeAria: "{{edge}}工具窗口栏",
     toolHeaderAria: "{{title}} 工具窗口标题栏",
     toolOptionsAria: "{{title}} 选项",
@@ -75,6 +76,7 @@ const zhCN = {
     proxyOpenSettings: "打开代理设置",
     cursor: "行 {{line}}，列 {{column}}",
     formatTitle: "格式化（{{binding}}）—— 选中时格式化选区，否则格式化整个文件",
+    formatTitleUnbound: "格式化 —— 选中时格式化选区，否则格式化整个文件",
     formatButton: "格式化",
     offlineDetail: "已断网（点击恢复网络）",
     offlineHint: "点击断开网络（模拟离线，运行将失败）",
@@ -604,7 +606,7 @@ const zhCN = {
       },
       shortcuts: {
         label: "快捷键",
-        desc: "编辑器内运行与补全的按键",
+        desc: "应用与编辑器内的全部按键绑定",
       },
       about: {
         label: "关于",
@@ -797,15 +799,126 @@ const zhCN = {
       },
     },
     shortcuts: {
-      title: "编辑器快捷键",
-      runRequest: "运行当前请求",
-      runAll: "运行全部请求",
-      suggest: "触发代码提示",
-      format: "格式化（选中或整篇）",
-      conflict: "{{binding}} 被多个命令占用",
-      restoreDefaults: "恢复默认",
+      title: "快捷键",
+      searchPlaceholder: "搜索命令或键位",
+      noMatches: "没有匹配“{{query}}”的命令。",
+      groups: {
+        application: "应用",
+        workspace: "工作区",
+        tools: "工具窗口",
+        editor: "编辑器",
+        editing: "编辑器命令",
+      },
+      commands: {
+        save: {
+          label: "保存",
+          desc: "保存当前文件；设置页打开时保存设置草稿",
+        },
+        workspace_undo_delete: {
+          label: "撤销工作区删除",
+          desc: "恢复最近删除的文件或文件夹",
+        },
+        workspace_redo_delete: {
+          label: "重做工作区删除",
+          desc: "重新执行最近撤销的删除",
+        },
+        tool_workspace: {
+          label: "开关工作区工具窗口",
+          desc: "显示或隐藏工作区面板",
+        },
+        tool_requests: {
+          label: "开关请求工具窗口",
+          desc: "显示或隐藏请求面板",
+        },
+        tool_exchange: {
+          label: "开关 Exchange 工具窗口",
+          desc: "显示或隐藏请求/响应面板",
+        },
+        tool_notifications: {
+          label: "开关通知工具窗口",
+          desc: "显示或隐藏事件日志",
+        },
+        tool_console: {
+          label: "开关脚本控制台",
+          desc: "显示或隐藏拦截器脚本输出",
+        },
+        run_request: {
+          label: "运行当前请求",
+          desc: "运行光标所在的请求",
+        },
+        run_all: {
+          label: "运行全部请求",
+          desc: "运行当前文件中的所有请求",
+        },
+        format: {
+          label: "格式化",
+          desc: "格式化选区，或整个文件",
+        },
+        trigger_suggest: {
+          label: "触发代码提示",
+          desc: "打开补全弹窗",
+        },
+        editor_find: {
+          label: "查找",
+          desc: "在当前文件中搜索",
+        },
+        editor_replace: {
+          label: "替换",
+          desc: "打开查找并展开替换框",
+        },
+        editor_find_next: {
+          label: "查找下一个",
+          desc: "跳到下一个匹配项",
+        },
+        editor_find_previous: {
+          label: "查找上一个",
+          desc: "跳到上一个匹配项",
+        },
+        editor_goto_line: {
+          label: "跳转到行",
+          desc: "跳转到指定行号",
+        },
+        editor_quick_command: {
+          label: "快速命令",
+          desc: "打开 Monaco 命令面板",
+        },
+        editor_toggle_line_comment: {
+          label: "切换行注释",
+          desc: "注释或取消注释当前行",
+        },
+        editor_toggle_block_comment: {
+          label: "切换块注释",
+          desc: "用块注释包裹选区",
+        },
+        editor_delete_line: {
+          label: "删除行",
+          desc: "删除当前行",
+        },
+        editor_duplicate_line: {
+          label: "复制行",
+          desc: "在当前行下方复制一行",
+        },
+        editor_move_line_up: {
+          label: "上移行",
+          desc: "向上移动当前行或选区",
+        },
+        editor_move_line_down: {
+          label: "下移行",
+          desc: "向下移动当前行或选区",
+        },
+      },
+      addBinding: "添加键位",
+      removeBinding: "移除 {{binding}}",
+      unbound: "未绑定",
+      resetCommand: "恢复此命令的默认键位",
+      resetAll: "全部恢复默认",
+      recording: "录制中…",
+      invalidBinding:
+        "请使用 Ctrl、Alt 或 Meta（或功能键）；Tab 与 Esc 保持固定。",
+      conflictSummary: "请先解决快捷键冲突再保存",
+      conflictDetail: "{{binding}} 同时绑定到 {{commands}}",
       fixed:
-        "固定键位：Ctrl+S 保存 · Ctrl+点击 跳转定义 · 中键关闭标签 · 行号区 ▶ 运行单请求",
+        "固定键位：Ctrl+点击 跳转定义 · 中键关闭标签 · 行号区 ▶ 运行单请求 · 工作区树 Delete/Esc · 对话框 Enter/Esc · 分隔条拖拽。Monaco 组件内部按键（查找/提示输入框、组合键命令）保持固定。",
     },
     about: {
       appName: "httpc",
@@ -822,7 +935,7 @@ const zhCN = {
     },
     widgets: {
       keyBindingDescription: "点击输入框后按下组合键",
-      keyBindingPlaceholder: "未设置",
+      keyBindingPlaceholder: "请按下组合键",
       keyBindingClearAria: "清除快捷键",
     },
     probe: {

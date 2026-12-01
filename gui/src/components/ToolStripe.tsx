@@ -9,6 +9,10 @@ import {
 import { useUnreadCount } from "../notifications";
 import { consumeDragSuppress, startToolMove } from "../layoutDrag";
 import { useTranslation } from "react-i18next";
+import { formatBinding } from "../editor/shortcuts";
+import { commandForTool } from "../keymap/commands";
+import { resolveKeymap } from "../keymap/keymap";
+import { useStore } from "../store";
 
 interface Props {
   edge: EdgeId;
@@ -29,6 +33,8 @@ export function ToolStripe({ edge }: Props) {
   const visible = useLayout((s) => s.visible);
   const toggleTool = useLayout((s) => s.toggleTool);
   const unread = useUnreadCount();
+  const settings = useStore((s) => s.settings);
+  const keymap = resolveKeymap(settings);
 
   const [firstZone, secondZone] = EDGE_ZONES[edge];
   const group = (zone: ZoneId) =>
@@ -37,6 +43,9 @@ export function ToolStripe({ edge }: Props) {
       const Icon = meta.icon;
       const shown = visible[id];
       const title = t(meta.titleKey);
+      const commandId = commandForTool(id);
+      const bindings = commandId ? (keymap[commandId] ?? []) : [];
+      const binding = bindings.map(formatBinding).join(" / ");
       return (
         <button
           key={id}
@@ -45,7 +54,11 @@ export function ToolStripe({ edge }: Props) {
           data-tool={id}
           data-zone={zone}
           data-visible={shown}
-          title={t("layout.stripeDragHint", { title, alt: meta.alt })}
+          title={
+            binding
+              ? t("layout.stripeDragHint", { title, binding })
+              : t("layout.stripeDragHintUnbound", { title })
+          }
           aria-label={title}
           aria-pressed={shown}
           onPointerDown={(e) => startToolMove(id, e)}

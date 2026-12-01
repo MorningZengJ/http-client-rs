@@ -52,7 +52,8 @@ const en = {
       notifications: "Notifications",
       console: "Script console",
     },
-    stripeDragHint: "{{title}} (Alt+{{alt}}) — drag to re-dock",
+    stripeDragHint: "{{title}} ({{binding}}) — drag to re-dock",
+    stripeDragHintUnbound: "{{title}} — drag to re-dock",
     stripeAria: "{{edge}} tool window bar",
     toolHeaderAria: "{{title}} tool window header",
     toolOptionsAria: "{{title}} options",
@@ -74,6 +75,8 @@ const en = {
     cursor: "Ln {{line}}, Col {{column}}",
     formatTitle:
       "Format ({{binding}}) — formats the selection if any, otherwise the whole file",
+    formatTitleUnbound:
+      "Format — formats the selection if any, otherwise the whole file",
     formatButton: "Format",
     offlineDetail: "Disconnected (click to restore network)",
     offlineHint: "Click to disconnect the network (simulated offline; runs will fail)",
@@ -630,7 +633,7 @@ const en = {
       },
       shortcuts: {
         label: "Shortcuts",
-        desc: "Keys for running and completion in the editor",
+        desc: "Every application and editor key binding",
       },
       about: {
         label: "About",
@@ -826,15 +829,126 @@ const en = {
       },
     },
     shortcuts: {
-      title: "Editor shortcuts",
-      runRequest: "Run current request",
-      runAll: "Run all requests",
-      suggest: "Trigger code completion",
-      format: "Format (selection or whole file)",
-      conflict: "{{binding}} is assigned to more than one command",
-      restoreDefaults: "Restore defaults",
+      title: "Keyboard shortcuts",
+      searchPlaceholder: "Search commands or key combinations",
+      noMatches: "No commands match “{{query}}”.",
+      groups: {
+        application: "Application",
+        workspace: "Workspace",
+        tools: "Tool windows",
+        editor: "Editor",
+        editing: "Editor commands",
+      },
+      commands: {
+        save: {
+          label: "Save",
+          desc: "Save the active file; saves the settings draft while Settings is open",
+        },
+        workspace_undo_delete: {
+          label: "Undo workspace delete",
+          desc: "Restore the last deleted file or folder",
+        },
+        workspace_redo_delete: {
+          label: "Redo workspace delete",
+          desc: "Re-apply the last undone deletion",
+        },
+        tool_workspace: {
+          label: "Toggle Workspace tool window",
+          desc: "Show or hide the Workspace panel",
+        },
+        tool_requests: {
+          label: "Toggle Requests tool window",
+          desc: "Show or hide the Requests panel",
+        },
+        tool_exchange: {
+          label: "Toggle Exchange tool window",
+          desc: "Show or hide the request/response exchange panel",
+        },
+        tool_notifications: {
+          label: "Toggle Notifications tool window",
+          desc: "Show or hide the event log",
+        },
+        tool_console: {
+          label: "Toggle Script console",
+          desc: "Show or hide interceptor script output",
+        },
+        run_request: {
+          label: "Run current request",
+          desc: "Run the request at the cursor",
+        },
+        run_all: {
+          label: "Run all requests",
+          desc: "Run every request in the active file",
+        },
+        format: {
+          label: "Format",
+          desc: "Format the selection, or the whole file",
+        },
+        trigger_suggest: {
+          label: "Trigger code completion",
+          desc: "Open the completion popup",
+        },
+        editor_find: {
+          label: "Find",
+          desc: "Search inside the current file",
+        },
+        editor_replace: {
+          label: "Replace",
+          desc: "Open find with the replace field",
+        },
+        editor_find_next: {
+          label: "Find next",
+          desc: "Jump to the next match",
+        },
+        editor_find_previous: {
+          label: "Find previous",
+          desc: "Jump to the previous match",
+        },
+        editor_goto_line: {
+          label: "Go to line",
+          desc: "Jump to a line number",
+        },
+        editor_quick_command: {
+          label: "Quick command",
+          desc: "Open Monaco's command palette",
+        },
+        editor_toggle_line_comment: {
+          label: "Toggle line comment",
+          desc: "Comment or uncomment the current line",
+        },
+        editor_toggle_block_comment: {
+          label: "Toggle block comment",
+          desc: "Wrap the selection in a block comment",
+        },
+        editor_delete_line: {
+          label: "Delete line",
+          desc: "Delete the current line",
+        },
+        editor_duplicate_line: {
+          label: "Duplicate line",
+          desc: "Copy the current line below",
+        },
+        editor_move_line_up: {
+          label: "Move line up",
+          desc: "Move the current line or selection up",
+        },
+        editor_move_line_down: {
+          label: "Move line down",
+          desc: "Move the current line or selection down",
+        },
+      },
+      addBinding: "Add key",
+      removeBinding: "Remove {{binding}}",
+      unbound: "Not set",
+      resetCommand: "Restore this command's default",
+      resetAll: "Restore all defaults",
+      recording: "Recording…",
+      invalidBinding:
+        "Use Ctrl, Alt or Meta (or a function key); Tab and Esc stay fixed.",
+      conflictSummary: "Resolve shortcut conflicts before saving",
+      conflictDetail: "{{binding}} is used by {{commands}}",
       fixed:
-        "Fixed keys: Ctrl+S save · Ctrl+Click go to definition · middle-click close tab · gutter ▶ run single request",
+        "Fixed: Ctrl+Click go to definition · middle-click close tab · gutter ▶ run single request · workspace tree Delete/Esc · dialog Enter/Esc · splitter drag. Keys owned by Monaco widgets (find/suggest inputs, chorded commands) stay fixed.",
     },
     about: {
       appName: "httpc",
@@ -850,8 +964,8 @@ const en = {
       license: "License",
     },
     widgets: {
-      keyBindingDescription: "Click the input, then press the shortcut",
-      keyBindingPlaceholder: "Not set",
+      keyBindingDescription: "Click the field, then press the shortcut",
+      keyBindingPlaceholder: "Press keys…",
       keyBindingClearAria: "Clear shortcut",
     },
     probe: {

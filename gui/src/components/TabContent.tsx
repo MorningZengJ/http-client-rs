@@ -32,7 +32,9 @@ import {
   tokenAt,
   tokensInLine,
 } from "../editor/jump";
-import { matchesBinding } from "../editor/shortcuts";
+import { monacoActionFor } from "../keymap/commands";
+import { matchCommand, resolveKeymap } from "../keymap/keymap";
+import { installMonacoShadowRules } from "../keymap/monaco";
 import { monaco } from "../editor/setup";
 import {
   flushEditorViews,
@@ -103,6 +105,16 @@ function EditorTabContent({ path }: { path: string }) {
   const diagnostics = storeTab?.diagnostics ?? [];
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
+  // Monaco keybinding rules are global; each editor registers shadow
+  // rules scoped to its own `editorId` and must release them on unmount.
+  const shadowRulesRef = useRef<monaco.IDisposable | null>(null);
+  useEffect(
+    () => () => {
+      shadowRulesRef.current?.dispose();
+      shadowRulesRef.current = null;
+    },
+    [],
+  );
   // Flips true from onMount so effects that need a live editor re-run
   // once the async Monaco init has finished (refs alone never re-render).
   const [editorReady, setEditorReady] = useState(false);
@@ -246,7 +258,8 @@ function EditorTabContent({ path }: { path: string }) {
     }
   };
 
-  // Run the request at the cursor (Ctrl+Enter / run_request_key): same
+  // Run the request at the cursor (run_request, Ctrl+Enter by default):
+  // same
   // line→request rule as the gutter, walking back to the nearest
   // request at/above the cursor instead of requiring an exact line.
   const runAtCursor = () => {
@@ -486,7 +499,7 @@ function EditorTabContent({ path }: { path: string }) {
     };
   }, [isActiveFile]);
 
-  // run_request_key (Ctrl+Enter, "运行当前请求") runs at the cursor;
+  // run_request (Ctrl+Enter by default, "运行当前请求") runs at the cursor;
   // the editor key handler is registered once on mount, so it reads
   // the latest render through this ref (same pattern as formatRef).
   const runAtCursorRef = useRef(runAtCursor);
@@ -500,6 +513,13 @@ function EditorTabContent({ path }: { path: string }) {
     registerCompletionProvider();
     registerRunRequestCompletions();
     editor.updateOptions({ glyphMargin: true });
+
+    // Replace Monaco's native chords for the managed editing commands
+    // with per-editor no-op shadows; `onKeyDown` below dispatches the
+    // user's bindings instead. Other Monaco instances keep their
+    // defaults (the rules are scoped by `editorId`).
+    shadowRulesRef.current?.dispose();
+    shadowRulesRef.current = installMonacoShadowRules(monaco, editor);
 
     // IDEA-style: click the glyph in the gutter to run that request.
     // Ctrl+Click on a jumpable token follows it (variables, file refs).
@@ -539,8 +559,41 @@ function EditorTabContent({ path }: { path: string }) {
       }
     });
 
-    editor.addCommand(monaco.KeyMod.CtrlCmd | monaco.KeyCode.KeyS, () => {
-      void useStore.getState().save();
+    // Configurable editor shortcuts (settings → 快捷键). Bindings are
+    // read per event, so rebinding applies without re-registration.
+    // Ctrl+S is handled by the global dispatcher (works outside the
+    // editor too), so it is deliberately absent here.
+    editor.onKeyDown((event) => {
+      const browserEvent = event.browserEvent;
+      const keymap = resolveKeymap(useStore.getState().settings);
+      const command = matchCommand(browserEvent, "editor", keymap);
+      if (!command) return;
+      // Monaco's keybinding service does not check defaultPrevented and
+      // listens on the container: stopping propagation here is what
+      // keeps a rebound chord from also running its native action.
+      browserEvent.preventDefault();
+      browserEvent.stopPropagation();
+      switch (command) {
+        case "run_request":
+          runAtCursorRef.current();
+          break;
+        case "run_all":
+          void useStore.getState().runAll();
+          break;
+        case "format":
+          void formatRef.current();
+          break;
+        case "trigger_suggest":
+          editor.trigger("httpc", "editor.action.triggerSuggest", {});
+          break;
+        default: {
+          const actionId = monacoActionFor(command);
+          if (!actionId) break;
+          const action = editor.getAction(actionId);
+          if (action) void action.run();
+          else editor.trigger("httpc", actionId, {});
+        }
+      }
     });
 
     // Status-bar Ln/Col: cursor moves plus model swaps (tab switches
@@ -565,27 +618,6 @@ function EditorTabContent({ path }: { path: string }) {
     };
     editor.onDidChangeCursorPosition(captureView);
     editor.onDidScrollChange(captureView);
-
-    // Configurable run shortcuts (settings → 快捷键). The handler reads
-    // the store per event, so rebinding applies without re-registration.
-    editor.onKeyDown((event) => {
-      const current = useStore.getState().settings;
-      if (!current) return;
-      const browserEvent = event.browserEvent;
-      if (matchesBinding(browserEvent, current.run_request_key)) {
-        browserEvent.preventDefault();
-        runAtCursorRef.current();
-      } else if (matchesBinding(browserEvent, current.run_all_key)) {
-        browserEvent.preventDefault();
-        void useStore.getState().runAll();
-      } else if (matchesBinding(browserEvent, current.format_key)) {
-        browserEvent.preventDefault();
-        void formatRef.current();
-      } else if (matchesBinding(browserEvent, current.trigger_suggest_key)) {
-        browserEvent.preventDefault();
-        editor.trigger("httpc", "editor.action.triggerSuggest", {});
-      }
-    });
 
     editor.focus();
     applyDecorations();

@@ -30,6 +30,7 @@ const mockSettings: AppSettings = {
   auto_download_updates: false,
   ignored_dirs: ["node_modules", "target", "dist", "build"],
   import_append_position: "tail",
+  keybindings: {},
   run_request_key: "ctrl+enter",
   run_all_key: "ctrl+alt+enter",
   trigger_suggest_key: "alt+/",

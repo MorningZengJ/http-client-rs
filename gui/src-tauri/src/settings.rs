@@ -8,6 +8,7 @@
 //! `#[serde(default)]` everywhere, so missing files and unknown/absent
 //! fields self-heal to factory defaults.
 
+use std::collections::BTreeMap;
 use std::path::PathBuf;
 use std::sync::RwLock;
 
@@ -260,13 +261,23 @@ pub struct AppSettings {
     /// Where imported requests are inserted when appending to a `.http`
     /// file (tail by default).
     pub import_append_position: ImportAppendPosition,
+    /// Keyboard shortcut overrides: command id → binding list. The
+    /// command registry (ids, defaults, conflict rules) lives in the
+    /// frontend (`gui/src/keymap/commands.ts`); this map only persists
+    /// what the user changed. An absent command keeps its factory
+    /// default, an empty list means explicitly unbound. Keys are
+    /// snake_case so TOML emits them as bare keys.
+    pub keybindings: BTreeMap<String, Vec<String>>,
     /// Editor shortcut: run the current request (`"ctrl+enter"` form).
+    /// Deprecated: superseded by `keybindings`; kept so files written
+    /// by older builds still deserialize (resolved as a fallback in the
+    /// frontend) and downgrades keep working.
     pub run_request_key: String,
-    /// Editor shortcut: run the whole file.
+    /// Deprecated: see [`AppSettings::run_request_key`].
     pub run_all_key: String,
-    /// Editor shortcut: trigger code completion.
+    /// Deprecated: see [`AppSettings::run_request_key`].
     pub trigger_suggest_key: String,
-    /// Editor shortcut: format the selection (or the whole file).
+    /// Deprecated: see [`AppSettings::run_request_key`].
     pub format_key: String,
     /// Visual skin (see `src/skins/` in the frontend).
     pub skin: SkinKind,
@@ -309,6 +320,7 @@ impl Default for AppSettings {
             .map(|name| name.to_string())
             .collect(),
             import_append_position: ImportAppendPosition::Tail,
+            keybindings: BTreeMap::new(),
             run_request_key: "ctrl+enter".to_string(),
             run_all_key: "ctrl+alt+enter".to_string(),
             trigger_suggest_key: "alt+/".to_string(),
@@ -559,6 +571,66 @@ mod tests {
             echoed.proxy.last_test_url.as_deref(),
             Some("https://x.test/")
         );
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn keybindings_roundtrip_and_heal_missing_table() {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-settings-keymap-test-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("settings.toml");
+
+        let mut settings = AppSettings::default();
+        settings.keybindings.insert(
+            "run_request".into(),
+            vec!["ctrl+shift+enter".into(), "f5".into()],
+        );
+        settings
+            .keybindings
+            .insert("trigger_suggest".into(), Vec::new());
+        // Unknown ids are forward-compatible: the frontend ignores them,
+        // the file round-trips them without error.
+        settings
+            .keybindings
+            .insert("future_command".into(), vec!["ctrl+k".into()]);
+
+        let store = SettingsStore::open(path.clone());
+        store.save(settings.clone()).unwrap();
+
+        let text = std::fs::read_to_string(&path).unwrap();
+        assert!(
+            text.contains("[keybindings]"),
+            "keybindings are written as a TOML table:\n{text}"
+        );
+        assert!(
+            text.contains("run_request = [")
+                && text.contains("\"ctrl+shift+enter\"")
+                && text.contains("\"f5\""),
+            "binding lists are written as string arrays:\n{text}"
+        );
+
+        let reloaded = SettingsStore::open(path.clone()).get();
+        assert_eq!(reloaded, settings);
+        assert_eq!(
+            reloaded.keybindings.get("trigger_suggest"),
+            Some(&Vec::new()),
+            "an empty list survives as an explicit unbind"
+        );
+
+        // A file without the table heals to an empty override map; the
+        // frontend registry supplies the factory defaults.
+        std::fs::write(&path, "font_size = 15\n").unwrap();
+        let healed = SettingsStore::open(path).get();
+        assert_eq!(healed.font_size, 15);
+        assert!(healed.keybindings.is_empty());
+
         let _ = std::fs::remove_dir_all(&dir);
     }
 

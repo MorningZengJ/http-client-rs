@@ -201,6 +201,14 @@ export interface AppState {
   formatter: (() => void) | null;
   setCursor: (line: number, column: number) => void;
   registerFormatter: (formatter: (() => void) | null) => void;
+  /**
+   * Saves the Settings draft, registered by `SettingsView` while the
+   * settings tab is mounted. Global Ctrl+S consults this when
+   * `settingsActive` is true, so the shortcut honours the page's
+   * dirty/conflict validation instead of saving the file underneath.
+   */
+  settingsSave: (() => Promise<void>) | null;
+  registerSettingsSave: (save: (() => Promise<void>) | null) => void;
 
   /** Mounted workspace folders (absolute paths). */
   workspaceRoots: string[];
@@ -1725,6 +1733,7 @@ export const useStore = create<AppState>((set, get) => {
     pendingFold: null,
     cursor: { line: 1, column: 1 },
     formatter: null,
+    settingsSave: null,
     workspaceRoots: [],
     workspace: [],
     responseRefIndex: {},
@@ -2606,6 +2615,10 @@ export const useStore = create<AppState>((set, get) => {
 
     registerFormatter(formatter) {
       set({ formatter });
+    },
+
+    registerSettingsSave(save) {
+      set({ settingsSave: save });
     },
   };
 });

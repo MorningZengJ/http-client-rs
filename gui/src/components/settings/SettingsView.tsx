@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Button, Text } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
@@ -11,6 +11,12 @@ import {
 import { useStore } from "../../store";
 import { applyHttpTheme } from "../../editor/httpThemeRuntime";
 import { resolveEditorColors } from "../../editor/httpTheme";
+import {
+  keymapConflicts,
+  keymapForStorage,
+  legacyBindingsFromKeymap,
+  resolveKeymap,
+} from "../../keymap/keymap";
 import { useUpdates } from "../../updates";
 import type {
   AppSettings,
@@ -48,6 +54,7 @@ export function SettingsView() {
   const setCategory = useStore((s) => s.setSettingsCategory);
   const setDirty = useStore((s) => s.setSettingsDirty);
   const settingsActive = useStore((s) => s.settingsActive);
+  const registerSettingsSave = useStore((s) => s.registerSettingsSave);
 
   const [draft, setDraft] = useState<AppSettings | null>(null);
   const [ignoredText, setIgnoredText] = useState("");
@@ -62,6 +69,15 @@ export function SettingsView() {
   const [saveError, setSaveError] = useState<string | null>(null);
   const [savedFlash, setSavedFlash] = useState(false);
   const scrollRef = useRef<HTMLDivElement>(null);
+  const saveRef = useRef<() => Promise<void>>(async () => {});
+
+  // Shortcut conflicts block saving from any category, so compute them
+  // from the whole draft rather than only while the Shortcuts page is
+  // visible.
+  const conflicts = useMemo(
+    () => keymapConflicts(resolveKeymap(draft)),
+    [draft],
+  );
 
   useEffect(() => {
     let cancelled = false;
@@ -146,8 +162,17 @@ export function SettingsView() {
 
   const save = async () => {
     if (!draft) return;
+    // Defense in depth: the footer and the global Ctrl+S both route
+    // here, and a hand-edited file may carry a conflict the UI only
+    // discovered after the fact. The footer already shows the reason.
+    if (conflicts.length > 0) return;
+    const resolvedKeymap = resolveKeymap(draft);
     const next: AppSettings = {
       ...draft,
+      // Persist the full resolved keymap; the four legacy fields are
+      // mirrored for older builds and are shadowed by the map.
+      keybindings: keymapForStorage(resolvedKeymap),
+      ...legacyBindingsFromKeymap(resolvedKeymap),
       ignored_dirs: ignoredText
         .split("\n")
         .map((line) => line.trim())
@@ -198,6 +223,17 @@ export function SettingsView() {
       setSaving(false);
     }
   };
+
+  // Global Ctrl+S in Settings must run the same closure (dirty check,
+  // conflict gate, normalization). Keep the latest closure in a ref so
+  // the store registration stays stable.
+  useEffect(() => {
+    saveRef.current = save;
+  });
+  useEffect(() => {
+    registerSettingsSave(() => saveRef.current());
+    return () => registerSettingsSave(null);
+  }, [registerSettingsSave]);
 
   const revert = () => {
     if (!saved) return;
@@ -315,6 +351,11 @@ export function SettingsView() {
               {t("settings.saveFailed", { error: saveError })}
             </SettingsStatus>
           ) : null}
+          {conflicts.length > 0 ? (
+            <SettingsStatus tone="error">
+              {t("settings.shortcuts.conflictSummary")}
+            </SettingsStatus>
+          ) : null}
           {savedFlash ? (
             <SettingsStatus tone="success">
               {t("settings.saved")}
@@ -338,7 +379,7 @@ export function SettingsView() {
             className="st-btn-save"
             onClick={() => void save()}
             loading={saving}
-            disabled={!draft || savedFlash}
+            disabled={!draft || savedFlash || conflicts.length > 0}
           >
             {savedFlash ? (
               <>

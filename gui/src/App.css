@@ -4083,3 +4083,33 @@ button.st-seg:hover {
 .merge-conflict-current {
   background: rgba(240, 93, 120, 0.28);
 }
+
+/* ---- Settings → 快捷键 (keymap editor) ---- */
+
+.kb-search {
+  max-width: 420px;
+}
+
+.kb-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 460px;
+}
+
+.kb-conflict {
+  flex-basis: 100%;
+}
+
+.kb-footer {
+  margin-top: 12px;
+}
+
+@media (max-width: 760px) {
+  .kb-control {
+    justify-content: flex-start;
+    max-width: none;
+  }
+}

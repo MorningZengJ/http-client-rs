@@ -17,6 +17,7 @@ import { activeTab, useStore } from "../store";
 import { api } from "../api";
 import { displayLanguageForPath } from "../editor/fileLanguage";
 import { formatBinding } from "../editor/shortcuts";
+import { resolveKeymap } from "../keymap/keymap";
 import { formatBytes } from "../format";
 import { useActiveErrorCount } from "../notifications";
 import { useUpdates } from "../updates";
@@ -65,6 +66,7 @@ export function StatusBar() {
     updatePhase === "available" ||
     updatePhase === "downloading" ||
     updatePhase === "downloaded";
+  const formatBindings = resolveKeymap(settings).format;
 
   const [online, setOnline] = useState(() => navigator.onLine);
   const [systemProxy, setSystemProxy] = useState<string | null>(null);
@@ -193,9 +195,13 @@ export function StatusBar() {
           <button
             type="button"
             className="st-seg st-seg-btn"
-            title={t("status.formatTitle", {
-              binding: formatBinding(settings?.format_key ?? "ctrl+alt+l"),
-            })}
+            title={
+              formatBindings.length > 0
+                ? t("status.formatTitle", {
+                    binding: formatBindings.map(formatBinding).join(" / "),
+                  })
+                : t("status.formatTitleUnbound")
+            }
             onClick={() => void formatter?.()}
           >
             <IconCode size={14} />

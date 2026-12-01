@@ -388,9 +388,18 @@ export interface AppSettings {
   auto_download_updates: boolean;
   ignored_dirs: string[];
   import_append_position: ImportAppendPosition;
+  /** Command id → binding list overrides (see `src/keymap/commands.ts`).
+   *  Absent command = factory default; `[]` = explicitly unbound. */
+  keybindings: Record<string, string[]>;
+  /** @deprecated Pre-keymap single-string fields; read as a fallback for
+   *  settings files written by older builds. The keymap wins when both
+   *  are present. */
   run_request_key: string;
+  /** @deprecated See `run_request_key`. */
   run_all_key: string;
+  /** @deprecated See `run_request_key`. */
   trigger_suggest_key: string;
+  /** @deprecated See `run_request_key`. */
   format_key: string;
   skin: SkinKind;
   /** `auto` follows the OS locale; other values are registered codes. */

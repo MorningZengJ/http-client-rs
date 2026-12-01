@@ -95,13 +95,11 @@ export const TOOLS = {
     titleKey: "layout.tools.workspace",
     icon: IconFolders,
     defaultZone: "leftTop",
-    alt: "1",
   },
   requests: {
     titleKey: "layout.tools.requests",
     icon: IconList,
     defaultZone: "leftBottom",
-    alt: "2",
   },
   // `request` and `history` merged into `response` (HistoryExchangePanel:
   // history list left, exchange details right). Defaults to 下左.
@@ -109,7 +107,6 @@ export const TOOLS = {
     titleKey: "layout.tools.exchange",
     icon: IconExchange,
     defaultZone: "bottomLeft",
-    alt: "3",
   },
   // Event-log strip on the right edge. Hidden until the first unread
   // badge draws the user in (IDEA's Event Log convention).
@@ -117,7 +114,6 @@ export const TOOLS = {
     titleKey: "layout.tools.notifications",
     icon: IconBell,
     defaultZone: "rightBottom",
-    alt: "4",
   },
   // Script console (preview runs + failed-run buffers). Hidden until
   // the first "Run script" / failure reveals it (IDEA Run-window
@@ -126,11 +122,10 @@ export const TOOLS = {
     titleKey: "layout.tools.console",
     icon: IconTerminal,
     defaultZone: "bottomRight",
-    alt: "5",
   },
 } as const satisfies Record<
   ToolId,
-  { titleKey: string; icon: TablerIcon; defaultZone: ZoneId; alt: string }
+  { titleKey: string; icon: TablerIcon; defaultZone: ZoneId }
 >;
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];

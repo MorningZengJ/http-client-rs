@@ -23,6 +23,7 @@ import { ErrorBoundary } from "./components/ErrorBoundary";
 import { ToolStripe } from "./components/ToolStripe";
 import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
+import { matchCommand, resolveKeymap } from "./keymap/keymap";
 import { useUpdates } from "./updates";
 import { bumpDebug } from "./debug";
 import { isMockRequested, mockNotifications, mockState } from "./mock";
@@ -313,67 +314,75 @@ function App() {
     };
   }, []);
 
-  // Ctrl+Z / Ctrl+Y operate on the workspace deletion stack. Capture
-  // phase so the decision happens before Monaco, but every text input
-  // and the editor keep their own undo. Always ask the backend — its
-  // stack survives a webview reload.
+  // One capture-phase dispatcher for every global shortcut (settings →
+  // 快捷键): tool windows, workspace delete undo/redo, and save. Bindings
+  // are read per event, so saving the settings page applies immediately.
+  // The key-recorder guard must run first: a recorder focused in
+  // Settings must be able to capture Ctrl+S / Alt+1 as bindings.
   useEffect(() => {
-    let busy = false;
+    let busyDelete = false;
     const onKey = (e: KeyboardEvent) => {
-      if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
-      const key = e.key.toLowerCase();
-      const undo = key === "z" && !e.shiftKey;
-      const redo = key === "y" || (key === "z" && e.shiftKey);
-      if (!undo && !redo) return;
-      if (useStore.getState().settingsActive) return;
+      if (e.isComposing || e.repeat) return;
       const target = e.target instanceof Element ? e.target : null;
-      if (
-        target?.closest(
-          ".monaco-editor, input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu']",
-        )
-      ) {
+      if (target?.closest("[data-keybinding-recorder]")) return;
+
+      const store = useStore.getState();
+      const command = matchCommand(e, "global", resolveKeymap(store.settings));
+      if (!command) return;
+
+      if (command === "save") {
+        // Saving behind a modal (import/delete/update) is surprising;
+        // keep the dialog's own Enter/Esc flow authoritative.
+        if (target?.closest("[role='dialog'], [role='menu']")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        if (store.settingsActive) {
+          const save = useStore.getState().settingsSave;
+          if (save) void save();
+        } else {
+          void useStore.getState().save();
+        }
         return;
       }
-      e.preventDefault();
-      e.stopPropagation();
-      if (busy) return;
-      busy = true;
-      const store = useStore.getState();
-      void (undo
-        ? store.undoWorkspaceDelete()
-        : store.redoWorkspaceDelete()
-      ).finally(() => {
-        busy = false;
-      });
-    };
-    window.addEventListener("keydown", onKey, true);
-    return () => window.removeEventListener("keydown", onKey, true);
-  }, []);
 
-  // Alt+1/2/3/4 toggle Workspace/Requests/Exchange/Notifications
-  // (IDEA convention). Capture phase so it wins over Monaco; skipped
-  // while settings are open so the shortcut recorder can claim it.
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (!e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return;
-      const idx = (
-        {
-          Digit1: "workspace",
-          Digit2: "requests",
-          Digit3: "response",
-          Digit4: "notifications",
-        } as const
-      )[
-        e.code as
-          | "Digit1"
-          | "Digit2"
-          | "Digit3"
-          | "Digit4"
-      ];
-      if (!idx) return;
-      if (useStore.getState().settingsActive) return;
-      e.preventDefault();
-      useLayout.getState().toggleTool(idx);
+      // Settings owns the keyboard while it is open (the recorder
+      // already claimed its keys above).
+      if (store.settingsActive) return;
+
+      if (
+        command === "workspace_undo_delete" ||
+        command === "workspace_redo_delete"
+      ) {
+        // Monaco and text fields keep their own undo; dialogs/menus
+        // keep theirs. Only the workspace deletion stack is affected.
+        if (
+          target?.closest(
+            ".monaco-editor, input, textarea, select, [contenteditable='true'], [role='dialog'], [role='menu']",
+          )
+        ) {
+          return;
+        }
+        e.preventDefault();
+        e.stopPropagation();
+        if (busyDelete) return;
+        busyDelete = true;
+        const undo = command === "workspace_undo_delete";
+        void (undo
+          ? store.undoWorkspaceDelete()
+          : store.redoWorkspaceDelete()
+        ).finally(() => {
+          busyDelete = false;
+        });
+        return;
+      }
+
+      if (command.startsWith("tool_")) {
+        const toolId = command.slice("tool_".length) as ToolId;
+        if (!(toolId in TOOLS)) return;
+        e.preventDefault();
+        e.stopPropagation();
+        useLayout.getState().toggleTool(toolId);
+      }
     };
     window.addEventListener("keydown", onKey, true);
     return () => window.removeEventListener("keydown", onKey, true);
