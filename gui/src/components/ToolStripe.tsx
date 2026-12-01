@@ -33,6 +33,7 @@ export function ToolStripe({ edge }: Props) {
   const visible = useLayout((s) => s.visible);
   const toggleTool = useLayout((s) => s.toggleTool);
   const unread = useUnreadCount();
+  const consoleUnread = useStore((s) => s.scriptConsoleUnread);
   const settings = useStore((s) => s.settings);
   const keymap = resolveKeymap(settings);
 
@@ -70,6 +71,9 @@ export function ToolStripe({ edge }: Props) {
           <Icon size={16} strokeWidth={1.75} />
           {id === "notifications" && unread > 0 && (
             <span className="stripe-badge">{unread > 9 ? "9+" : unread}</span>
+          )}
+          {id === "console" && consoleUnread && (
+            <span className="stripe-badge stripe-badge-dot" aria-hidden />
           )}
         </button>
       );

@@ -5,7 +5,6 @@ import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { decodeBody } from "../bytes";
 import { BodyView, HeaderTable, Pane, TabRow } from "./ExchangeParts";
-import { LogsView } from "./LogsView";
 import type { ExecResponse, RunResult } from "../types";
 
 /** Response `Set-Cookie` headers as `name=value` rows with attributes. */
@@ -69,7 +68,6 @@ function ResponseTabs({ result, running }: TabsProps) {
             }),
           },
           { value: "cookies", label: t("responsePanel.cookies") },
-          { value: "logs", label: t("responsePanel.logs") },
         ]}
       />
       <div className="resp-panes">
@@ -88,9 +86,6 @@ function ResponseTabs({ result, running }: TabsProps) {
         </Pane>
         <Pane active={view === "cookies"}>
           <CookiesList response={response} />
-        </Pane>
-        <Pane active={view === "logs"}>
-          <LogsView logs={result.logs} />
         </Pane>
         {running && (
           <div className="resp-overlay">

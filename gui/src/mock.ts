@@ -232,6 +232,31 @@ export function mockState(): Partial<AppState> {
     }),
   ];
 
+  // One grouped script-console payload (two requests) so #mock shows
+  // the run-section layout without a backend run.
+  const scriptConsole = {
+    title: "alarms.http",
+    ranAt: now - 5_000,
+    logs: [],
+    traces: [],
+    error: null,
+    durationMs: null,
+    runs: [
+      {
+        label: "定时任务",
+        status: 200,
+        logs: [result.logs[0]],
+        traces: [],
+      },
+      {
+        label: "POST https://api.internal.example.com/monitor-alarms/alarm/list",
+        status: 400,
+        logs: [result.logs[1]],
+        traces: [],
+      },
+    ],
+  };
+
   const state: Partial<AppState> = {
     settings: mockSettings,
     tabs: [
@@ -298,6 +323,8 @@ export function mockState(): Partial<AppState> {
     ],
     activePath: "C:/demo/alarms.http",
     running: false,
+    scriptConsole,
+    scriptConsoleUnread: false,
     history,
     selectedHistoryId: history[0].id,
     workspaceRoots: ["C:/demo"],

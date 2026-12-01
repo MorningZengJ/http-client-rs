@@ -550,6 +550,18 @@ body,
   pointer-events: none;
 }
 
+/* Console unread dot: run output landed while the window was hidden.
+   Same corner as the count badge, just a bare dot. */
+.stripe-badge-dot {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  top: 0;
+  right: 0;
+  border-radius: 50%;
+}
+
 /* ---- tool window: draggable header + content slot ---- */
 
 .tool-window {
@@ -3634,6 +3646,32 @@ button.script-frame-link {
   flex-direction: column;
   gap: 6px;
   min-width: 0;
+}
+
+/* One request's console output within a run batch (IDEA Run-window
+   style): label + status chip header, then its timeline/logs. */
+.script-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.script-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.script-run-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
 }
 
 .script-section-title {

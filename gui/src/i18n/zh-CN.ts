@@ -320,7 +320,6 @@ const zhCN = {
     body: "正文",
     headers: "Headers {{count}}",
     cookies: "Cookies",
-    logs: "日志",
     noBody: "该响应没有 body。",
     noHeaders: "该响应没有 headers。",
     noCookies: "该响应没有返回 cookies。",
@@ -339,7 +338,8 @@ const zhCN = {
     imageAlt: "日志中的图片",
   },
   console: {
-    empty: "暂无脚本输出。在拦截器标签页运行脚本，即可在此查看日志、追踪与错误。",
+    empty:
+      "暂无脚本输出。运行启用了拦截器的请求，或在拦截器标签页运行脚本，即可在此查看日志、追踪与错误。",
     ok: "成功",
     failed: "失败",
     timeline: "执行时间线",

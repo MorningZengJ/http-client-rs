@@ -15,6 +15,11 @@ import {
 import { analyzeMerge, mergeTooLarge } from "./editor/merge";
 import { classifyExternalChange } from "./externalChange";
 import { sanitizeHistory, upsertHistory } from "./history";
+import {
+  consoleRunsFromResults,
+  hasConsoleOutput,
+  type ConsoleRun,
+} from "./consolePayload";
 import { notify } from "./notifications";
 import { useLayout } from "./layout";
 import { basename, isPathWithin, normalizePath, parentDir, samePath } from "./path";
@@ -137,10 +142,11 @@ export type SaveResult =
   | "closed";
 
 /** Payload shown in the script console tool window: a standalone
- *  preview run, or the buffered output of a failed `.http` run. */
+ *  preview run, the buffered output of a failed `.http` run, or the
+ *  per-request output of a successful one. */
 export interface ScriptConsoleState {
-  /** Source label — the interceptor file name (preview) or the
-   *  `.http` file (failed run). */
+  /** Source label — the interceptor file name (preview), the
+   *  `.http` file (failed or successful run). */
   title: string;
   /** Epoch ms of the run that produced this payload. */
   ranAt: number;
@@ -149,6 +155,10 @@ export interface ScriptConsoleState {
   error: RunErrorDto | null;
   /** Preview wall-clock duration; null for a failed `.http` run. */
   durationMs: number | null;
+  /** Successful run batches only: one entry per request, in run
+   *  order. Absent for preview/failed payloads (which carry the flat
+   *  `logs`/`traces`/`error` fields instead). */
+  runs?: ConsoleRun[];
 }
 
 export interface AppState {
@@ -172,10 +182,17 @@ export interface AppState {
    */
   pendingReveal: { path: string; line: number; column: number } | null;
   /**
-   * Latest script-console payload (preview run or failed-run buffer);
-   * `null` until the first one lands. Revealed by `openScriptConsole`.
+   * Latest script-console payload (preview run, failed-run buffer, or
+   * a successful run's per-request output); `null` until the first one
+   * lands. Revealed by `openScriptConsole`.
    */
   scriptConsole: ScriptConsoleState | null;
+  /**
+   * A run landed console output while the console tool window was
+   * hidden. Cleared by `markScriptConsoleRead` when the panel renders;
+   * drives the stripe dot badge.
+   */
+  scriptConsoleUnread: boolean;
   /**
    * `<>` groups to fold once the editor has applied `content` — set by
    * execute() after an auto-insert, consumed (and cleared) by the
@@ -370,6 +387,11 @@ export interface AppState {
   runAll: () => Promise<void>;
   /** Show a payload in the script console tool window (revealing it). */
   openScriptConsole: (state: ScriptConsoleState) => void;
+  /** Update the script console payload without revealing the window;
+   *  marks it unread when hidden (stripe dot badge). */
+  setScriptConsole: (state: ScriptConsoleState) => void;
+  /** Clear the console unread flag once the panel is on screen. */
+  markScriptConsoleRead: () => void;
   /** Run the active interceptor tab's script standalone. */
   runScript: () => Promise<void>;
   /** Re-run a history entry from its source file (re-parsed, current env). */
@@ -908,6 +930,21 @@ export const useStore = create<AppState>((set, get) => {
       // Results belong to the tab that initiated the run, even when the
       // user switched tabs while the request was in flight.
       if (tabByPath(path)) patchTab(path, { results });
+      // Script output goes to the console tool window (never auto-
+      // opened; a hidden window shows the stripe dot instead). Runs
+      // with no console lines/traces leave the previous payload alone.
+      const runs = consoleRunsFromResults(results);
+      if (hasConsoleOutput(runs)) {
+        get().setScriptConsole({
+          title: basename(path),
+          ranAt: Date.now(),
+          logs: [],
+          traces: [],
+          error: null,
+          durationMs: null,
+          runs,
+        });
+      }
       // Record auto-saved bodies as `<>` references under their request
       // blocks. The buffer is authoritative, so the edit goes through
       // patchTab + the optional idle save — never straight to disk.
@@ -1003,9 +1040,19 @@ export const useStore = create<AppState>((set, get) => {
 
   /** Reveal the script console tool window with `state`. */
   function openScriptConsole(state: ScriptConsoleState): void {
-    set({ scriptConsole: state });
+    set({ scriptConsole: state, scriptConsoleUnread: false });
     const layout = useLayout.getState();
     if (!layout.visible.console) layout.toggleTool("console");
+  }
+
+  /** Update the script console payload in place. Successful runs use
+   *  this (IDEA Run-window convention: the window keeps its visibility,
+   *  a hidden one grows a dot badge instead of popping open). */
+  function setScriptConsole(state: ScriptConsoleState): void {
+    set({
+      scriptConsole: state,
+      scriptConsoleUnread: !useLayout.getState().visible.console,
+    });
   }
 
   /** Run the active interceptor tab's script standalone: save the
@@ -1730,6 +1777,7 @@ export const useStore = create<AppState>((set, get) => {
     running: false,
     pendingReveal: null,
     scriptConsole: null,
+    scriptConsoleUnread: false,
     pendingFold: null,
     cursor: { line: 1, column: 1 },
     formatter: null,
@@ -2507,6 +2555,12 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     openScriptConsole,
+    setScriptConsole,
+
+    markScriptConsoleRead() {
+      if (!get().scriptConsoleUnread) return;
+      set({ scriptConsoleUnread: false });
+    },
 
     runScript,
 

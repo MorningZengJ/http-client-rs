@@ -1,20 +1,29 @@
-import { type ReactElement } from "react";
+import { useEffect, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
+import { statusClass } from "../format";
 import { formatFrame, isLocalFrame, traceSummaryText } from "../scriptDebug";
 import { LogsView } from "./LogsView";
 import type { RunErrorDto, ScriptFrame, ScriptTrace } from "../types";
 
 /**
- * Script console tool window: a standalone preview run, or the
- * buffered console lines / traces / error of a failed `.http` run.
- * Stack frames jump to their source (same reveal mechanism as the
- * history jump); internal frames (`<eval>`, `eval_script`, URLs) are
- * shown but not clickable.
+ * Script console tool window: a standalone preview run, the buffered
+ * console lines / traces / error of a failed `.http` run, or the
+ * per-request output of a successful one (one section per request,
+ * IDEA Run-window style). Stack frames jump to their source (same
+ * reveal mechanism as the history jump); internal frames (`<eval>`,
+ * `eval_script`, URLs) are shown but not clickable.
  */
 export function ScriptConsole(): ReactElement {
   const { t } = useTranslation();
   const payload = useStore((s) => s.scriptConsole);
+  const markRead = useStore((s) => s.markScriptConsoleRead);
+
+  // The panel only mounts while visible; rendering the payload is the
+  // read that clears the stripe dot.
+  useEffect(() => {
+    markRead();
+  }, [markRead]);
 
   if (!payload) {
     return (
@@ -25,6 +34,7 @@ export function ScriptConsole(): ReactElement {
   }
 
   const time = new Date(payload.ranAt).toLocaleTimeString();
+  const runs = payload.runs ?? [];
   return (
     <div className="script-console">
       <div className="script-console-head">
@@ -42,25 +52,60 @@ export function ScriptConsole(): ReactElement {
         <span className="script-meta">{time}</span>
       </div>
 
-      {payload.error && <ErrorBlock error={payload.error} />}
-
-      {payload.traces.length > 0 && (
-        <div className="script-section">
-          <div className="script-section-title">{t("console.timeline")}</div>
-          <div className="script-traces">
-            {payload.traces.map((trace, index) => (
-              <TraceRow key={index} trace={trace} />
-            ))}
+      {runs.length > 0 ? (
+        runs.map((run, index) => (
+          <div className="script-run" key={`${run.label}-${index}`}>
+            <div className="script-run-head">
+              <span className="script-run-label" title={run.label}>
+                {run.label}
+              </span>
+              <span className={`sum-status ${statusClass(run.status)}`}>
+                {run.status}
+              </span>
+            </div>
+            {run.traces.length > 0 && (
+              <div className="script-section">
+                <div className="script-section-title">{t("console.timeline")}</div>
+                <div className="script-traces">
+                  {run.traces.map((trace, index) => (
+                    <TraceRow key={index} trace={trace} />
+                  ))}
+                </div>
+              </div>
+            )}
+            {run.logs.length > 0 && (
+              <div className="script-section">
+                {run.traces.length > 0 && (
+                  <div className="script-section-title">{t("console.output")}</div>
+                )}
+                <LogsView logs={run.logs} />
+              </div>
+            )}
           </div>
-        </div>
-      )}
+        ))
+      ) : (
+        <>
+          {payload.error && <ErrorBlock error={payload.error} />}
 
-      <div className="script-section">
-        {payload.traces.length > 0 && (
-          <div className="script-section-title">{t("console.output")}</div>
-        )}
-        <LogsView logs={payload.logs} />
-      </div>
+          {payload.traces.length > 0 && (
+            <div className="script-section">
+              <div className="script-section-title">{t("console.timeline")}</div>
+              <div className="script-traces">
+                {payload.traces.map((trace, index) => (
+                  <TraceRow key={index} trace={trace} />
+                ))}
+              </div>
+            </div>
+          )}
+
+          <div className="script-section">
+            {payload.traces.length > 0 && (
+              <div className="script-section-title">{t("console.output")}</div>
+            )}
+            <LogsView logs={payload.logs} />
+          </div>
+        </>
+      )}
     </div>
   );
 }

@@ -333,7 +333,6 @@ const en = {
     body: "Body",
     headers: "Headers {{count}}",
     cookies: "Cookies",
-    logs: "Logs",
     noBody: "The response has no body.",
     noHeaders: "This response has no headers.",
     noCookies: "No cookies were returned in this response.",
@@ -355,7 +354,7 @@ const en = {
   },
   console: {
     empty:
-      "No script output yet. Run a script from an interceptor tab to see its logs, traces and errors here.",
+      "No script output yet. Run a request with interceptors, or run a script from an interceptor tab, to see its logs, traces and errors here.",
     ok: "ok",
     failed: "failed",
     timeline: "Execution timeline",

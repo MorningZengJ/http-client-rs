@@ -142,7 +142,9 @@ const LEGACY_KEYS = ["httpc.splitLeft", "httpc.splitRight", "httpc.splitBottom"]
 
 export const REQ_VIEWS = ["headers", "body", "cookies"] as const;
 export type ReqView = (typeof REQ_VIEWS)[number];
-export const RESP_VIEWS = ["body", "headers", "cookies", "logs"] as const;
+// Script `console.*` output lives in the console tool window, not the
+// response inspector; a persisted "logs" value falls back to "body".
+export const RESP_VIEWS = ["body", "headers", "cookies"] as const;
 export type RespView = (typeof RESP_VIEWS)[number];
 
 /** The subset that round-trips through localStorage. */

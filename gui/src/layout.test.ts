@@ -103,7 +103,7 @@ describe("layout persistence fields", () => {
     const out = persistOf(
       {
         ...defaultLayout(),
-        respView: "logs",
+        respView: "cookies",
         reqView: "cookies",
         reqCollapsed: true,
         respCollapsed: false,
@@ -112,12 +112,17 @@ describe("layout persistence fields", () => {
       new Set(["b", "a"]),
     );
     expect(out.expandedPaths).toEqual(["a", "b"]);
-    expect(out.respView).toBe("logs");
+    expect(out.respView).toBe("cookies");
     expect(out.reqView).toBe("cookies");
     expect(out.reqCollapsed).toBe(true);
     expect(out.respCollapsed).toBe(false);
     expect(out.sectionSize).toBe(200);
     expect(out.v).toBe(2);
+  });
+
+  it("a persisted response logs view falls back to body after the tab moved to the console", () => {
+    const clean = sanitize({ ...oldPayload(), respView: "logs" });
+    expect(clean!.respView).toBe("body");
   });
 
   it("round-trips defaultLayout through persistOf + sanitize", () => {
