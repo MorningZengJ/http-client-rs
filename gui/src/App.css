@@ -3542,18 +3542,39 @@ span.out-rule-chevron:hover {
   object-fit: contain;
 }
 
-/* ---- script console tool window (preview runs + failed-run buffers) ---- */
+/* ---- script console tool window (accumulated run entries) ---- */
 
 .script-console {
   display: flex;
   flex-direction: column;
-  gap: 10px;
   min-width: 0;
   height: 100%;
-  overflow: auto;
   padding: 8px 10px;
   font-family: var(--font-mono);
   font-size: 12px;
+}
+
+/* Entries scroll inside this; the toolbar row stays fixed. */
+.script-console-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  margin-top: 4px;
+}
+
+/* One run's payload: bordered block so successive runs read as
+   separate sections. */
+.script-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
 }
 
 .script-console-head {

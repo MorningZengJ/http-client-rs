@@ -232,9 +232,10 @@ export function mockState(): Partial<AppState> {
     }),
   ];
 
-  // One grouped script-console payload (two requests) so #mock shows
-  // the run-section layout without a backend run.
-  const scriptConsole = {
+  // One accumulated script-console entry (two requests) so #mock shows
+  // the run-section layout without a backend run; entries append per
+  // run in the real app.
+  const scriptConsoleEntry = {
     title: "alarms.http",
     ranAt: now - 5_000,
     logs: [],
@@ -323,7 +324,7 @@ export function mockState(): Partial<AppState> {
     ],
     activePath: "C:/demo/alarms.http",
     running: false,
-    scriptConsole,
+    scriptConsole: [scriptConsoleEntry],
     scriptConsoleUnread: false,
     history,
     selectedHistoryId: history[0].id,

@@ -1,53 +1,111 @@
-import { useEffect, type ReactElement } from "react";
+import {
+  useEffect,
+  useRef,
+  type ReactElement,
+  type UIEvent,
+} from "react";
+import { IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
+import type { ScriptConsoleEntry } from "../consolePayload";
 import { statusClass } from "../format";
 import { formatFrame, isLocalFrame, traceSummaryText } from "../scriptDebug";
 import { LogsView } from "./LogsView";
 import type { RunErrorDto, ScriptFrame, ScriptTrace } from "../types";
 
+/** Scroll positions closer than this to the bottom count as "pinned";
+ *  new entries only auto-scroll while pinned, so reading history is
+ *  never interrupted. */
+const PINNED_THRESHOLD = 48;
+
 /**
- * Script console tool window: a standalone preview run, the buffered
- * console lines / traces / error of a failed `.http` run, or the
- * per-request output of a successful one (one section per request,
- * IDEA Run-window style). Stack frames jump to their source (same
- * reveal mechanism as the history jump); internal frames (`<eval>`,
- * `eval_script`, URLs) are shown but not clickable.
+ * Script console tool window: entries accumulate for the app's
+ * lifetime — one per run (a standalone preview, the buffered output of
+ * a failed `.http` run, or a successful run's per-request output, IDEA
+ * Run-window style) — and clear only via the toolbar button. Stack
+ * frames jump to their source (same reveal mechanism as the history
+ * jump); internal frames (`<eval>`, `eval_script`, URLs) are shown but
+ * not clickable.
  */
 export function ScriptConsole(): ReactElement {
   const { t } = useTranslation();
-  const payload = useStore((s) => s.scriptConsole);
+  const entries = useStore((s) => s.scriptConsole);
+  const clear = useStore((s) => s.clearScriptConsole);
   const markRead = useStore((s) => s.markScriptConsoleRead);
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+  // True while the viewport hugs the bottom; scroll events update it,
+  // entry updates consume it (see the effect below).
+  const pinned = useRef(true);
 
-  // The panel only mounts while visible; rendering the payload is the
+  // The panel only mounts while visible; rendering the entries is the
   // read that clears the stripe dot.
   useEffect(() => {
     markRead();
   }, [markRead]);
 
-  if (!payload) {
-    return (
-      <div className="script-console">
-        <div className="resp-empty">{t("console.empty")}</div>
-      </div>
-    );
-  }
+  // Follow new output while the user is at the bottom.
+  useEffect(() => {
+    const el = scrollRef.current;
+    if (el && pinned.current) {
+      el.scrollTop = el.scrollHeight;
+    }
+  }, [entries]);
 
-  const time = new Date(payload.ranAt).toLocaleTimeString();
-  const runs = payload.runs ?? [];
+  const onScroll = (event: UIEvent<HTMLDivElement>) => {
+    const el = event.currentTarget;
+    pinned.current = el.scrollHeight - el.scrollTop - el.clientHeight < PINNED_THRESHOLD;
+  };
+
   return (
     <div className="script-console">
+      <div className="panel-label-row">
+        <div className="panel-actions">
+          <button
+            type="button"
+            className="panel-btn"
+            title={t("common.clearAll")}
+            disabled={entries.length === 0}
+            onClick={() => {
+              pinned.current = true;
+              clear();
+            }}
+          >
+            <IconTrash size={16} />
+          </button>
+        </div>
+      </div>
+      <div className="script-console-scroll" ref={scrollRef} onScroll={onScroll}>
+        {entries.length === 0 ? (
+          <div className="resp-empty">{t("console.empty")}</div>
+        ) : (
+          entries.map((entry, index) => (
+            <ConsoleEntryBlock key={index} entry={entry} />
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+/** One run's payload: header (source, status chip, duration, time),
+ *  then the error / execution timeline / console output sections. */
+function ConsoleEntryBlock({ entry }: { entry: ScriptConsoleEntry }): ReactElement {
+  const { t } = useTranslation();
+  const time = new Date(entry.ranAt).toLocaleTimeString();
+  const runs = entry.runs ?? [];
+  return (
+    <div className="script-entry">
       <div className="script-console-head">
-        <span className="script-console-title" title={payload.title}>
-          {payload.title}
+        <span className="script-console-title" title={entry.title}>
+          {entry.title}
         </span>
         <span
-          className={`script-chip ${payload.error ? "script-chip-failed" : "script-chip-ok"}`}
+          className={`script-chip ${entry.error ? "script-chip-failed" : "script-chip-ok"}`}
         >
-          {payload.error ? t("console.failed") : t("console.ok")}
+          {entry.error ? t("console.failed") : t("console.ok")}
         </span>
-        {payload.durationMs != null && (
-          <span className="script-meta">{payload.durationMs}ms</span>
+        {entry.durationMs != null && (
+          <span className="script-meta">{entry.durationMs}ms</span>
         )}
         <span className="script-meta">{time}</span>
       </div>
@@ -85,13 +143,13 @@ export function ScriptConsole(): ReactElement {
         ))
       ) : (
         <>
-          {payload.error && <ErrorBlock error={payload.error} />}
+          {entry.error && <ErrorBlock error={entry.error} />}
 
-          {payload.traces.length > 0 && (
+          {entry.traces.length > 0 && (
             <div className="script-section">
               <div className="script-section-title">{t("console.timeline")}</div>
               <div className="script-traces">
-                {payload.traces.map((trace, index) => (
+                {entry.traces.map((trace, index) => (
                   <TraceRow key={index} trace={trace} />
                 ))}
               </div>
@@ -99,10 +157,10 @@ export function ScriptConsole(): ReactElement {
           )}
 
           <div className="script-section">
-            {payload.traces.length > 0 && (
+            {entry.traces.length > 0 && (
               <div className="script-section-title">{t("console.output")}</div>
             )}
-            <LogsView logs={payload.logs} />
+            <LogsView logs={entry.logs} />
           </div>
         </>
       )}

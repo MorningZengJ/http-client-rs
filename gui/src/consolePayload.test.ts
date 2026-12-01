@@ -1,6 +1,12 @@
 import { describe, expect, it } from "vitest";
 import type { RunResult, ScriptTrace } from "./types";
-import { consoleRunsFromResults, hasConsoleOutput } from "./consolePayload";
+import {
+  appendConsoleEntry,
+  consoleRunsFromResults,
+  hasConsoleOutput,
+  MAX_CONSOLE_ENTRIES,
+  type ScriptConsoleEntry,
+} from "./consolePayload";
 
 /** Minimal RunResult stub: the builder only reads these fields. */
 function result(patch: {
@@ -97,5 +103,47 @@ describe("hasConsoleOutput", () => {
         ]),
       ),
     ).toBe(true);
+  });
+});
+
+/** Minimal console entry: appendConsoleEntry only needs the identity. */
+function entry(ranAt: number): ScriptConsoleEntry {
+  return {
+    title: `run-${ranAt}`,
+    ranAt,
+    logs: [],
+    traces: [],
+    error: null,
+    durationMs: null,
+  };
+}
+
+describe("appendConsoleEntry", () => {
+  it("appends entries in run order (newest last)", () => {
+    const first = entry(1);
+    const second = entry(2);
+    expect(appendConsoleEntry([first], second)).toEqual([first, second]);
+  });
+
+  it("does not mutate the input array", () => {
+    const current = [entry(1)];
+    const snapshot = [...current];
+    const next = appendConsoleEntry(current, entry(2));
+    expect(current).toEqual(snapshot);
+    expect(next).not.toBe(current);
+  });
+
+  it("trims the oldest entries once the cap is exceeded", () => {
+    const full = Array.from({ length: MAX_CONSOLE_ENTRIES }, (_, i) => entry(i));
+    const newest = entry(MAX_CONSOLE_ENTRIES);
+    const next = appendConsoleEntry(full, newest);
+    expect(next).toHaveLength(MAX_CONSOLE_ENTRIES);
+    expect(next[0]).toBe(full[1]);
+    expect(next[next.length - 1]).toBe(newest);
+  });
+
+  it("keeps the list unchanged in order when exactly at the cap", () => {
+    const full = Array.from({ length: MAX_CONSOLE_ENTRIES }, (_, i) => entry(i));
+    expect(appendConsoleEntry(full, entry(-1))).toHaveLength(MAX_CONSOLE_ENTRIES);
   });
 });

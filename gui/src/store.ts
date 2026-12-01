@@ -16,9 +16,10 @@ import { analyzeMerge, mergeTooLarge } from "./editor/merge";
 import { classifyExternalChange } from "./externalChange";
 import { sanitizeHistory, upsertHistory } from "./history";
 import {
+  appendConsoleEntry,
   consoleRunsFromResults,
   hasConsoleOutput,
-  type ConsoleRun,
+  type ScriptConsoleEntry,
 } from "./consolePayload";
 import { notify } from "./notifications";
 import { useLayout } from "./layout";
@@ -41,10 +42,7 @@ import type {
   HistoryEntry,
   RedoOutcome,
   RequestSummary,
-  RunErrorDto,
   RunResult,
-  ScriptLog,
-  ScriptTrace,
   SkinKind,
   UndoOutcome,
   WorkspaceNode,
@@ -144,22 +142,7 @@ export type SaveResult =
 /** Payload shown in the script console tool window: a standalone
  *  preview run, the buffered output of a failed `.http` run, or the
  *  per-request output of a successful one. */
-export interface ScriptConsoleState {
-  /** Source label — the interceptor file name (preview), the
-   *  `.http` file (failed or successful run). */
-  title: string;
-  /** Epoch ms of the run that produced this payload. */
-  ranAt: number;
-  logs: ScriptLog[];
-  traces: ScriptTrace[];
-  error: RunErrorDto | null;
-  /** Preview wall-clock duration; null for a failed `.http` run. */
-  durationMs: number | null;
-  /** Successful run batches only: one entry per request, in run
-   *  order. Absent for preview/failed payloads (which carry the flat
-   *  `logs`/`traces`/`error` fields instead). */
-  runs?: ConsoleRun[];
-}
+export type ScriptConsoleState = ScriptConsoleEntry;
 
 export interface AppState {
   /** Open tabs in MRU-agnostic creation order. */
@@ -182,11 +165,13 @@ export interface AppState {
    */
   pendingReveal: { path: string; line: number; column: number } | null;
   /**
-   * Latest script-console payload (preview run, failed-run buffer, or
-   * a successful run's per-request output); `null` until the first one
-   * lands. Revealed by `openScriptConsole`.
+   * Script-console entries, newest last — one per run (preview, failed
+   * or successful `.http` batch) that produced output. Entries persist
+   * for the app's lifetime and are only removed by the console's clear
+   * button (`clearScriptConsole`); a hidden window lights the stripe
+   * dot until `markScriptConsoleRead` fires.
    */
-  scriptConsole: ScriptConsoleState | null;
+  scriptConsole: ScriptConsoleEntry[];
   /**
    * A run landed console output while the console tool window was
    * hidden. Cleared by `markScriptConsoleRead` when the panel renders;
@@ -385,11 +370,13 @@ export interface AppState {
   setActiveEnv: (env: string | null, path?: string) => void;
   runSelected: () => Promise<void>;
   runAll: () => Promise<void>;
-  /** Show a payload in the script console tool window (revealing it). */
+  /** Append a payload to the script console (revealing the window). */
   openScriptConsole: (state: ScriptConsoleState) => void;
-  /** Update the script console payload without revealing the window;
-   *  marks it unread when hidden (stripe dot badge). */
+  /** Append a payload to the script console without revealing the
+   *  window; marks it unread when hidden (stripe dot badge). */
   setScriptConsole: (state: ScriptConsoleState) => void;
+  /** Drop every console entry (the console's clear button). */
+  clearScriptConsole: () => void;
   /** Clear the console unread flag once the panel is on screen. */
   markScriptConsoleRead: () => void;
   /** Run the active interceptor tab's script standalone. */
@@ -1038,19 +1025,23 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
-  /** Reveal the script console tool window with `state`. */
+  /** Append `state` to the console entries and reveal the window. */
   function openScriptConsole(state: ScriptConsoleState): void {
-    set({ scriptConsole: state, scriptConsoleUnread: false });
+    set({
+      scriptConsole: appendConsoleEntry(get().scriptConsole, state),
+      scriptConsoleUnread: false,
+    });
     const layout = useLayout.getState();
     if (!layout.visible.console) layout.toggleTool("console");
   }
 
-  /** Update the script console payload in place. Successful runs use
-   *  this (IDEA Run-window convention: the window keeps its visibility,
-   *  a hidden one grows a dot badge instead of popping open). */
+  /** Append `state` to the console entries without revealing the
+   *  window (IDEA Run-window convention: the window keeps its
+   *  visibility, a hidden one grows a dot badge instead of popping
+   *  open). */
   function setScriptConsole(state: ScriptConsoleState): void {
     set({
-      scriptConsole: state,
+      scriptConsole: appendConsoleEntry(get().scriptConsole, state),
       scriptConsoleUnread: !useLayout.getState().visible.console,
     });
   }
@@ -1776,7 +1767,7 @@ export const useStore = create<AppState>((set, get) => {
     treeSelectRequest: null,
     running: false,
     pendingReveal: null,
-    scriptConsole: null,
+    scriptConsole: [],
     scriptConsoleUnread: false,
     pendingFold: null,
     cursor: { line: 1, column: 1 },
@@ -2556,6 +2547,10 @@ export const useStore = create<AppState>((set, get) => {
 
     openScriptConsole,
     setScriptConsole,
+
+    clearScriptConsole() {
+      set({ scriptConsole: [], scriptConsoleUnread: false });
+    },
 
     markScriptConsoleRead() {
       if (!get().scriptConsoleUnread) return;

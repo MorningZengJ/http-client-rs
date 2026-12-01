@@ -7,7 +7,7 @@
  * Pure data — no React or store imports — so the store builds payloads
  * and the tests validate the shape in isolation.
  */
-import type { RunResult, ScriptLog, ScriptTrace } from "./types";
+import type { RunErrorDto, RunResult, ScriptLog, ScriptTrace } from "./types";
 
 /** One request's console output within a run batch. */
 export interface ConsoleRun {
@@ -18,6 +18,44 @@ export interface ConsoleRun {
   logs: ScriptLog[];
   /** Hook timeline rows; empty unless script-debug tracing was on. */
   traces: ScriptTrace[];
+}
+
+/** One run's payload in the script console tool window: a standalone
+ *  preview run, the buffered output of a failed `.http` run, or the
+ *  per-request output of a successful one. Entries accumulate for the
+ *  app's lifetime (append-only; cleared only by the user). */
+export interface ScriptConsoleEntry {
+  /** Source label — the interceptor file name (preview), the
+   *  `.http` file (failed or successful run). */
+  title: string;
+  /** Epoch ms of the run that produced this entry. */
+  ranAt: number;
+  logs: ScriptLog[];
+  traces: ScriptTrace[];
+  error: RunErrorDto | null;
+  /** Preview wall-clock duration; null for a failed `.http` run. */
+  durationMs: number | null;
+  /** Successful run batches only: one entry per request, in run
+   *  order. Absent for preview/failed payloads (which carry the flat
+   *  `logs`/`traces`/`error` fields instead). */
+  runs?: ConsoleRun[];
+}
+
+/** Console entries kept for the app's lifetime; once the list grows
+ *  past this cap the oldest entries are dropped (guards long sessions
+ *  from unbounded growth). */
+export const MAX_CONSOLE_ENTRIES = 500;
+
+/** Append one run's payload (newest last), trimming past the cap.
+ *  Pure: returns a fresh array, never mutates the input. */
+export function appendConsoleEntry(
+  entries: ScriptConsoleEntry[],
+  entry: ScriptConsoleEntry,
+): ScriptConsoleEntry[] {
+  const next = [...entries, entry];
+  return next.length > MAX_CONSOLE_ENTRIES
+    ? next.slice(next.length - MAX_CONSOLE_ENTRIES)
+    : next;
 }
 
 /** Build one `ConsoleRun` per result, in run order. */
