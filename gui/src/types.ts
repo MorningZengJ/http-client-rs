@@ -327,6 +327,47 @@ export interface ResponseOutputSettings {
   rules: OutputRule[];
 }
 
+/**
+ * Configurable `.http` editor colors (serde snake_case, hex strings
+ * `#RRGGBB` or `#RRGGBBAA`). Defaults mirror the built-in `httpc-dark`
+ * theme; the Settings page edits a draft copy of this tree.
+ */
+export interface EditorColorScheme {
+  // Syntax tokens
+  separator: string;
+  comment: string;
+  keyword: string;
+  variable: string;
+  annotation: string;
+  attribute_name: string;
+  attribute_value: string;
+  string: string;
+  number: string;
+  keyword_constant: string;
+  // Editor chrome
+  editor_background: string;
+  editor_foreground: string;
+  editor_line_highlight_background: string;
+  editor_line_number_foreground: string;
+  editor_line_number_active_foreground: string;
+  editor_cursor_foreground: string;
+  editor_selection_background: string;
+  editor_inactive_selection_background: string;
+  editor_indent_guide_background: string;
+  editor_indent_guide_active_background: string;
+  editor_widget_background: string;
+  editor_widget_border: string;
+  editor_suggest_widget_background: string;
+  editor_suggest_widget_border: string;
+  editor_suggest_widget_selected_background: string;
+  input_background: string;
+  input_border: string;
+  focus_border: string;
+  scrollbar_slider_background: string;
+  scrollbar_slider_hover_background: string;
+  scrollbar_slider_active_background: string;
+}
+
 /** The whole `settings.toml` tree (field names are serde snake_case). */
 export interface AppSettings {
   request_timeout_secs: number;
@@ -356,6 +397,8 @@ export interface AppSettings {
   language: UiLanguage;
   proxy: ProxySettings;
   response_output: ResponseOutputSettings;
+  /** User-editable `.http` editor color scheme. */
+  editor_colors: EditorColorScheme;
 }
 
 /** Result of `test_connection` (serde camelCase on the Rust side). */

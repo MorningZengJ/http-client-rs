@@ -141,6 +141,86 @@ pub struct ResponseOutputSettings {
     pub rules: Vec<OutputRule>,
 }
 
+/// Configurable `.http` editor colors (one hex string per theme slot).
+///
+/// Every field is `#[serde(default)]`, so a partial or hand-edited
+/// `[editor_colors]` table heals to the built-in `httpc-dark` palette.
+#[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
+#[serde(default)]
+pub struct EditorColorScheme {
+    // Syntax tokens
+    pub separator: String,
+    pub comment: String,
+    pub keyword: String,
+    pub variable: String,
+    pub annotation: String,
+    pub attribute_name: String,
+    pub attribute_value: String,
+    pub string: String,
+    pub number: String,
+    pub keyword_constant: String,
+    // Editor chrome
+    pub editor_background: String,
+    pub editor_foreground: String,
+    pub editor_line_highlight_background: String,
+    pub editor_line_number_foreground: String,
+    pub editor_line_number_active_foreground: String,
+    pub editor_cursor_foreground: String,
+    pub editor_selection_background: String,
+    pub editor_inactive_selection_background: String,
+    pub editor_indent_guide_background: String,
+    pub editor_indent_guide_active_background: String,
+    pub editor_widget_background: String,
+    pub editor_widget_border: String,
+    pub editor_suggest_widget_background: String,
+    pub editor_suggest_widget_border: String,
+    pub editor_suggest_widget_selected_background: String,
+    pub input_background: String,
+    pub input_border: String,
+    pub focus_border: String,
+    pub scrollbar_slider_background: String,
+    pub scrollbar_slider_hover_background: String,
+    pub scrollbar_slider_active_background: String,
+}
+
+impl Default for EditorColorScheme {
+    fn default() -> Self {
+        Self {
+            separator: "#F2A93B".to_string(),
+            comment: "#5F6675".to_string(),
+            keyword: "#6BA3F7".to_string(),
+            variable: "#F2A93B".to_string(),
+            annotation: "#A78BFA".to_string(),
+            attribute_name: "#8B93A3".to_string(),
+            attribute_value: "#E7E9EE".to_string(),
+            string: "#5BD69A".to_string(),
+            number: "#FF9F43".to_string(),
+            keyword_constant: "#FF9F43".to_string(),
+            editor_background: "#0E1116".to_string(),
+            editor_foreground: "#E7E9EE".to_string(),
+            editor_line_highlight_background: "#161B24".to_string(),
+            editor_line_number_foreground: "#3A4254".to_string(),
+            editor_line_number_active_foreground: "#8B93A3".to_string(),
+            editor_cursor_foreground: "#F2A93B".to_string(),
+            editor_selection_background: "#2A3548".to_string(),
+            editor_inactive_selection_background: "#1E2633".to_string(),
+            editor_indent_guide_background: "#1E242F".to_string(),
+            editor_indent_guide_active_background: "#2A3140".to_string(),
+            editor_widget_background: "#1A1F29".to_string(),
+            editor_widget_border: "#262C38".to_string(),
+            editor_suggest_widget_background: "#1A1F29".to_string(),
+            editor_suggest_widget_border: "#262C38".to_string(),
+            editor_suggest_widget_selected_background: "#2A3140".to_string(),
+            input_background: "#13171E".to_string(),
+            input_border: "#262C38".to_string(),
+            focus_border: "#F2A93B".to_string(),
+            scrollbar_slider_background: "#2A314066".to_string(),
+            scrollbar_slider_hover_background: "#3A4254AA".to_string(),
+            scrollbar_slider_active_background: "#3A4254DD".to_string(),
+        }
+    }
+}
+
 /// The whole settings tree (one `settings.toml`).
 #[derive(Serialize, Deserialize, Debug, Clone, PartialEq, Eq)]
 #[serde(default)]
@@ -198,6 +278,8 @@ pub struct AppSettings {
     pub proxy: ProxySettings,
     /// Auto-saved response bodies and the `<>` references they back.
     pub response_output: ResponseOutputSettings,
+    /// Configurable `.http` editor colors.
+    pub editor_colors: EditorColorScheme,
 }
 
 impl Default for AppSettings {
@@ -235,6 +317,7 @@ impl Default for AppSettings {
             language: "auto".to_string(),
             proxy: ProxySettings::default(),
             response_output: ResponseOutputSettings::default(),
+            editor_colors: EditorColorScheme::default(),
         }
     }
 }
@@ -406,6 +489,10 @@ mod tests {
                     path: "D:/http-out/aa".into(),
                 }],
             },
+            editor_colors: EditorColorScheme {
+                variable: "#123456".into(),
+                ..EditorColorScheme::default()
+            },
             ..AppSettings::default()
         };
         store.save(settings.clone()).unwrap();
@@ -445,6 +532,11 @@ mod tests {
         );
         assert!(healed.response_output.dir.is_empty());
         assert!(healed.response_output.rules.is_empty());
+        assert_eq!(
+            healed.editor_colors,
+            EditorColorScheme::default(),
+            "missing editor colors heal to the built-in palette"
+        );
 
         // An unknown language value is a plain String, so it must not
         // make the whole settings tree fail to deserialize/reset.
@@ -493,6 +585,27 @@ mod tests {
         let text = toml::to_string_pretty(&settings).unwrap();
         let reparsed: AppSettings = toml::from_str(&text).unwrap();
         assert_eq!(reparsed, settings, "rules survive a TOML roundtrip");
+    }
+
+    #[test]
+    fn editor_colors_heal_partial_tables_and_roundtrip() {
+        let defaults = EditorColorScheme::default();
+        assert_eq!(defaults.attribute_value, "#E7E9EE");
+        assert_eq!(defaults.variable, "#F2A93B");
+        assert_eq!(defaults.editor_background, "#0E1116");
+        assert_eq!(defaults.scrollbar_slider_background, "#2A314066");
+
+        let settings: AppSettings = toml::from_str(
+            "[editor_colors]\nvariable = \"#123456\"\nfuture_slot = \"#FFFFFF\"\n",
+        )
+        .expect("a partial editor-color table loads and ignores unknown keys");
+        assert_eq!(settings.editor_colors.variable, "#123456");
+        assert_eq!(settings.editor_colors.attribute_value, "#E7E9EE");
+        assert_eq!(settings.editor_colors.editor_background, "#0E1116");
+
+        let text = toml::to_string_pretty(&settings).unwrap();
+        let reparsed: AppSettings = toml::from_str(&text).unwrap();
+        assert_eq!(reparsed, settings, "editor colors survive a TOML roundtrip");
     }
 
     #[test]

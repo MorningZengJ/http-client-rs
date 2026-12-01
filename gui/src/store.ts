@@ -5,6 +5,7 @@ import { api } from "./api";
 import { bumpDebug } from "./debug";
 import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
 import { monaco } from "./editor/setup";
+import { applyHttpTheme } from "./editor/httpThemeRuntime";
 import {
   isEnvPath,
   kindForPath,
@@ -1877,6 +1878,8 @@ export const useStore = create<AppState>((set, get) => {
       try {
         const settings = await api.getSettings();
         set({ settings });
+        // Apply persisted editor colors before any editor mounts.
+        applyHttpTheme(settings.editor_colors);
         // settings.toml is the source of truth over localStorage.
         applySkin(settings.skin);
         const osLocale =

@@ -1,6 +1,7 @@
 import type { ReactNode } from "react";
 import {
   Button,
+  ColorInput,
   NumberInput,
   Select,
   Switch,
@@ -164,6 +165,33 @@ export function SettingsTextInput({
       disabled={disabled}
       {...stField}
       onChange={(event) => onChange(event.currentTarget.value)}
+    />
+  );
+}
+
+/**
+ * Hex color swatch + picker for editor color settings. The picker emits
+ * 6-digit hex; alpha-bearing colors use `SettingsTextInput` instead.
+ */
+export function SettingsColorInput({
+  label,
+  value,
+  onChange,
+  width = 170,
+}: {
+  label?: string;
+  value: string;
+  onChange: (value: string) => void;
+  width?: number | string;
+}) {
+  return (
+    <ColorInput
+      aria-label={label}
+      value={value}
+      format="hex"
+      w={width}
+      {...stField}
+      onChange={(next) => onChange(next)}
     />
   );
 }

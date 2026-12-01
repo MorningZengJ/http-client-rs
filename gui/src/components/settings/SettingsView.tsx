@@ -9,6 +9,8 @@ import {
   rememberSystemLocale,
 } from "../../i18n";
 import { useStore } from "../../store";
+import { applyHttpTheme } from "../../editor/httpThemeRuntime";
+import { resolveEditorColors } from "../../editor/httpTheme";
 import { useUpdates } from "../../updates";
 import type {
   AppSettings,
@@ -162,6 +164,8 @@ export function SettingsView() {
           }))
           .filter((rule) => rule.dir !== "" && rule.path !== ""),
       },
+      // Invalid hand-typed colors heal to the built-in palette on save.
+      editor_colors: resolveEditorColors(draft.editor_colors),
     };
     const ignoreListChanged =
       saved !== null &&
@@ -171,6 +175,7 @@ export function SettingsView() {
     try {
       await api.saveSettings(next);
       useStore.getState().setSettings(next);
+      applyHttpTheme(next.editor_colors);
       const osLocale =
         next.language === "auto"
           ? (getCachedSystemLocale() ??

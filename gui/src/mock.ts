@@ -6,6 +6,7 @@
  */
 import type { AppState } from "./store";
 import { makeHistoryId } from "./history";
+import { DEFAULT_EDITOR_COLORS } from "./editor/httpTheme";
 import { useNotifications, type NotificationEntry } from "./notifications";
 import type { AppSettings, HistoryEntry, RunResult } from "./types";
 
@@ -47,6 +48,7 @@ const mockSettings: AppSettings = {
     last_test_url: "https://example.com",
   },
   response_output: { enabled: false, dir: "", rules: [] },
+  editor_colors: { ...DEFAULT_EDITOR_COLORS },
 };
 
 export function isMockRequested(): boolean {
