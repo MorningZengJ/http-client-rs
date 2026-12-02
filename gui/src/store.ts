@@ -1148,6 +1148,7 @@ export const useStore = create<AppState>((set, get) => {
         requestIndex: context ? index : null,
         environment: context?.activeEnv ?? null,
         syntheticResponse: true,
+        roots: [...get().workspaceRoots],
       });
       openScriptConsole({
         title: fresh.fileName,

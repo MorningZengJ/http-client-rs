@@ -43,6 +43,11 @@ pub struct ScriptPreviewOptions {
     pub exec: ExecOptions,
     /// Disk cache root for interceptor online modules / TS output.
     pub script_cache_dir: Option<PathBuf>,
+    /// Request-controlled file access for nested `runRequest` targets.
+    /// `None` keeps the core/CLI behavior (unrestricted); the GUI passes
+    /// the same workspace policy as a normal run so a preview cannot
+    /// read files a run would refuse.
+    pub file_access: Option<crate::FileAccessPolicy>,
 }
 
 /// Everything a standalone script run produced — the console pane's
@@ -105,6 +110,9 @@ pub async fn run_script_preview(
         interceptors: InterceptorMode::Enabled,
         script_cache_dir: options.script_cache_dir.clone(),
         trace_scripts: true,
+        // Preview hooks may call `runRequest`; those nested parses must
+        // obey the caller's file-access policy, not the core default.
+        file_access: options.file_access.clone(),
         ..RunOptions::default()
     };
 

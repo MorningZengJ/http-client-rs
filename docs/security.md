@@ -14,10 +14,14 @@ allow only the bundled application:
 default-src 'self'; base-uri 'self'; object-src 'none'; form-action 'none';
 script-src 'self' 'wasm-unsafe-eval'; style-src 'self' 'unsafe-inline';
 img-src 'self' data: blob:; font-src 'self' data:;
-connect-src ipc: http://ipc.localhost; worker-src 'self' blob:
+connect-src 'self' ipc: http://ipc.localhost; worker-src 'self' blob:
 ```
 
 - No remote scripts, frames, objects, or form submissions.
+- `connect-src 'self'` is required because `web-tree-sitter` fetches its
+  bundled `tree-sitter.wasm` with `fetch()`; without it the cURL importer
+  fails in production builds. `'self'` permits same-origin asset reads
+  only — external origins stay blocked.
 - `'wasm-unsafe-eval'` is required by the cURL importer
   (`curlconverter` → `web-tree-sitter`) to compile its bundled
   `tree-sitter-bash.wasm`. It permits WebAssembly compilation only, not
@@ -59,7 +63,9 @@ to the system browser.
 with `httpc_core::paths::is_within_any` before touching the filesystem.
 A denied target fails the request with `refusing to read/write … outside
 the workspace`. In-script `runRequest()` targets go through the same
-parser policy. Body files are capped at 16 MiB.
+parser policy, including the standalone "Run script" preview (the GUI
+passes its workspace roots to `run_script`). Body files are capped at
+16 MiB.
 
 The CLI keeps `file_access: None` (unrestricted), preserving its
 existing local-tool behavior.

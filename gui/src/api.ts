@@ -110,6 +110,9 @@ export const api = {
     requestIndex?: number | null;
     environment?: string | null;
     syntheticResponse: boolean;
+    /** Mounted workspace roots; `runRequest` in the preview stays
+     *  inside them, same as a normal run. */
+    roots: string[];
   }): Promise<ScriptPreviewReport> {
     return invoke<ScriptPreviewReport>("run_script", {
       request: {
@@ -119,6 +122,7 @@ export const api = {
         request_index: options.requestIndex ?? null,
         environment: options.environment ?? null,
         synthetic_response: options.syntheticResponse,
+        roots: options.roots,
       },
     });
   },

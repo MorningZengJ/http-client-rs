@@ -1800,3 +1800,44 @@ async fn preview_runs_on_response_with_synthetic_200() {
 
     let _ = std::fs::remove_dir_all(&dir);
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn preview_run_request_obeys_file_access_policy() {
+    // A preview is still request-controlled content: nested
+    // `runRequest` targets must be parsed under the caller's policy,
+    // not the unrestricted core default.
+    let dir = temp_dir("preview-policy");
+    let allowed = dir.join("workspace");
+    std::fs::create_dir_all(&allowed).unwrap();
+    write(&dir, "outside.txt", "secret");
+    write(
+        &allowed,
+        "nested.http",
+        "### read\nGET https://example.com/\n\n< ../outside.txt\n",
+    );
+    let script = write(
+        &allowed,
+        "preview.interceptor.js",
+        "export async function onRequest(request) {\n    await runRequest(\"nested.http\", \"read\");\n}\n",
+    );
+    let report = crate::intercept::run_script_preview(
+        &script,
+        &crate::intercept::ScriptPreviewOptions {
+            file_access: Some(crate::FileAccessPolicy {
+                read_roots: vec![allowed.clone()],
+                write_roots: vec![allowed.clone()],
+            }),
+            ..Default::default()
+        },
+    )
+    .await;
+    let error = report.error.expect("the outside reference must fail");
+    assert_eq!(error.kind, "interceptor");
+    assert!(
+        error.message.contains("outside the workspace"),
+        "{}",
+        error.message
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}

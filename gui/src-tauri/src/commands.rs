@@ -427,6 +427,10 @@ pub struct ScriptRunRequest {
     /// Run `onResponse` with a synthetic 200 JSON response after
     /// `onRequest`.
     pub synthetic_response: bool,
+    /// Mounted workspace roots; `runRequest` targets reached from the
+    /// preview obey the same file-access policy as a normal run.
+    #[serde(default)]
+    pub roots: Vec<String>,
 }
 
 /// Run one interceptor script standalone — load, `order()`,
@@ -439,6 +443,16 @@ pub async fn run_script(
     settings: tauri::State<'_, SettingsStore>,
     app: tauri::AppHandle,
 ) -> Result<httpc_core::intercept::ScriptPreviewReport, String> {
+    // Nested `runRequest` targets resolve like a normal run: the
+    // workspace roots plus the context file's own directory. Without
+    // this the preview would read files a run refuses.
+    let roots = output_paths::parse_roots(&request.roots);
+    let context_path = request
+        .http_path
+        .as_deref()
+        .map(PathBuf::from)
+        .unwrap_or_else(|| PathBuf::from(&request.script_path));
+    let file_access = file_access_for(&context_path, &roots);
     let options = {
         let snapshot = settings.get_ref();
         httpc_core::intercept::ScriptPreviewOptions {
@@ -449,6 +463,7 @@ pub async fn run_script(
             synthetic_response: request.synthetic_response,
             exec: snapshot.exec_options(),
             script_cache_dir: Some(script_cache_dir(&app)?),
+            file_access: Some(file_access),
         }
     };
     Ok(
