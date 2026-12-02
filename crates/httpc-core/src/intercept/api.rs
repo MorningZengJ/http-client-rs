@@ -12,6 +12,8 @@
 
 use std::path::Path;
 
+use indexmap::IndexMap;
+use indexmap::map::Entry;
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{Method, Url};
 use serde_json::{Map, Value};
@@ -66,30 +68,32 @@ const BODY_HINT: &str =
 /// way in — header values cannot contain raw newlines, so the round
 /// trip is lossless). The first-seen spelling of a name is kept.
 /// Also re-used for the headers exposed by the in-script `fetch()`.
+///
+/// One lowercase index makes the merge O(n) instead of scanning the
+/// growing map for every header.
 pub(crate) fn headers_to_map(headers: &[(String, String)]) -> Map<String, Value> {
-    let mut map = Map::new();
+    let mut merged: IndexMap<String, (String, String)> = IndexMap::new();
     for (name, value) in headers {
-        let existing = map
-            .keys()
-            .find(|key| key.eq_ignore_ascii_case(name))
-            .cloned();
-        match existing {
-            Some(key) => {
-                let separator = if name.eq_ignore_ascii_case("set-cookie") {
-                    "\n"
-                } else {
-                    ", "
-                };
-                let entry = map.get_mut(&key).expect("key just found");
-                let current = entry.as_str().unwrap_or("");
-                *entry = Value::String(format!("{current}{separator}{value}"));
+        let separator = if name.eq_ignore_ascii_case("set-cookie") {
+            "\n"
+        } else {
+            ", "
+        };
+        match merged.entry(name.to_ascii_lowercase()) {
+            Entry::Occupied(mut entry) => {
+                let (_, current) = entry.get_mut();
+                current.push_str(separator);
+                current.push_str(value);
             }
-            None => {
-                map.insert(name.clone(), Value::String(value.clone()));
+            Entry::Vacant(entry) => {
+                entry.insert((name.clone(), value.clone()));
             }
         }
     }
-    map
+    merged
+        .into_iter()
+        .map(|(_, (name, value))| (name, Value::String(value)))
+        .collect()
 }
 
 /// Validate a script-provided headers object into header pairs. Bare
@@ -157,13 +161,16 @@ pub(crate) fn request_to_value(request: &HttpRequest) -> Value {
 }
 
 /// Apply a hook's (possibly mutated) object onto the original
-/// request. Only fields present in `value` **and** differing from the
-/// original are replaced; unchanged fields keep the original Rust
-/// value (so untouched duplicate headers stay unjoined, untouched
-/// binary-safe data is never round-tripped).
+/// request. `baseline` is the object the hook received (built once by
+/// [`request_to_value`]); only fields that differ from it are
+/// replaced, so unchanged fields keep the original Rust value
+/// (untouched duplicate headers stay unjoined, untouched binary-safe
+/// data is never round-tripped). An unchanged object returns the
+/// original request without rebuilding it.
 pub(crate) fn request_from_value(
     value: &Value,
     original: &HttpRequest,
+    baseline: &Value,
     file: &Path,
     phase: &str,
 ) -> Result<HttpRequest> {
@@ -177,10 +184,12 @@ pub(crate) fn request_from_value(
             ),
         ));
     };
-    let orig = request_to_value(original);
+    if value == baseline {
+        return Ok(original.clone());
+    }
     let mut result = original.clone();
     for (key, val) in obj {
-        if orig.get(key) == Some(val) {
+        if baseline.get(key) == Some(val) {
             continue;
         }
         match key.as_str() {
@@ -333,14 +342,16 @@ pub(crate) fn response_to_value(response: &ExecResponse) -> Value {
 }
 
 /// Apply a hook's (possibly mutated) object onto the original
-/// response. `elapsedMs` is read-only — the script's value is never
-/// taken. The body keeps the original raw bytes whenever the hook
-/// did not actually change the text; a changed body re-encodes from
-/// the (lossy) string, which is the documented limitation for
-/// non-UTF-8 payloads the script rewrites.
+/// response. `baseline` is the object the hook received (built once
+/// by [`response_to_value`]). `elapsedMs` is read-only — the script's
+/// value is never taken. The body keeps the original raw bytes
+/// whenever the hook did not actually change the text; a changed body
+/// re-encodes from the (lossy) string, which is the documented
+/// limitation for non-UTF-8 payloads the script rewrites.
 pub(crate) fn response_from_value(
     value: &Value,
     original: &ExecResponse,
+    baseline: &Value,
     file: &Path,
     phase: &str,
 ) -> Result<ExecResponse> {
@@ -354,10 +365,12 @@ pub(crate) fn response_from_value(
             ),
         ));
     };
-    let orig = response_to_value(original);
+    if value == baseline {
+        return Ok(original.clone());
+    }
     let mut result = original.clone();
     for (key, val) in obj {
-        if orig.get(key) == Some(val) {
+        if baseline.get(key) == Some(val) {
             continue;
         }
         match key.as_str() {
@@ -421,8 +434,9 @@ pub(crate) fn response_from_value(
                         ),
                     )
                 })?;
-                let original_text = String::from_utf8_lossy(&original.body);
-                result.body = if text == original_text.as_ref() {
+                let unchanged =
+                    baseline.get("body").and_then(Value::as_str) == Some(text);
+                result.body = if unchanged {
                     // Untouched (or rewritten identically): keep the
                     // exact original bytes, even for binary payloads.
                     original.body.clone()
@@ -489,8 +503,14 @@ mod tests {
             "set-cookie joins with newline"
         );
 
-        let back = request_from_value(&value, &request, Path::new("a.interceptor.js"), "onRequest")
-            .expect("round trip");
+        let back = request_from_value(
+            &value,
+            &request,
+            &value,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .expect("round trip");
         assert_eq!(back.headers, request.headers, "set-cookie splits back to pairs");
     }
 
@@ -498,8 +518,14 @@ mod tests {
     fn unchanged_value_keeps_original_fields() {
         let request = request();
         let value = request_to_value(&request);
-        let back = request_from_value(&value, &request, Path::new("a.interceptor.js"), "onRequest")
-            .unwrap();
+        let back = request_from_value(
+            &value,
+            &request,
+            &value,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .unwrap();
         assert_eq!(back.headers, request.headers, "duplicate headers stay unjoined");
         assert_eq!(back.method, "GET");
     }
@@ -507,11 +533,18 @@ mod tests {
     #[test]
     fn changed_fields_replace_and_bad_types_block() {
         let request = request();
-        let mut value = request_to_value(&request);
+        let baseline = request_to_value(&request);
+        let mut value = baseline.clone();
         value["method"] = json_str("POST");
         value["headers"]["Authorization"] = json_str("Bearer t");
-        let back = request_from_value(&value, &request, Path::new("a.interceptor.js"), "onRequest")
-            .unwrap();
+        let back = request_from_value(
+            &value,
+            &request,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .unwrap();
         assert_eq!(back.method, "POST");
         assert!(
             back.headers
@@ -542,19 +575,31 @@ mod tests {
             "set-cookie pairs survive the round trip"
         );
 
-        let mut bad = request_to_value(&request);
+        let baseline = request_to_value(&request);
+        let mut bad = baseline.clone();
         bad["method"] = Value::from(42);
-        let err =
-            request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
-                .expect_err("method: 42 must block");
+        let err = request_from_value(
+            &bad,
+            &request,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .expect_err("method: 42 must block");
         assert!(err.to_string().contains("onRequest"), "phase in message: {err}");
         assert!(err.to_string().contains("(got number)"), "actual kind: {err}");
 
-        let mut bad_url = request_to_value(&request);
+        let baseline = request_to_value(&request);
+        let mut bad_url = baseline.clone();
         bad_url["url"] = json_str("not a url");
-        let err =
-            request_from_value(&bad_url, &request, Path::new("a.interceptor.js"), "onRequest")
-                .expect_err("invalid url must block");
+        let err = request_from_value(
+            &bad_url,
+            &request,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .expect_err("invalid url must block");
         assert!(err.to_string().contains("invalid url"), "{err}");
     }
 
@@ -568,36 +613,57 @@ mod tests {
         // Hook only touches status: original bytes must survive.
         let mut touched = value.clone();
         touched["status"] = Value::from(404);
-        let back =
-            response_from_value(&touched, &response, Path::new("a.interceptor.js"), "onResponse")
-                .unwrap();
+        let back = response_from_value(
+            &touched,
+            &response,
+            &value,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .unwrap();
         assert_eq!(back.status, 404);
         assert_eq!(back.body, response.body, "untouched body keeps raw bytes");
 
         // Hook rewrites the body: re-encoded from the string.
-        let mut rewritten = value;
+        let mut rewritten = value.clone();
         rewritten["body"] = json_str("[]");
-        let back =
-            response_from_value(&rewritten, &response, Path::new("a.interceptor.js"), "onResponse")
-                .unwrap();
+        let back = response_from_value(
+            &rewritten,
+            &response,
+            &value,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .unwrap();
         assert_eq!(back.body, b"[]".to_vec());
     }
 
     #[test]
     fn elapsed_ms_is_read_only_and_status_validated() {
         let response = response_with(b"ok".to_vec());
-        let mut value = response_to_value(&response);
+        let baseline = response_to_value(&response);
+        let mut value = baseline.clone();
         value["elapsedMs"] = Value::from(999_999);
-        let back =
-            response_from_value(&value, &response, Path::new("a.interceptor.js"), "onResponse")
-                .unwrap();
+        let back = response_from_value(
+            &value,
+            &response,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .unwrap();
         assert_eq!(back.elapsed, response.elapsed, "script cannot forge timing");
 
-        let mut bad = response_to_value(&response);
+        let mut bad = baseline.clone();
         bad["status"] = json_str("200");
-        let err =
-            response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
-                .expect_err("status must be an integer");
+        let err = response_from_value(
+            &bad,
+            &response,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .expect_err("status must be an integer");
         assert!(err.to_string().contains("must be an integer (got string)"), "actual kind: {err}");
     }
 
@@ -719,10 +785,18 @@ mod tests {
         // Request side: every type error names the field, the expected
         // type, and the kind of the value the hook actually provided.
         let request = request();
-        let mut bad = request_to_value(&request);
+        let baseline = request_to_value(&request);
+
+        let mut bad = baseline.clone();
         bad["name"] = Value::Bool(true);
-        let err = request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
-            .expect_err("name: boolean blocks");
+        let err = request_from_value(
+            &bad,
+            &request,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .expect_err("name: boolean blocks");
         let text = err.to_string();
         assert!(text.contains("onRequest"), "{text}");
         assert!(
@@ -731,10 +805,16 @@ mod tests {
         );
 
         // Body errors carry the raw-text hint, never the value itself.
-        let mut bad = request_to_value(&request);
+        let mut bad = baseline.clone();
         bad["body"] = Value::Number(42.into());
-        let err = request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
-            .expect_err("body: number blocks");
+        let err = request_from_value(
+            &bad,
+            &request,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .expect_err("body: number blocks");
         let text = err.to_string();
         assert!(
             text.contains("`body` must be a string or null (got number)"),
@@ -743,10 +823,16 @@ mod tests {
         assert!(text.contains("JSON.stringify"), "hint present: {text}");
 
         // Header values report the offending kind.
-        let mut bad = request_to_value(&request);
+        let mut bad = baseline.clone();
         bad["headers"]["X-Tag"] = Value::Number(7.into());
-        let err = request_from_value(&bad, &request, Path::new("a.interceptor.js"), "onRequest")
-            .expect_err("header: number blocks");
+        let err = request_from_value(
+            &bad,
+            &request,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onRequest",
+        )
+        .expect_err("header: number blocks");
         assert!(
             err.to_string()
                 .contains("header \"X-Tag\" must be a string (got number)"),
@@ -756,38 +842,64 @@ mod tests {
         // Response side: status distinguishes "wrong kind" from a
         // number that is not a valid status.
         let response = response_with(b"{\"old\":1}".to_vec());
-        let mut bad = response_to_value(&response);
+        let baseline = response_to_value(&response);
+
+        let mut bad = baseline.clone();
         bad["status"] = Value::Number((-1).into());
-        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
-            .expect_err("status: -1 blocks");
+        let err = response_from_value(
+            &bad,
+            &response,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .expect_err("status: -1 blocks");
         let text = err.to_string();
         assert!(text.contains("between 0 and 65535"), "{text}");
         assert!(text.contains("(got number -1)"), "{text}");
 
-        let mut bad = response_to_value(&response);
+        let mut bad = baseline.clone();
         bad["status"] = json_str("200");
-        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
-            .expect_err("status: string blocks");
+        let err = response_from_value(
+            &bad,
+            &response,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .expect_err("status: string blocks");
         assert!(
             err.to_string()
                 .contains("`status` must be an integer (got string)"),
             "{err}"
         );
 
-        let mut bad = response_to_value(&response);
+        let mut bad = baseline.clone();
         bad["reason"] = Value::Null;
-        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
-            .expect_err("reason: null blocks");
+        let err = response_from_value(
+            &bad,
+            &response,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .expect_err("reason: null blocks");
         assert!(
             err.to_string()
                 .contains("`reason` must be a string (got null)"),
             "{err}"
         );
 
-        let mut bad = response_to_value(&response);
+        let mut bad = baseline.clone();
         bad["body"] = serde_json::json!({ "token": "ABC" });
-        let err = response_from_value(&bad, &response, Path::new("a.interceptor.js"), "onResponse")
-            .expect_err("body: object blocks");
+        let err = response_from_value(
+            &bad,
+            &response,
+            &baseline,
+            Path::new("a.interceptor.js"),
+            "onResponse",
+        )
+        .expect_err("body: object blocks");
         let text = err.to_string();
         assert!(
             text.contains("`body` must be a string (got object)"),

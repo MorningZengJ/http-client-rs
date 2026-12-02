@@ -93,13 +93,19 @@ impl DiskCache {
     }
 
     pub fn get_stripped(&self, source: &str) -> Option<String> {
-        self.read(&self.ts_dir(), &cache_key(source))
+        self.read(&self.ts_dir(), &stripped_cache_key(source))
     }
 
     pub fn put_stripped(&self, source: &str, stripped: &str) {
-        self.write(&self.ts_dir(), &cache_key(source), stripped);
+        self.write(&self.ts_dir(), &stripped_cache_key(source), stripped);
     }
 }
+
+/// Cache salt for stripped TypeScript: bump when the stripper version
+/// or the options below change, so an upgrade never serves output
+/// produced by a different compiler. `CARGO_PKG_VERSION` adds the
+/// application release on top.
+const STRIP_CACHE_VERSION: &str = "swc_next_type_strip-0.8/options-1";
 
 /// Content-addressing key. `DefaultHasher` is deterministic within a
 /// Rust release and intentionally *not* stable across releases — a
@@ -107,12 +113,24 @@ impl DiskCache {
 /// re-download), never serve wrong content for a colliding key in
 /// practice (plus the length suffix disambiguates short inputs).
 fn cache_key(data: &str) -> String {
+    cache_key_parts(&[data])
+}
+
+fn stripped_cache_key(source: &str) -> String {
+    cache_key_parts(&[env!("CARGO_PKG_VERSION"), STRIP_CACHE_VERSION, source])
+}
+
+fn cache_key_parts(parts: &[&str]) -> String {
     use std::collections::hash_map::DefaultHasher;
     use std::hash::{Hash, Hasher};
 
     let mut hasher = DefaultHasher::new();
-    data.hash(&mut hasher);
-    format!("{:016x}-{}", hasher.finish(), data.len())
+    let mut len = 0usize;
+    for part in parts {
+        part.hash(&mut hasher);
+        len += part.len();
+    }
+    format!("{:016x}-{}", hasher.finish(), len)
 }
 
 /// Public entry point for the GUI "clear cache" button: wipes the
@@ -586,6 +604,27 @@ mod tests {
         let loader = InterceptorLoader::new(fetcher, Some(cache));
         let stripped = loader.load_local(&path).expect("strips");
         assert!(!stripped.contains(": number"), "types erased: {stripped}");
+
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn stripped_cache_key_includes_the_strip_version_salt() {
+        let source = "const x: number = 1;";
+        assert_ne!(
+            stripped_cache_key(source),
+            cache_key(source),
+            "stripped output must not collide with a raw-content key"
+        );
+
+        // A pre-salt entry (content-only key) is ignored after upgrade.
+        let root = temp_dir("stripsalt");
+        std::fs::create_dir_all(root.join("ts")).unwrap();
+        std::fs::write(root.join("ts").join(cache_key(source)), "// old").unwrap();
+        let cache = DiskCache::new(root.clone());
+        assert_eq!(cache.get_stripped(source), None);
+        cache.put_stripped(source, "const x = 1;");
+        assert_eq!(cache.get_stripped(source).as_deref(), Some("const x = 1;"));
 
         let _ = std::fs::remove_dir_all(&root);
     }

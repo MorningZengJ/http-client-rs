@@ -12,3 +12,4 @@ httpc 0.2.0
 - 英文与简体中文界面，支持系统语言检测与语言设置，README 双语
 - 错误与警告横幅队列、可展开的通知面板、文件监听实时刷新，以及外部改动冲突合并
 - 通过 GitHub Releases 自动更新：自动检查、后台下载、更新横幅与状态栏入口，发布说明按 Markdown 渲染并随界面语言本地化
+- 单次运行内共享 Cookie（IDEA 语义）：同一轮请求共享 Cookie，`@no-cookie-jar` 让该请求既不读取也不写入 Cookie，`@no-auto-encoding` 按原文发送表单体

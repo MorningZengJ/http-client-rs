@@ -16,8 +16,10 @@
 //! Header values support `{{variables}}` (incl. dynamic ones), resolved
 //! per request against the live variable map.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
+use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize as DeserializeDerive;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
@@ -58,6 +60,19 @@ struct Layer {
     /// Replace the request's same-named headers instead of filling gaps.
     force_override: bool,
     headers: Vec<(String, String)>,
+}
+
+/// The winning header for one lowercase name, plus the source file
+/// used to attribute substitution/validation errors.
+struct Winner<'a> {
+    /// Raw spelling from the highest-priority layer that supplied it.
+    name: String,
+    /// Raw value template from that layer.
+    value: String,
+    /// Replace same-named request headers instead of filling gaps.
+    force_override: bool,
+    /// Source file, for error messages.
+    path: &'a Path,
 }
 
 /// Compiled header rules for one `.http` file. Cheap to build: a few
@@ -418,77 +433,76 @@ impl HeaderRules {
         if self.layers.is_empty() {
             return Ok(request);
         }
-        // (name_lower, raw name, raw value, override, source file) in
-        // first-seen order; higher-priority layers overwrite in place.
-        let mut winners: Vec<(String, String, String, bool, &Path)> = Vec::new();
+        // Lowercase name → winning header, in first-seen order. `insert`
+        // keeps an existing entry's position, so a higher-priority layer
+        // overwrites the value in place (the documented cascade).
+        let mut winners: IndexMap<String, Winner<'_>> = IndexMap::new();
         for layer in &self.layers {
             if !layer_matches(layer, &request) {
                 continue;
             }
             for (name, value) in &layer.headers {
-                let lower = name.to_ascii_lowercase();
-                let existing = winners
-                    .iter_mut()
-                    .find(|(known, ..)| *known == lower);
-                match existing {
-                    Some(entry) => {
-                        entry.1 = name.clone();
-                        entry.2 = value.clone();
-                        entry.3 = layer.force_override;
-                        entry.4 = &layer.path;
-                    }
-                    None => winners.push((
-                        lower,
-                        name.clone(),
-                        value.clone(),
-                        layer.force_override,
-                        &layer.path,
-                    )),
-                }
+                winners.insert(
+                    name.to_ascii_lowercase(),
+                    Winner {
+                        name: name.clone(),
+                        value: value.clone(),
+                        force_override: layer.force_override,
+                        path: &layer.path,
+                    },
+                );
             }
         }
         if winners.is_empty() {
             return Ok(request);
         }
 
+        let declared: HashSet<String> = request
+            .headers
+            .iter()
+            .map(|(name, _)| name.to_ascii_lowercase())
+            .collect();
+        // One pass over the request headers: a force-override winner
+        // removes every same-named pair; everything else survives in
+        // its original position.
+        let mut headers = Vec::with_capacity(request.headers.len() + winners.len());
+        for (name, value) in request.headers {
+            let replaced = winners
+                .get(&name.to_ascii_lowercase())
+                .is_some_and(|winner| winner.force_override);
+            if !replaced {
+                headers.push((name, value));
+            }
+        }
+
         let available = vars::available_vars(vars);
-        let mut headers = request.headers;
-        for (lower, raw_name, raw_value, force_override, path) in winners {
-            let declared = headers
-                .iter()
-                .position(|(name, _)| name.to_ascii_lowercase() == lower);
-            match (declared, force_override) {
+        for (lower, winner) in winners {
+            if declared.contains(&lower) && !winner.force_override {
                 // The request's own header wins; the file only fills gaps.
-                (Some(_), false) => continue,
-                // `override: true` replaces every same-named pair.
-                (Some(position), true) => {
-                    let mut index = position;
-                    while index < headers.len() {
-                        if headers[index].0.to_ascii_lowercase() == lower {
-                            headers.remove(index);
-                        } else {
-                            index += 1;
-                        }
-                    }
-                }
-                (None, _) => {}
+                continue;
             }
             // Substitute, then re-validate: the resolved value must be a
             // legal header value even though the raw template was.
-            let name = vars::substitute(&raw_name, vars)
-                .map_err(|error| subst_failure(path, &raw_name, error, &available))?;
-            let value = vars::substitute(&raw_value, vars)
-                .map_err(|subst| subst_failure(path, &raw_value, subst, &available))?;
+            let name = vars::substitute(&winner.name, vars)
+                .map_err(|error| subst_failure(winner.path, &winner.name, error, &available))?;
+            let value = vars::substitute(&winner.value, vars)
+                .map_err(|subst| subst_failure(winner.path, &winner.value, subst, &available))?;
             if HeaderNameCheck::from_bytes(name.as_bytes()).is_err() {
                 return Err(headers_error(
-                    path,
-                    format!("header {raw_name:?}: invalid substituted name {name:?}"),
+                    winner.path,
+                    format!(
+                        "header {:?}: invalid substituted name {name:?}",
+                        winner.name
+                    ),
                 ));
             }
             if HeaderValueCheck::from_str(&value).is_err() {
                 return Err(headers_error(
-                    path,
-                    format!("header {raw_name:?}: substituted value is not a valid header value"),
+                    winner.path,
+                    format!(
+                        "header {:?}: substituted value is not a valid header value",
+                        winner.name
+                    ),
                 ));
             }
             headers.push((name, value));

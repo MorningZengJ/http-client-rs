@@ -18,7 +18,8 @@ use crate::error::Result;
 use crate::exec::{ExecOptions, ExecResponse};
 use crate::header_rules;
 use crate::parser;
-use crate::vars::{self, VarMap};
+use crate::resolve;
+use crate::vars::VarMap;
 use crate::FileAccessPolicy;
 
 /// Which request of the target file to run, as spelled by the script.
@@ -66,9 +67,8 @@ pub(crate) async fn execute_nested(
         Target::Name(name) => file.select(Some(name.as_str()), None)?.clone(),
         Target::Index(index) => file.select(None, Some(index))?.clone(),
     };
-    let resolved = vars::substitute_request(&request, vars)?;
     let headers = header_rules::load(&path)?;
-    let resolved = headers.apply(resolved, vars)?;
+    let resolved = resolve::resolve_request(&request, vars, &headers)?;
     crate::exec::execute(&resolved, exec).await
 }
 

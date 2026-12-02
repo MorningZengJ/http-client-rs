@@ -627,34 +627,18 @@ async fn resolve_request_inner(
             .ok_or_else(|| format!("no request on line {line}"))?
             .clone();
 
-        // A broken environment file must not block the copy: degrade to
-        // no variables (placeholders survive) plus a warning.
-        let (vars, mut warning) =
-            match httpc_core::context_vars(&file_path, environment.as_deref()) {
-                Ok((_, vars)) => (vars, None),
-                Err(error) => (httpc_core::vars::VarMap::new(), Some(context_warning(error))),
-            };
-
-        // Same order as the run path: substitution first, then header
-        // rules matched against the final method/URL.
-        let (mut request, resolved) =
-            match httpc_core::vars::substitute_request(&raw, &vars) {
-                Ok(substituted) => (substituted, true),
-                // Undefined variable / invalid dynamic value: keep the
-                // raw request with its placeholders, silently.
-                Err(_) => (raw, false),
-            };
-        match httpc_core::header_rules::load(&file_path) {
-            Ok(rules) => match rules.apply(request.clone(), &vars) {
-                Ok(applied) => request = applied,
-                Err(error) => warning = warning.or(Some(to_string(error))),
-            },
-            Err(error) => warning = warning.or(Some(to_string(error))),
-        }
+        // A broken environment file or header rules must not block the
+        // copy: degrade to no variables / raw placeholders plus a
+        // warning. Shared with every other resolution call site.
+        let outcome = httpc_core::resolve::resolve_soft(
+            &raw,
+            &file_path,
+            environment.as_deref(),
+        );
         Ok(ResolvedRequest {
-            request: Some(request),
-            resolved,
-            warning,
+            request: Some(outcome.request),
+            resolved: outcome.resolved,
+            warning: outcome.warning.map(context_warning),
         })
     })
     .await

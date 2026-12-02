@@ -31,7 +31,7 @@ use std::sync::Arc;
 
 use crate::vars::VarMap;
 
-pub mod api;
+mod api;
 pub mod discover;
 mod engine;
 pub mod fetcher;
@@ -40,6 +40,8 @@ mod nested;
 pub mod preview;
 
 pub use engine::InterceptorSet;
+pub use fetcher::HttpFetcher;
+pub use loader::clear_script_cache;
 pub use preview::{ScriptPreviewOptions, ScriptPreviewReport, run_script_preview};
 
 /// Live `{{variable}}` view of the current run, read at hook-call time

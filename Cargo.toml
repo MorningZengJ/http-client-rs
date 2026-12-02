@@ -9,7 +9,7 @@ license = "MIT OR Apache-2.0"
 repository = "https://github.com/MorningZengJ/http-client-rs"
 
 [workspace.dependencies]
-reqwest = { version = "0.13", features = ["json", "gzip", "socks"] }
+reqwest = { version = "0.13", features = ["json", "gzip", "socks", "cookies"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
@@ -22,6 +22,9 @@ uuid = { version = "1.29", features = ["v4"] }
 chrono = "0.4"
 regex = "1.13"
 form_urlencoded = "1.2"
+# Ordered map for interceptor header objects (O(1) case-insensitive
+# merge while keeping the first-seen spelling).
+indexmap = "2"
 fake = { version = "5.1", features = ["random_color"] }
 # Interceptor scripting: QuickJS engine + official swc type-stripping
 # (strip-only, preserves line layout so JS stacks map to original .ts lines).

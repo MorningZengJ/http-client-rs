@@ -14,9 +14,10 @@ use crate::exec::{self, ExecResponse};
 use crate::fs_io;
 use crate::header_rules;
 use crate::parser::{self, HttpFile, HttpRequest};
+use crate::resolve;
 use crate::session::{self, Session};
 use crate::text::json_scalar_to_string;
-use crate::vars::{self, VarMap};
+use crate::vars::VarMap;
 use crate::{
     FileAccessPolicy, HttpcError, RunOptions, RunResult, SavedFile, display_chain, intercept,
 };
@@ -24,9 +25,11 @@ use crate::{
 /// A run that stopped early: the fatal error plus whatever the
 /// interceptor buffers still held — drained before the engine is
 /// dropped so console lines and traces of the failed phase survive.
+/// The error is boxed: `HttpcError` is large, and this value crosses
+/// every `Result` boundary of the run pipeline on the hot path.
 #[derive(Debug)]
 pub(crate) struct RunFailure {
-    error: HttpcError,
+    error: Box<HttpcError>,
     pending_logs: Vec<intercept::ScriptLog>,
     pending_traces: Vec<intercept::ScriptTrace>,
 }
@@ -34,7 +37,7 @@ pub(crate) struct RunFailure {
 impl From<HttpcError> for RunFailure {
     fn from(error: HttpcError) -> Self {
         Self {
-            error,
+            error: Box::new(error),
             pending_logs: Vec::new(),
             pending_traces: Vec::new(),
         }
@@ -49,7 +52,7 @@ fn drain_failure(
 ) -> RunFailure {
     match interceptors {
         Some(set) => RunFailure {
-            error,
+            error: Box::new(error),
             pending_logs: set.take_logs(),
             pending_traces: set.take_traces(),
         },
@@ -122,7 +125,7 @@ pub async fn run_str(
         },
         Err(failure) => RunReport {
             results: Vec::new(),
-            error: Some(failure.error),
+            error: Some(*failure.error),
             pending_logs: failure.pending_logs,
             pending_traces: failure.pending_traces,
         },
@@ -138,36 +141,8 @@ async fn run_str_fallible(
 ) -> std::result::Result<RunResult, RunFailure> {
     let file = parser::parse_str_with(content, path, options.file_access.as_ref())?;
     let request = file.select(name, index)?.clone();
-    let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
-    // One client pair for the run (reused by `run_one`).
-    let clients = exec::ClientPool::new(&options.exec)?;
-    let headers = header_rules::load(&file.path)?;
-    let interceptors =
-        intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
-            .await?;
-    let mut result =
-        match run_one(&file, &request, &chain, options, &clients, &headers, interceptors.as_ref())
-            .await
-        {
-            Ok(result) => result,
-            Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
-        };
-    if let Some(interceptors) = &interceptors {
-        result.logs = interceptors.take_logs();
-        result.traces = interceptors.take_traces();
-    }
-    if !request.extract.is_empty()
-        && let Err(error) = apply_extracts_and_save(&chain, &file, &request, &result.response)
-    {
-        // The response ran; keep its console lines/traces with
-        // the failure instead of dropping them with `result`.
-        return Err(RunFailure {
-            error,
-            pending_logs: result.logs,
-            pending_traces: result.traces,
-        });
-    }
-    Ok(result)
+    let prepared = PreparedRun::prepare(file, options).await?;
+    prepared.execute(&request).await
 }
 
 /// Execute every request in the file in order. Variables extracted by
@@ -194,7 +169,7 @@ pub async fn run_all(path: impl AsRef<Path>, options: &RunOptions) -> RunReport 
 pub async fn run_all_str(content: &str, path: &Path, options: &RunOptions) -> RunReport {
     let mut report = RunReport::default();
     if let Err(failure) = run_all_str_fallible(content, path, options, &mut report).await {
-        report.error = Some(failure.error);
+        report.error = Some(*failure.error);
         report.pending_logs = failure.pending_logs;
         report.pending_traces = failure.pending_traces;
     }
@@ -208,43 +183,9 @@ async fn run_all_str_fallible(
     report: &mut RunReport,
 ) -> std::result::Result<(), RunFailure> {
     let file = parser::parse_str_with(content, path, options.file_access.as_ref())?;
-    let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
-    // One client pair for the whole chain (reused across requests).
-    let clients = exec::ClientPool::new(&options.exec)?;
-    // One interceptor set (one QuickJS runtime) for the whole chain.
-    let headers = header_rules::load(&file.path)?;
-    let interceptors =
-        intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
-            .await?;
-    for request in &file.requests {
-        let mut result = match run_one(
-            &file,
-            request,
-            &chain,
-            options,
-            &clients,
-            &headers,
-            interceptors.as_ref(),
-        )
-        .await
-        {
-            Ok(result) => result,
-            Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
-        };
-        if let Some(interceptors) = &interceptors {
-            result.logs = interceptors.take_logs();
-            result.traces = interceptors.take_traces();
-        }
-        if !request.extract.is_empty()
-            && let Err(error) = apply_extracts_and_save(&chain, &file, request, &result.response)
-        {
-            return Err(RunFailure {
-                error,
-                pending_logs: result.logs,
-                pending_traces: result.traces,
-            });
-        }
-        report.results.push(result);
+    let prepared = PreparedRun::prepare(file, options).await?;
+    for request in &prepared.file.requests {
+        report.results.push(prepared.execute(request).await?);
     }
     Ok(())
 }
@@ -393,6 +334,94 @@ fn vars_provider(
     })
 }
 
+/// One parsed file plus the state every request of the invocation
+/// shares: the live variable chain, HTTP clients, directory header
+/// rules, and the interceptor engine. Single-request and batch runs
+/// differ only in how many times they call [`Self::execute`].
+struct PreparedRun<'a> {
+    file: HttpFile,
+    chain: Arc<RwLock<ChainState>>,
+    options: &'a RunOptions,
+    clients: exec::ClientPool,
+    headers: header_rules::HeaderRules,
+    interceptors: Option<intercept::InterceptorSet>,
+}
+
+impl<'a> PreparedRun<'a> {
+    /// Build the shared state after parsing. Selection stays with the
+    /// caller: a single-request run selects before this point, so a bad
+    /// selector fails without loading environments or scripts.
+    async fn prepare(
+        file: HttpFile,
+        options: &'a RunOptions,
+    ) -> std::result::Result<Self, RunFailure> {
+        let path = file.path.clone();
+        let chain = Arc::new(RwLock::new(ChainState::load(&path, options)?));
+        // One client pool for the whole run (reused by `run_one`).
+        let clients = exec::ClientPool::new(&options.exec)?;
+        let headers = header_rules::load(&path)?;
+        // One interceptor set (one QuickJS runtime) for the whole run.
+        let interceptors = intercept::InterceptorSet::prepare(
+            &path,
+            options,
+            vars_provider(&chain, options),
+        )
+        .await?;
+        Ok(Self {
+            file,
+            chain,
+            options,
+            clients,
+            headers,
+            interceptors,
+        })
+    }
+
+    /// Resolve, intercept, execute, save, extract, and attach the
+    /// buffered console lines/traces — the whole per-request pipeline.
+    async fn execute(
+        &self,
+        request: &HttpRequest,
+    ) -> std::result::Result<RunResult, RunFailure> {
+        let mut result = match run_one(
+            &self.file,
+            request,
+            &self.chain,
+            self.options,
+            &self.clients,
+            &self.headers,
+            self.interceptors.as_ref(),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => return Err(self.drain(error)),
+        };
+        if let Some(interceptors) = &self.interceptors {
+            result.logs = interceptors.take_logs();
+            result.traces = interceptors.take_traces();
+        }
+        if !request.extract.is_empty()
+            && let Err(error) =
+                apply_extracts_and_save(&self.chain, &self.file, request, &result.response)
+        {
+            // The response ran; keep its console lines/traces with the
+            // failure instead of dropping them with `result`.
+            return Err(RunFailure {
+                error: Box::new(error),
+                pending_logs: result.logs,
+                pending_traces: result.traces,
+            });
+        }
+        Ok(result)
+    }
+
+    /// Package a fatal error with the live interceptor buffers.
+    fn drain(&self, error: HttpcError) -> RunFailure {
+        drain_failure(self.interceptors.as_ref(), error)
+    }
+}
+
 async fn run_one(
     file: &HttpFile,
     request: &HttpRequest,
@@ -407,19 +436,21 @@ async fn run_one(
         .read()
         .unwrap_or_else(|poison| poison.into_inner())
         .vars_for(options);
-    let mut resolved = vars::substitute_request(request, &vars)?;
-    // Directory header rules: after variable substitution (rules match
+    // Variable substitution, then directory header rules (rules match
     // the final URL/method and their values resolve against the live
-    // variables), before interceptors (hooks see and may override the
-    // injected headers).
-    resolved = header_rules.apply(resolved, &vars)?;
+    // variables) — the one pipeline every runner shares.
+    let mut resolved = resolve::resolve_request(request, &vars, header_rules)?;
     // Interception: after variable substitution (hooks see the exact
     // request that would go out) …
     if let Some(interceptors) = interceptors {
         resolved = interceptors.on_request(resolved).await?;
     }
     let follow = options.exec.follow_redirects && !resolved.flags.no_redirect;
-    let mut response = exec::execute_with_client(&resolved, clients.client_for(follow)).await?;
+    // One jar per run: `@no-cookie-jar` selects the jar-less client so
+    // this request neither reads nor writes cookies.
+    let cookies = !resolved.flags.no_cookie_jar;
+    let mut response =
+        exec::execute_with_client(&resolved, clients.client_for(follow, cookies)).await?;
     // … and after the response arrives, BEFORE `>>` saves and `>`
     // extraction — script-shaped data feeds both.
     if let Some(interceptors) = interceptors {
@@ -1010,6 +1041,144 @@ mod tests {
         assert_eq!(
             reloaded.values("dev").get("token").map(String::as_str),
             Some("t-123")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// Minimal loopback server for the cookie-jar test: `/set-token` and
+    /// `/set-other` answer with a `Set-Cookie`, every other path echoes
+    /// the request's `Cookie` header (empty when there is none).
+    struct CookieServer {
+        port: u16,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl CookieServer {
+        fn spawn() -> Self {
+            use std::io::{Read, Write};
+            let listener =
+                std::net::TcpListener::bind("127.0.0.1:0").expect("bind cookie server");
+            let port = listener.local_addr().expect("local addr").port();
+            let handle = std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut read = Vec::new();
+                    let mut buf = [0u8; 8192];
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                read.extend_from_slice(&buf[..n]);
+                                if read.windows(4).any(|window| window == b"\r\n\r\n") {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&read);
+                    let path = text.split_whitespace().nth(1).unwrap_or("/").to_string();
+                    if path == "/__stop" {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        break;
+                    }
+                    let cookie = text
+                        .lines()
+                        .find_map(|line| {
+                            let (name, value) = line.split_once(':')?;
+                            name.eq_ignore_ascii_case("cookie")
+                                .then(|| value.trim().to_string())
+                        })
+                        .unwrap_or_default();
+                    let (set_cookie, body) = match path.as_str() {
+                        "/set-token" => ("Set-Cookie: token=abc; Path=/\r\n", String::new()),
+                        "/set-other" => ("Set-Cookie: other=1; Path=/\r\n", String::new()),
+                        _ => ("", cookie),
+                    };
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\n{set_cookie}Content-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                        body.len()
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+            });
+            Self {
+                port,
+                handle: Some(handle),
+            }
+        }
+
+        fn url(&self, path: &str) -> String {
+            format!("http://127.0.0.1:{}{}", self.port, path)
+        }
+    }
+
+    impl Drop for CookieServer {
+        fn drop(&mut self) {
+            use std::io::{Read, Write};
+            if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.port)) {
+                let _ = stream.write_all(b"GET /__stop HTTP/1.1\r\nHost: test\r\n\r\n");
+                let mut buf = [0u8; 256];
+                let _ = stream.read(&mut buf);
+            }
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn cookie_jar_is_shared_per_run_and_no_cookie_jar_opts_out() {
+        let server = CookieServer::spawn();
+        let dir = temp_dir("cookies");
+        let http_path = dir.join("c.http");
+        let content = format!(
+            "GET {set}\n\n\
+             ###\n\
+             # @no-cookie-jar\n\
+             GET {echo}\n\n\
+             ###\n\
+             GET {echo}\n\n\
+             ###\n\
+             # @no-cookie-jar\n\
+             GET {other}\n\n\
+             ###\n\
+             GET {echo}\n",
+            set = server.url("/set-token"),
+            echo = server.url("/echo"),
+            other = server.url("/set-other"),
+        );
+        let options = RunOptions {
+            exec: exec::ExecOptions {
+                proxy: exec::ProxySetting::Direct,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+
+        let report = run_all_str(&content, &http_path, &options).await;
+        assert!(report.error.is_none(), "{:?}", report.error);
+        assert_eq!(report.results.len(), 5);
+        assert_eq!(
+            report.results[1].response.body_text(),
+            "",
+            "@no-cookie-jar reads none of the stored cookies"
+        );
+        assert!(
+            report.results[2].response.body_text().contains("token=abc"),
+            "a normal request reads the run's jar"
+        );
+        let last = report.results[4].response.body_text();
+        assert!(
+            last.contains("token=abc"),
+            "later requests still see the jar: {last}"
+        );
+        assert!(
+            !last.contains("other=1"),
+            "@no-cookie-jar wrote nothing to the jar: {last}"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

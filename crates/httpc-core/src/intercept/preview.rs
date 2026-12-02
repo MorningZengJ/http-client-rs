@@ -19,8 +19,9 @@ use crate::exec::{ExecOptions, ExecResponse};
 use crate::intercept::fetcher::fetcher_for;
 use crate::intercept::{InterceptorMode, InterceptorSet, ScriptLog, ScriptTrace, VarsProvider};
 use crate::parser::HttpRequest;
-use crate::vars::{self, VarMap};
-use crate::{RunOptions, context_vars, parser};
+use crate::resolve;
+use crate::vars::VarMap;
+use crate::{RunOptions, parser};
 
 /// Options for [`run_script_preview`].
 #[derive(Debug, Clone, Default)]
@@ -172,13 +173,11 @@ fn build_context(options: &ScriptPreviewOptions) -> Result<(VarMap, HttpRequest)
     let request = file
         .select(options.request_name.as_deref(), options.request_index)?
         .clone();
-    let (_, vars) = context_vars(http_path, options.env_name.as_deref())?;
-    let request = vars::substitute_request(&request, &vars)?;
     // Match `run_one`'s pipeline so the preview shows hooks the exact
     // request that would go out, headers included.
-    let headers = crate::header_rules::load(http_path)?;
-    let request = headers.apply(request, &vars)?;
-    Ok((vars, request))
+    let resolution = resolve::load_resolution(http_path, options.env_name.as_deref())?;
+    let request = resolve::resolve_request(&request, &resolution.vars, &resolution.headers)?;
+    Ok((resolution.vars, request))
 }
 
 /// Neutral request used when no `.http` context is supplied.

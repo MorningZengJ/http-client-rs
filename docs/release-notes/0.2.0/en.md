@@ -12,3 +12,4 @@ httpc 0.2.0
 - English and Chinese UI with system-language detection and a language setting, plus a bilingual README
 - Error and warning banner queue with an expandable notifications panel, file watching with live refresh, and conflict merging for external edits
 - Automatic updates from GitHub Releases with auto-check, background download, an update banner and status-bar entry, and release notes rendered as Markdown in the active UI language
+- Cookie jar per run (IDEA semantics): requests in one run share cookies, `@no-cookie-jar` opts a request out of both reading and writing them, and `@no-auto-encoding` sends form bodies exactly as written

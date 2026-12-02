@@ -1,8 +1,10 @@
 //! Execute resolved HTTP requests via reqwest.
 
+use std::sync::Arc;
 use std::time::{Duration, Instant};
 
 use regex::Regex;
+use reqwest::cookie::Jar;
 use reqwest::header::{HeaderName, HeaderValue};
 use reqwest::{Client, Method, Proxy, redirect};
 use serde_json::Value;
@@ -95,7 +97,28 @@ impl ExecResponse {
 /// `pub(crate)` re-used by interceptor fetches (module downloads and
 /// in-script `fetch()` follow redirects regardless of request flags).
 pub(crate) fn build_client(options: &ExecOptions, follow_redirects: bool) -> Result<Client> {
+    build_client_inner(options, follow_redirects, None)
+}
+
+/// Build a client backed by `jar`: requests through it read and write
+/// cookies for the whole run (IDEA's default cookie-jar semantics).
+fn build_client_with_cookies(
+    options: &ExecOptions,
+    follow_redirects: bool,
+    jar: Arc<Jar>,
+) -> Result<Client> {
+    build_client_inner(options, follow_redirects, Some(jar))
+}
+
+fn build_client_inner(
+    options: &ExecOptions,
+    follow_redirects: bool,
+    jar: Option<Arc<Jar>>,
+) -> Result<Client> {
     let mut builder = Client::builder();
+    if let Some(jar) = jar {
+        builder = builder.cookie_provider(jar);
+    }
     if let Some(timeout) = options.timeout {
         builder = builder.timeout(timeout);
     }
@@ -378,30 +401,41 @@ pub async fn execute(request: &HttpRequest, options: &ExecOptions) -> Result<Exe
     execute_with_client(request, &client).await
 }
 
-/// Two clients built from one [`ExecOptions`] — one that follows
-/// redirects, one that does not — so a multi-request run keeps its
-/// connection pool (and its compiled proxy-bypass rules) instead of
-/// rebuilding both for every request.
+/// Clients built from one [`ExecOptions`] so a multi-request run keeps
+/// its connection pool, compiled proxy-bypass rules, and cookie jar
+/// instead of rebuilding them for every request.
+///
+/// The cookie jar is per run: every request through a jar-backed client
+/// shares it. A `@no-cookie-jar` request uses the jar-less clients, so
+/// it neither reads cookies set earlier in the run nor writes the ones
+/// it receives.
 pub(crate) struct ClientPool {
     follow: Client,
     no_follow: Client,
+    follow_cookies: Client,
+    no_follow_cookies: Client,
 }
 
 impl ClientPool {
     pub(crate) fn new(options: &ExecOptions) -> Result<Self> {
+        let jar = Arc::new(Jar::default());
         Ok(Self {
             follow: build_client(options, true)?,
             no_follow: build_client(options, false)?,
+            follow_cookies: build_client_with_cookies(options, true, Arc::clone(&jar))?,
+            no_follow_cookies: build_client_with_cookies(options, false, jar)?,
         })
     }
 
     /// Pick the client matching a request's effective redirect policy
-    /// (`options.follow_redirects && !request.flags.no_redirect`).
-    pub(crate) fn client_for(&self, follow_redirects: bool) -> &Client {
-        if follow_redirects {
-            &self.follow
-        } else {
-            &self.no_follow
+    /// (`options.follow_redirects && !request.flags.no_redirect`) and
+    /// cookie policy (`!request.flags.no_cookie_jar`).
+    pub(crate) fn client_for(&self, follow_redirects: bool, cookies: bool) -> &Client {
+        match (follow_redirects, cookies) {
+            (true, true) => &self.follow_cookies,
+            (true, false) => &self.follow,
+            (false, true) => &self.no_follow_cookies,
+            (false, false) => &self.no_follow,
         }
     }
 }
@@ -457,8 +491,12 @@ pub(crate) async fn execute_with_client(
 
 /// Form bodies are written as a human-readable spec (`key = value &`
 /// across lines, raw special characters) and must be encoded before
-/// sending; other bodies go out as written.
+/// sending; other bodies go out as written. `@no-auto-encoding` keeps
+/// even a form body byte-for-byte as the file wrote it.
 fn encode_request_body(request: &HttpRequest, body: &str) -> String {
+    if request.flags.no_auto_encoding {
+        return body.to_string();
+    }
     let is_form = request.headers.iter().any(|(name, value)| {
         name.eq_ignore_ascii_case("content-type")
             && value
@@ -656,6 +694,19 @@ mod tests {
         assert_eq!(
             encode_request_body(&request, "a = 1"),
             "a=1"
+        );
+    }
+
+    #[test]
+    fn no_auto_encoding_sends_the_form_body_verbatim() {
+        let mut request = form_request();
+        assert_eq!(encode_request_body(&request, "a = 1 & b = 2"), "a=1&b=2");
+
+        request.flags.no_auto_encoding = true;
+        assert_eq!(
+            encode_request_body(&request, "a = 1 & b = 2"),
+            "a = 1 & b = 2",
+            "@no-auto-encoding bypasses form encoding"
         );
     }
 
