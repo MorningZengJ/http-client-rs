@@ -196,6 +196,7 @@ const zhCN = {
     openFailedTitle: "无法打开文件",
     createEnvFailedTitle: "创建环境文件失败",
     addFolderFailedTitle: "添加文件夹失败",
+    removeFolderFailedTitle: "移除文件夹失败",
     sourceUnreadableTitle: "无法读取源文件",
     requestNotFoundTitle: "源文件中未找到该请求",
     closeTabTitle: "未保存的修改",

@@ -50,6 +50,35 @@ explaining why; prefer routing links through the opener plugin instead.
 External links must use `@tauri-apps/plugin-opener`, which hands the URL
 to the system browser.
 
+## IPC path policy
+
+Every file or workspace command (`open_file`, `save_file`, `create_file`,
+`read_file`, `run`, `resolve_request`, `run_script`, `scan_workspace`,
+`list_workspace_dirs`, `watch_workspace`, `delete_paths`, the jump
+helpers) validates its paths in `gui/src-tauri/src/path_policy.rs`:
+
+- **workspace roots** are backend-owned in `settings.toml`
+  (`workspace_roots`). `save_settings` preserves them; only the native
+  folder picker (`pick_workspace_root`) or the one-time localStorage
+  migration can add them.
+- **session grants** are produced by the backend pickers (`pick_file`,
+  `pick_directory`). A grant covers the picked file exactly, or the
+  picked folder's subtree. The renderer cannot add grants by calling a
+  command with an arbitrary path.
+- absolute response-output directories already stored in settings are
+  accepted for `<>` reads and auto-save writes; a *changed* absolute
+  output path must come from the folder picker before `save_settings`
+  accepts it.
+
+Containment uses `httpc_core::paths::is_within_root`, which canonicalizes
+existing prefixes (symlinks, `..`) and still accepts save targets that do
+not exist yet. Deleting a mount updates the backend root list; undo/redo
+restores or removes it again.
+
+Opening a file outside every workspace root is session-scoped: after a
+restart the tab reopens only when the file lives under a mounted root.
+Pick it again through the dialog to grant it for the new session.
+
 ## Request-controlled file references
 
 `.http` content can name files to read (`< ./body.json`) and write
@@ -72,9 +101,12 @@ existing local-tool behavior.
 
 ## Residual risks / next steps
 
-- IPC commands still accept paths supplied by the webview (`open_file`,
-  `save_file`, …). A backend-owned workspace root/grants policy and
-  backend file pickers are the next hardening step.
+- Session grants are process-scoped. Code running in the webview during
+  a session can use any path the user picked in that session; the CSP and
+  navigation guard remain the primary defences against renderer
+  compromise.
+- The one-time root migration accepts existing directories while the
+  backend list is empty (a fresh install has nothing to compare against).
 - Response bodies and imported content are rendered in the webview; the
   CSP and navigation guard are the primary mitigations. `LogsView` keeps
   using the Monaco colorizer rather than raw HTML.
@@ -89,3 +121,7 @@ existing local-tool behavior.
 3. A `.http` file containing `< C:\Windows\win.ini` or `>> ../outside.txt`
    must fail with an "outside the workspace" error inside mounted roots.
 4. `httpc run` (CLI) with the same file remains unrestricted.
+5. Invoking `open_file`/`save_file` directly with a path outside the
+   mounted roots fails; picking the same file through the dialog succeeds.
+6. Adding/removing a folder and deleting/undoing a mount persist to
+   `settings.toml` and survive a restart.

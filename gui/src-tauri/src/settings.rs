@@ -9,7 +9,7 @@
 //! fields self-heal to factory defaults.
 
 use std::collections::BTreeMap;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 use httpc_core::exec::{ExecOptions, ProxySetting};
@@ -258,6 +258,11 @@ pub struct AppSettings {
     pub auto_download_updates: bool,
     /// Directory names skipped by workspace scans.
     pub ignored_dirs: Vec<String>,
+    /// Mounted workspace roots (absolute paths). Backend-owned: roots are
+    /// added by the native folder picker (or the one-time localStorage
+    /// migration), never by `save_settings`.
+    #[serde(default)]
+    pub workspace_roots: Vec<String>,
     /// Where imported requests are inserted when appending to a `.http`
     /// file (tail by default).
     pub import_append_position: ImportAppendPosition,
@@ -319,6 +324,7 @@ impl Default for AppSettings {
             .iter()
             .map(|name| name.to_string())
             .collect(),
+            workspace_roots: Vec::new(),
             import_append_position: ImportAppendPosition::Tail,
             keybindings: BTreeMap::new(),
             run_request_key: "ctrl+enter".to_string(),
@@ -437,6 +443,75 @@ impl SettingsStore {
             .clone()
     }
 
+    fn current_workspace_roots(&self) -> Vec<String> {
+        self.inner
+            .settings
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .workspace_roots
+            .clone()
+    }
+
+    /// Snapshot of the backend-owned workspace roots.
+    pub fn workspace_roots(&self) -> Vec<String> {
+        self.current_workspace_roots()
+    }
+
+    /// Add one root chosen by the native folder picker and persist it.
+    /// Deduplicates by comparison key so `C:\ws` and `c:/ws/` agree.
+    pub fn add_workspace_root(&self, path: &str) -> Result<Vec<String>, String> {
+        let _write = self.write_guard();
+        let mut snapshot = self.get();
+        let key = httpc_core::paths::path_key(Path::new(path));
+        if !snapshot
+            .workspace_roots
+            .iter()
+            .any(|root| httpc_core::paths::path_key(Path::new(root)) == key)
+        {
+            snapshot.workspace_roots.push(path.to_string());
+            self.persist_and_publish(snapshot)?;
+        }
+        Ok(self.current_workspace_roots())
+    }
+
+    /// Drop one root (removed from the workspace or deleted from disk).
+    pub fn remove_workspace_root(&self, path: &str) -> Result<Vec<String>, String> {
+        let _write = self.write_guard();
+        let mut snapshot = self.get();
+        let key = httpc_core::paths::path_key(Path::new(path));
+        let before = snapshot.workspace_roots.len();
+        snapshot
+            .workspace_roots
+            .retain(|root| httpc_core::paths::path_key(Path::new(root)) != key);
+        if snapshot.workspace_roots.len() != before {
+            self.persist_and_publish(snapshot)?;
+        }
+        Ok(self.current_workspace_roots())
+    }
+
+    /// One-time migration of roots that older builds kept in localStorage.
+    /// A non-empty backend list wins, so a compromised/replayed call
+    /// cannot replace roots the user already has.
+    pub fn migrate_workspace_roots(&self, roots: Vec<String>) -> Result<Vec<String>, String> {
+        let _write = self.write_guard();
+        let mut snapshot = self.get();
+        if !snapshot.workspace_roots.is_empty() || roots.is_empty() {
+            return Ok(snapshot.workspace_roots);
+        }
+        for root in roots {
+            let key = httpc_core::paths::path_key(Path::new(&root));
+            if !snapshot
+                .workspace_roots
+                .iter()
+                .any(|existing| httpc_core::paths::path_key(Path::new(existing)) == key)
+            {
+                snapshot.workspace_roots.push(root);
+            }
+        }
+        self.persist_and_publish(snapshot)?;
+        Ok(self.current_workspace_roots())
+    }
+
     /// Atomically write `snapshot` to `settings.toml`: temp file + rename,
     /// so a crash mid-write leaves the previous file intact.
     fn persist(&self, snapshot: &AppSettings) -> Result<(), String> {
@@ -463,12 +538,14 @@ impl SettingsStore {
 
     /// Save a settings snapshot arriving from the frontend.
     ///
-    /// `last_test_url` is backend-owned: a connection test may have
-    /// finished while the settings draft was open, and saving the draft
-    /// must not roll that value back.
+    /// `last_test_url` and `workspace_roots` are backend-owned: a
+    /// connection test or folder picker may have finished while the
+    /// settings draft was open, and saving the draft must not roll those
+    /// values back or let the renderer grant itself arbitrary roots.
     pub fn save_from_frontend(&self, mut settings: AppSettings) -> Result<(), String> {
         let _write = self.write_guard();
         settings.proxy.last_test_url = self.current_last_test_url();
+        settings.workspace_roots = self.current_workspace_roots();
         self.persist_and_publish(settings)
     }
 
@@ -816,6 +893,61 @@ mod tests {
         let reloaded = SettingsStore::open(path).get();
         assert_eq!(reloaded.proxy.last_test_url.as_deref(), Some("http://probe"));
         assert_eq!(reloaded.font_size, 17);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn workspace_roots_are_backend_owned_and_deduplicated() {
+        let dir = temp_settings_dir("workspace-roots");
+        let path = dir.join("settings.toml");
+        let store = SettingsStore::open(path.clone());
+
+        assert_eq!(
+            store.add_workspace_root("C:/ws").unwrap(),
+            vec!["C:/ws".to_string()]
+        );
+        assert_eq!(
+            store.add_workspace_root("C:/ws/").unwrap().len(),
+            1,
+            "separator-only differences dedupe"
+        );
+
+        // A frontend save cannot replace or clear backend roots.
+        let draft = AppSettings {
+            workspace_roots: vec!["C:/evil".into()],
+            font_size: 17,
+            ..AppSettings::default()
+        };
+        store.save_from_frontend(draft).unwrap();
+        assert_eq!(store.workspace_roots(), vec!["C:/ws".to_string()]);
+        assert_eq!(
+            SettingsStore::open(path.clone()).workspace_roots(),
+            vec!["C:/ws".to_string()]
+        );
+
+        // Migration is a no-op once roots exist.
+        assert_eq!(
+            store
+                .migrate_workspace_roots(vec!["C:/legacy".into()])
+                .unwrap(),
+            vec!["C:/ws".to_string()]
+        );
+        assert!(store.remove_workspace_root("C:/ws").unwrap().is_empty());
+
+        // With no backend roots, the one-time migration adopts the list.
+        let fresh = SettingsStore::open(dir.join("fresh.toml"));
+        assert_eq!(
+            fresh
+                .migrate_workspace_roots(vec!["C:/legacy".into(), "C:/legacy/".into()])
+                .unwrap(),
+            vec!["C:/legacy".to_string()]
+        );
+        assert_eq!(
+            fresh.migrate_workspace_roots(vec!["C:/later".into()]).unwrap(),
+            vec!["C:/legacy".to_string()],
+            "a second migration cannot replace existing roots"
+        );
 
         let _ = std::fs::remove_dir_all(&dir);
     }

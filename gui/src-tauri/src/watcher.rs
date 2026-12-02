@@ -28,6 +28,7 @@ use tauri::{AppHandle, Emitter, Manager};
 use httpc_core::paths::{path_key, strip_root};
 use httpc_core::workspace::is_ignored_dir_name;
 
+use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
 
 /// Event the frontend listens to; payload is `()` (the frontend does a
@@ -60,7 +61,20 @@ pub struct WatchReport {
 /// Rebuild the watcher for `folders` (called whenever `workspaceRoots`
 /// changes). Missing/non-directory roots are reported, not fatal.
 #[tauri::command]
-pub async fn watch_workspace(app: AppHandle, folders: Vec<String>) -> Result<WatchReport, String> {
+pub async fn watch_workspace(
+    app: AppHandle,
+    folders: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<WatchReport, String> {
+    let roots: Vec<PathBuf> = settings
+        .workspace_roots()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    for folder in &folders {
+        policy.ensure(Path::new(folder), &roots, "watch")?;
+    }
     tokio::task::spawn_blocking(move || watch_blocking(&app, folders))
         .await
         .map_err(|error| error.to_string())?

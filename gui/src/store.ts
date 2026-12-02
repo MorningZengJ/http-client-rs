@@ -1,6 +1,6 @@
 import { create } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
-import { ask, message, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ask, message } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { bumpDebug } from "./debug";
 import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
@@ -1265,7 +1265,7 @@ export const useStore = create<AppState>((set, get) => {
       });
   }
 
-  /** Persist + publish roots and keep the watcher in sync. */
+  /** Publish the backend-owned roots and keep the watcher in sync. */
   function applyRoots(next: string[]): void {
     const deduped: string[] = [];
     for (const root of next) {
@@ -1273,7 +1273,6 @@ export const useStore = create<AppState>((set, get) => {
         deduped.push(root);
       }
     }
-    localStorage.setItem(LS_ROOTS, JSON.stringify(deduped));
     set({ workspaceRoots: deduped });
     syncWorkspaceWatcher();
   }
@@ -2010,17 +2009,30 @@ export const useStore = create<AppState>((set, get) => {
         });
       }
       try {
-        const rawRoots = localStorage.getItem(LS_ROOTS);
-        if (rawRoots) {
-          const roots: unknown = JSON.parse(rawRoots);
-          if (Array.isArray(roots)) {
-            const cleanRoots = roots.filter(
-              (r): r is string => typeof r === "string",
-            );
-            applyRoots(cleanRoots);
-            await rescan();
+        // Roots are backend-owned (settings.toml). Older builds kept
+        // them in localStorage; adopt that list exactly once.
+        let roots = get().settings?.workspace_roots ?? [];
+        if (roots.length === 0) {
+          const rawRoots = localStorage.getItem(LS_ROOTS);
+          if (rawRoots) {
+            const parsed: unknown = JSON.parse(rawRoots);
+            if (Array.isArray(parsed)) {
+              const legacy = parsed.filter(
+                (r): r is string => typeof r === "string",
+              );
+              if (legacy.length > 0) {
+                roots = await api.migrateWorkspaceRoots(legacy);
+              }
+            }
+            // Adopted (or all stale): the legacy list must not be read
+            // again after the user removes every root later.
+            localStorage.removeItem(LS_ROOTS);
           }
+        } else {
+          localStorage.removeItem(LS_ROOTS);
         }
+        applyRoots(roots);
+        if (roots.length > 0) await rescan();
 
         let paths: string[] = [];
         const rawTabs = localStorage.getItem(LS_TABS);
@@ -2287,18 +2299,15 @@ export const useStore = create<AppState>((set, get) => {
 
     async openFilePicker() {
       try {
-        const selected = await openDialog({
-          multiple: false,
-          filters: [
-            { name: i18n.t("store.filterHttp"), extensions: ["http", "rest"] },
-            {
-              name: i18n.t("store.filterCode"),
-              extensions: SUPPORTED_OPEN_EXTENSIONS,
-            },
-            { name: i18n.t("store.filterAll"), extensions: ["*"] },
-          ],
-        });
-        if (typeof selected === "string") await get().openPath(selected);
+        const selected = await api.pickFile([
+          { name: i18n.t("store.filterHttp"), extensions: ["http", "rest"] },
+          {
+            name: i18n.t("store.filterCode"),
+            extensions: [...SUPPORTED_OPEN_EXTENSIONS],
+          },
+          { name: i18n.t("store.filterAll"), extensions: ["*"] },
+        ]);
+        if (selected) await get().openPath(selected);
       } catch (error) {
         notify({
           level: "error",
@@ -2311,15 +2320,11 @@ export const useStore = create<AppState>((set, get) => {
 
     async addFolder() {
       try {
-        const selected = await openDialog({
-          directory: true,
-          multiple: false,
-          title: i18n.t("store.addFolderDialogTitle"),
-        });
-        if (typeof selected !== "string") return;
-        const roots = get().workspaceRoots;
-        if (roots.some((root) => samePath(root, selected))) return;
-        applyRoots([...roots, selected]);
+        const roots = await api.pickWorkspaceRoot(
+          i18n.t("store.addFolderDialogTitle"),
+        );
+        if (!roots) return;
+        applyRoots(roots);
         await rescan();
       } catch (error) {
         notify({
@@ -2332,9 +2337,18 @@ export const useStore = create<AppState>((set, get) => {
     },
 
     async removeFolder(path) {
-      const next = get().workspaceRoots.filter((root) => !samePath(root, path));
-      applyRoots(next);
-      await rescan();
+      try {
+        const roots = await api.removeWorkspaceRoot(path);
+        applyRoots(roots);
+        await rescan();
+      } catch (error) {
+        notify({
+          level: "error",
+          title: i18n.t("store.removeFolderFailedTitle"),
+          detail: String(error),
+          source: i18n.t("source.workspace"),
+        });
+      }
     },
 
     rescanWorkspace: rescan,

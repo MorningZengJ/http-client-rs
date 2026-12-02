@@ -6,7 +6,6 @@ import {
   type ReactNode,
 } from "react";
 import { ActionIcon, Button, Group, Text, TextInput } from "@mantine/core";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
 import {
   IconArrowBackUp,
@@ -110,9 +109,10 @@ export function OutputRuleTree({
   };
 
   const browse = (nodePath: string) => {
-    void openDialog({ directory: true, multiple: false })
+    void api
+      .pickDirectory()
       .then((selected) => {
-        if (typeof selected === "string") {
+        if (selected) {
           onChange(updateNodeOverride(rules, roots, index, nodePath, selected));
         }
       })

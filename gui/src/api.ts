@@ -24,6 +24,40 @@ export const api = {
     return invoke<OpenedFile>("open_file", { path });
   },
 
+  /** Native open-file picker; the selected file is granted to the
+   *  backend for this session (subsequent file commands accept it). */
+  pickFile(
+    filters: { name: string; extensions: string[] }[],
+    title?: string | null,
+  ): Promise<string | null> {
+    return invoke<string | null>("pick_file", {
+      filters,
+      title: title ?? null,
+    });
+  },
+
+  /** Native folder picker for writable settings (response output). */
+  pickDirectory(title?: string | null): Promise<string | null> {
+    return invoke<string | null>("pick_directory", { title: title ?? null });
+  },
+
+  /** Native folder picker that also persists a workspace root. Returns
+   *  the full root list, or null when the dialog was cancelled. */
+  pickWorkspaceRoot(title?: string | null): Promise<string[] | null> {
+    return invoke<string[] | null>("pick_workspace_root", {
+      title: title ?? null,
+    });
+  },
+
+  removeWorkspaceRoot(path: string): Promise<string[]> {
+    return invoke<string[]>("remove_workspace_root", { path });
+  },
+
+  /** One-time adoption of roots kept in localStorage by older builds. */
+  migrateWorkspaceRoots(roots: string[]): Promise<string[]> {
+    return invoke<string[]>("migrate_workspace_roots", { roots });
+  },
+
   listRequests(path: string, content: string): Promise<RequestSummary[]> {
     return invoke<RequestSummary[]>("list_requests", { path, content });
   },

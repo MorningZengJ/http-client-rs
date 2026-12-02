@@ -8,7 +8,7 @@ import {
   TextInput,
 } from "@mantine/core";
 import { IconFolderOpen } from "@tabler/icons-react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { api } from "../../api";
 
 /**
  * Shared field styling for the Settings workspace. The `st-*` classes
@@ -295,9 +295,10 @@ export function SettingsPathPicker({
   clearLabel: string;
 }) {
   const browse = () => {
-    void openDialog({ directory: true, multiple: false })
+    void api
+      .pickDirectory()
       .then((selected) => {
-        if (typeof selected === "string") onChange(selected);
+        if (selected) onChange(selected);
       })
       .catch(() => {
         // Dialog unavailable (browser/mock) — typing still works.

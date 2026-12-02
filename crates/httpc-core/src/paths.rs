@@ -186,6 +186,20 @@ pub(crate) fn is_within_any(path: &Path, roots: &[PathBuf]) -> bool {
     })
 }
 
+/// Whether `path` is `root` or lives below it, resolving symlinks and
+/// lexical `..` when possible.
+///
+/// Unlike [`is_within_any`], the leaf does not have to exist yet: new
+/// save targets are compared through their nearest existing parent, so
+/// `root/out/new.json` is still inside `root`. Roots that do not exist
+/// are compared lexically (a configured output directory may be created
+/// on the first write).
+pub fn is_within_root(path: &Path, root: &Path) -> bool {
+    let target = absolute_for_compare(path);
+    let root = std::fs::canonicalize(root).unwrap_or_else(|_| absolute_for_compare(root));
+    path_within(&target, &root)
+}
+
 /// Directories to inspect for one `.http` file: its own directory first,
 /// then each ancestor up to the filesystem root (nearer first).
 pub(crate) fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
@@ -272,6 +286,31 @@ mod tests {
         ));
         assert!(!path_within(Path::new("C:/ws2/a.http"), Path::new("C:/ws")));
         assert!(path_within(Path::new("/tmp/a.http"), Path::new("/")));
+    }
+
+    #[test]
+    fn is_within_root_handles_missing_leaves_and_parent_components() {
+        let root = std::env::temp_dir().join(format!(
+            "httpc-paths-root-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(root.join("sub")).unwrap();
+
+        assert!(is_within_root(&root.join("sub/new.json"), &root));
+        assert!(is_within_root(&root.join("sub/../new.json"), &root));
+        assert!(is_within_root(&root.join("no-such-dir/new.json"), &root));
+        assert!(is_within_root(&root, &root));
+        assert!(!is_within_root(&root.join("../outside.json"), &root));
+        assert!(!is_within_root(
+            &root.with_file_name("httpc-paths-sibling"),
+            &root
+        ));
+
+        let _ = std::fs::remove_dir_all(&root);
     }
 
     #[cfg(windows)]

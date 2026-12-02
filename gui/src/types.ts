@@ -397,6 +397,8 @@ export interface AppSettings {
   /** Download an available update in the background; install still asks. */
   auto_download_updates: boolean;
   ignored_dirs: string[];
+  /** Backend-owned workspace roots; `save_settings` ignores this field. */
+  workspace_roots: string[];
   import_append_position: ImportAppendPosition;
   /** Command id → binding list overrides (see `src/keymap/commands.ts`).
    *  Absent command = factory default; `[]` = explicitly unbound. */

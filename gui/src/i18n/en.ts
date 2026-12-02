@@ -203,6 +203,7 @@ const en = {
     openFailedTitle: "Could not open file",
     createEnvFailedTitle: "Could not create environment file",
     addFolderFailedTitle: "Could not add folder",
+    removeFolderFailedTitle: "Could not remove folder",
     sourceUnreadableTitle: "Could not read source file",
     requestNotFoundTitle: "Request not found in the source file",
     closeTabTitle: "Unsaved changes",

@@ -14,7 +14,6 @@ import {
   TextInput,
 } from "@mantine/core";
 import { IconFolderOpen } from "@tabler/icons-react";
-import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import {
@@ -209,23 +208,20 @@ export function ImportDialog({
 
   const pickFile = async () => {
     if (!isTauri() || !isFileSource(source)) return;
-    let selected: string | string[] | null;
+    let selected: string | null;
     try {
-      selected = await openDialog({
-        multiple: false,
-        filters: [
-          {
-            name: t(FILE_FILTER_KEYS[source]),
-            extensions: extensionsFor(source),
-          },
-          { name: t("import.file.filters.all"), extensions: ["*"] },
-        ],
-      });
+      selected = await api.pickFile([
+        {
+          name: t(FILE_FILTER_KEYS[source]),
+          extensions: extensionsFor(source),
+        },
+        { name: t("import.file.filters.all"), extensions: ["*"] },
+      ]);
     } catch (error) {
       setActionError(String(error));
       return;
     }
-    if (typeof selected !== "string") return;
+    if (!selected) return;
     setPickedFile(selected);
     resetResult();
     try {
@@ -238,18 +234,14 @@ export function ImportDialog({
 
   const chooseDir = async () => {
     if (!isTauri()) return;
-    let selected: string | string[] | null;
+    let selected: string | null;
     try {
-      selected = await openDialog({
-        directory: true,
-        multiple: false,
-        title: t("import.target.chooseDir"),
-      });
+      selected = await api.pickDirectory(t("import.target.chooseDir"));
     } catch (error) {
       setActionError(String(error));
       return;
     }
-    if (typeof selected === "string") setTargetDir(selected);
+    if (selected) setTargetDir(selected);
   };
 
   const chooseResult = parsed?.ok ? parsed.result : null;

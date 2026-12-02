@@ -10,8 +10,10 @@ use std::path::{Path, PathBuf};
 
 use httpc_core::analyze::{self, CompletionItem, Diagnostic};
 use httpc_core::{RunOptions, RunResult, env, parser};
+use tauri_plugin_dialog::DialogExt;
 
 use crate::output_paths;
+use crate::path_policy::PathPolicy;
 use crate::settings::{AppSettings, SettingsStore};
 
 /// Whole-buffer IPC limits. They keep a runaway file or history from
@@ -56,6 +58,211 @@ fn file_access_for(
         read_roots,
         write_roots,
     }
+}
+
+/// Workspace roots the backend currently owns (settings, not the
+/// renderer's copy).
+fn configured_roots(settings: &SettingsStore) -> Vec<PathBuf> {
+    settings
+        .workspace_roots()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect()
+}
+
+/// Absolute output directories from settings. They were validated when
+/// saved (or granted by the folder picker), so opening/reading files the
+/// `<>` index resolved there is allowed; relative dirs live under a
+/// workspace root already.
+fn approved_output_roots(settings: &SettingsStore) -> Vec<PathBuf> {
+    let snapshot = settings.get_ref();
+    let mut roots = Vec::new();
+    let mut push = |value: &str| {
+        let path = Path::new(value);
+        if path.is_absolute() {
+            roots.push(path.to_path_buf());
+        }
+    };
+    push(&snapshot.response_output.dir);
+    for rule in &snapshot.response_output.rules {
+        push(&rule.path);
+    }
+    roots
+}
+
+/// Reject a path outside the configured roots and session grants.
+fn ensure_allowed(
+    path: &str,
+    action: &str,
+    settings: &SettingsStore,
+    policy: &PathPolicy,
+) -> Result<(), String> {
+    let mut roots = configured_roots(settings);
+    roots.extend(approved_output_roots(settings));
+    policy.ensure(Path::new(path), &roots, action)
+}
+
+/// Newly configured absolute output directories must be writable under
+/// the current roots/grants. Unchanged values stay trusted: they were
+/// approved when first added and a restart drops session grants.
+fn validate_output_changes(
+    current: &AppSettings,
+    draft: &AppSettings,
+    settings: &SettingsStore,
+    policy: &PathPolicy,
+) -> Result<(), String> {
+    let roots = configured_roots(settings);
+    let check = |old: &str, new: &str, label: &str| -> Result<(), String> {
+        if old == new || new.trim().is_empty() {
+            return Ok(());
+        }
+        let path = Path::new(new);
+        if path.is_relative() {
+            // Relative output dirs resolve under a configured root.
+            return Ok(());
+        }
+        policy
+            .ensure(path, &roots, "write")
+            .map_err(|error| format!("{label}: {error}"))
+    };
+    check(
+        &current.response_output.dir,
+        &draft.response_output.dir,
+        "output directory",
+    )?;
+
+    let current_rule_paths: Vec<&str> = current
+        .response_output
+        .rules
+        .iter()
+        .map(|rule| rule.path.as_str())
+        .collect();
+    for rule in &draft.response_output.rules {
+        if current_rule_paths.contains(&rule.path.as_str()) {
+            continue;
+        }
+        check("", &rule.path, "output rule")?;
+    }
+    Ok(())
+}
+
+/// One filter row for a native open dialog (frontend-provided labels).
+#[derive(Debug, serde::Deserialize)]
+pub struct FileDialogFilter {
+    pub name: String,
+    pub extensions: Vec<String>,
+}
+
+/// Add a workspace root through the native folder picker.
+///
+/// This is the only way to extend the root list: the selected folder is
+/// granted for this session and persisted as backend-owned settings.
+#[tauri::command]
+pub async fn pick_workspace_root(
+    app: tauri::AppHandle,
+    store: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+    title: Option<String>,
+) -> Result<Option<Vec<String>>, String> {
+    let mut dialog = app.dialog().file();
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    let Some(folder) = dialog.blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|error| error.to_string())?;
+    if !path.is_dir() {
+        return Err(format!("not a folder: {}", path.display()));
+    }
+    let canonical = std::fs::canonicalize(&path).map_err(to_string)?;
+    policy.grant(&canonical);
+    let store = store.inner().clone();
+    let root = canonical.to_string_lossy().into_owned();
+    let roots = tokio::task::spawn_blocking(move || store.add_workspace_root(&root))
+        .await
+        .map_err(|error| error.to_string())??;
+    Ok(Some(roots))
+}
+
+/// Drop one workspace root (the folder was unmounted, not deleted).
+#[tauri::command]
+pub async fn remove_workspace_root(
+    path: String,
+    store: tauri::State<'_, SettingsStore>,
+) -> Result<Vec<String>, String> {
+    let store = store.inner().clone();
+    tokio::task::spawn_blocking(move || store.remove_workspace_root(&path))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// One-time adoption of roots older builds kept in localStorage. Only
+/// existing directories are accepted, and only while the backend list is
+/// still empty (see [`SettingsStore::migrate_workspace_roots`]).
+#[tauri::command]
+pub async fn migrate_workspace_roots(
+    roots: Vec<String>,
+    store: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<Vec<String>, String> {
+    let existing: Vec<String> = roots
+        .into_iter()
+        .filter(|root| Path::new(root).is_dir())
+        .collect();
+    for root in &existing {
+        policy.grant(Path::new(root));
+    }
+    let store = store.inner().clone();
+    tokio::task::spawn_blocking(move || store.migrate_workspace_roots(existing))
+        .await
+        .map_err(|error| error.to_string())?
+}
+
+/// Open-file picker. The selected file is granted for this session so
+/// the subsequent `open_file` / `save_file` calls pass the policy.
+#[tauri::command]
+pub async fn pick_file(
+    app: tauri::AppHandle,
+    policy: tauri::State<'_, PathPolicy>,
+    filters: Vec<FileDialogFilter>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file();
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    for filter in filters {
+        let extensions: Vec<&str> = filter.extensions.iter().map(String::as_str).collect();
+        dialog = dialog.add_filter(filter.name, &extensions);
+    }
+    let Some(file) = dialog.blocking_pick_file() else {
+        return Ok(None);
+    };
+    let path = file.into_path().map_err(|error| error.to_string())?;
+    let canonical = std::fs::canonicalize(&path).map_err(to_string)?;
+    policy.grant(&canonical);
+    Ok(Some(canonical.to_string_lossy().into_owned()))
+}
+
+/// Folder picker for settings that write files (response output).
+#[tauri::command]
+pub async fn pick_directory(
+    app: tauri::AppHandle,
+    policy: tauri::State<'_, PathPolicy>,
+    title: Option<String>,
+) -> Result<Option<String>, String> {
+    let mut dialog = app.dialog().file();
+    if let Some(title) = title {
+        dialog = dialog.set_title(title);
+    }
+    let Some(folder) = dialog.blocking_pick_folder() else {
+        return Ok(None);
+    };
+    let path = folder.into_path().map_err(|error| error.to_string())?;
+    let canonical = std::fs::canonicalize(&path).map_err(to_string)?;
+    policy.grant(&canonical);
+    Ok(Some(canonical.to_string_lossy().into_owned()))
 }
 
 /// `<app_cache_dir>/httpc-script-cache` — disk cache for interceptor
@@ -117,7 +324,12 @@ fn summarize(file: &parser::HttpFile) -> Vec<RequestSummary> {
 /// Parse failures do not fail the open (the file may be mid-edit);
 /// `requests` is then empty and diagnostics explain what is wrong.
 #[tauri::command]
-pub async fn open_file(path: String) -> Result<OpenedFile, String> {
+pub async fn open_file(
+    path: String,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<OpenedFile, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
     tokio::task::spawn_blocking(move || {
         let file_path = PathBuf::from(&path);
         let content = httpc_core::fs_io::read_to_string_capped(
@@ -160,7 +372,13 @@ pub async fn open_file(path: String) -> Result<OpenedFile, String> {
 /// error when the buffer does not parse; the frontend keeps the last
 /// good list in that case.
 #[tauri::command]
-pub fn list_requests(path: String, content: String) -> Result<Vec<RequestSummary>, String> {
+pub fn list_requests(
+    path: String,
+    content: String,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<Vec<RequestSummary>, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
     let file = parser::parse_str(&content, Path::new(&path)).map_err(to_string)?;
     Ok(summarize(&file))
 }
@@ -169,7 +387,12 @@ pub fn list_requests(path: String, content: String) -> Result<Vec<RequestSummary
 /// name completions inside interceptor scripts, where the target file
 /// is usually not open in a tab (no buffer to re-parse).
 #[tauri::command]
-pub fn requests_in_file(path: String) -> Result<Vec<RequestSummary>, String> {
+pub fn requests_in_file(
+    path: String,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<Vec<RequestSummary>, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
     let file = parser::parse_file(Path::new(&path)).map_err(to_string)?;
     Ok(summarize(&file))
 }
@@ -180,7 +403,10 @@ pub fn diagnostics(
     path: String,
     content: String,
     environment: Option<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<Vec<Diagnostic>, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
     let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
     Ok(analyze::diagnostics(&content, Path::new(&path), &vars))
 }
@@ -196,7 +422,9 @@ pub fn completions(
     column: usize,
     environment: Option<String>,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<Vec<CompletionItem>, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
     let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
     let ignore_case = settings.get_ref().completion_ignore_case;
     Ok(analyze::completions(&content, line, column, &vars, ignore_case))
@@ -243,8 +471,10 @@ pub struct RunOutcome {
 pub async fn run(
     request: RunRequest,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
     app: tauri::AppHandle,
 ) -> Result<RunOutcome, String> {
+    ensure_allowed(&request.path, "read", &settings, &policy)?;
     let RunRequest {
         path,
         content,
@@ -258,7 +488,7 @@ pub async fn run(
     let cli_vars = env::parse_var_assignments(&vars).map_err(to_string)?;
     let file_path = PathBuf::from(&path);
     let roots = output_paths::parse_roots(&roots);
-    let file_access = file_access_for(&file_path, &roots);
+    let mut file_access = file_access_for(&file_path, &roots);
     // Copy just the transport/output-relevant bits before any await; the
     // full AppSettings (including `ignored_dirs`) need not be cloned.
     let (exec, interceptors, output_resolution, trace_scripts) = {
@@ -275,6 +505,12 @@ pub async fn run(
             snapshot.script_debug,
         )
     };
+    // The configured output directory is an approved target: it was
+    // validated by `save_settings` or granted by the folder picker.
+    if let Some(Ok(Some(dir))) = &output_resolution {
+        file_access.read_roots.push(dir.clone());
+        file_access.write_roots.push(dir.clone());
+    }
     // A bad relative path is a warning, not a failed run: skip the save
     // and let the frontend surface `auto_save_error`.
     let (auto_save, auto_save_dir, output_error) = match output_resolution {
@@ -355,6 +591,20 @@ pub struct ResolvedRequest {
 /// hooks are skipped — no network call happens here.
 #[tauri::command]
 pub async fn resolve_request(
+    path: String,
+    content: String,
+    line: usize,
+    environment: Option<String>,
+    roots: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<ResolvedRequest, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
+    resolve_request_inner(path, content, line, environment, roots).await
+}
+
+/// Validation-free core of [`resolve_request`] (unit tests call this).
+async fn resolve_request_inner(
     path: String,
     content: String,
     line: usize,
@@ -441,8 +691,13 @@ pub struct ScriptRunRequest {
 pub async fn run_script(
     request: ScriptRunRequest,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
     app: tauri::AppHandle,
 ) -> Result<httpc_core::intercept::ScriptPreviewReport, String> {
+    ensure_allowed(&request.script_path, "read", &settings, &policy)?;
+    if let Some(http_path) = request.http_path.as_deref() {
+        ensure_allowed(http_path, "read", &settings, &policy)?;
+    }
     // Nested `runRequest` targets resolve like a normal run: the
     // workspace roots plus the context file's own directory. Without
     // this the preview would read files a run refuses.
@@ -483,7 +738,9 @@ pub async fn index_response_refs(
     content: String,
     roots: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<std::collections::BTreeMap<String, String>, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
     let output = settings.get_ref().response_output.clone();
     let roots = output_paths::parse_roots(&roots);
     tokio::task::spawn_blocking(move || {
@@ -519,7 +776,17 @@ pub enum SaveOutcome {
 /// Read a text file for external-change detection. `None` means the file
 /// is gone (deleted or renamed); other IO errors stay errors.
 #[tauri::command]
-pub async fn read_file(path: String) -> Result<Option<String>, String> {
+pub async fn read_file(
+    path: String,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<Option<String>, String> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
+    read_file_inner(path).await
+}
+
+/// Validation-free core of [`read_file`] (unit tests call this).
+async fn read_file_inner(path: String) -> Result<Option<String>, String> {
     tokio::task::spawn_blocking(move || {
         match httpc_core::fs_io::read_to_string_capped(
             Path::new(&path),
@@ -546,6 +813,18 @@ pub async fn read_file(path: String) -> Result<Option<String>, String> {
 /// autosave/focus-loss saves ordered.
 #[tauri::command]
 pub async fn save_file(
+    path: String,
+    content: String,
+    expected_content: Option<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<SaveOutcome, String> {
+    ensure_allowed(&path, "write", &settings, &policy)?;
+    save_file_inner(path, content, expected_content).await
+}
+
+/// Validation-free core of [`save_file`] (unit tests call this).
+async fn save_file_inner(
     path: String,
     content: String,
     expected_content: Option<String>,
@@ -650,7 +929,10 @@ pub fn jump_variable(
     content: String,
     name: String,
     environment: Option<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Option<VariableDefinition> {
+    ensure_allowed(&path, "read", &settings, &policy).ok()?;
     let target = httpc_core::navigate::variable_definition(
         Path::new(&path),
         &content,
@@ -678,7 +960,9 @@ pub fn jump_file_reference(
     roots: Vec<String>,
     response_ref: bool,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Option<String> {
+    ensure_allowed(&path, "read", &settings, &policy).ok()?;
     let http_path = Path::new(&path);
     let vars = httpc_core::context_vars_union(http_path, environment.as_deref());
     if response_ref {
@@ -727,7 +1011,9 @@ pub fn effective_proxy(settings: tauri::State<'_, SettingsStore>) -> Option<Stri
 pub async fn save_settings(
     settings: AppSettings,
     store: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<(), String> {
+    validate_output_changes(&store.get(), &settings, &store, &policy)?;
     let store = store.inner().clone();
     tokio::task::spawn_blocking(move || store.save_from_frontend(settings))
         .await
@@ -761,7 +1047,18 @@ pub async fn test_connection(
 /// already exists — creation must never clobber an existing file
 /// (overwriting is `save_file`'s job, after an explicit save).
 #[tauri::command]
-pub async fn create_file(path: String, content: String) -> Result<(), String> {
+pub async fn create_file(
+    path: String,
+    content: String,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<(), String> {
+    ensure_allowed(&path, "write", &settings, &policy)?;
+    create_file_inner(path, content).await
+}
+
+/// Validation-free core of [`create_file`] (unit tests call this).
+async fn create_file_inner(path: String, content: String) -> Result<(), String> {
     if content.len() as u64 > MAX_EDITOR_FILE_BYTES {
         return Err(format!(
             "new file is too large ({} bytes; limit {} bytes)",
@@ -807,7 +1104,11 @@ pub async fn create_file(path: String, content: String) -> Result<(), String> {
 pub async fn scan_workspace(
     folders: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<Vec<httpc_core::workspace::ScanNode>, String> {
+    for folder in &folders {
+        ensure_allowed(folder, "scan", &settings, &policy)?;
+    }
     let ignored_dirs = settings.get_ref().ignored_dirs.clone();
     tokio::task::spawn_blocking(move || {
         let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
@@ -824,7 +1125,11 @@ pub async fn scan_workspace(
 pub async fn list_workspace_dirs(
     folders: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<Vec<httpc_core::workspace::ScanNode>, String> {
+    for folder in &folders {
+        ensure_allowed(folder, "scan", &settings, &policy)?;
+    }
     let ignored_dirs = settings.get_ref().ignored_dirs.clone();
     tokio::task::spawn_blocking(move || {
         let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
@@ -860,7 +1165,7 @@ mod tests {
         let root = temp_workspace("create");
         let target = root.join("new.http");
 
-        create_file(
+        create_file_inner(
             target.to_string_lossy().into_owned(),
             "GET http://a/\n".to_string(),
         )
@@ -868,7 +1173,7 @@ mod tests {
         .expect("first create succeeds");
         assert_eq!(fs::read_to_string(&target).unwrap(), "GET http://a/\n");
 
-        let err = create_file(
+        let err = create_file_inner(
             target.to_string_lossy().into_owned(),
             "GET http://b/\n".to_string(),
         )
@@ -889,7 +1194,7 @@ mod tests {
         let root = temp_workspace("create-nested");
         let target = root.join("a/b/c.http");
 
-        create_file(
+        create_file_inner(
             target.to_string_lossy().into_owned(),
             "GET http://a/\n".to_string(),
         )
@@ -897,7 +1202,7 @@ mod tests {
         .expect("nested create succeeds");
         assert_eq!(fs::read_to_string(&target).unwrap(), "GET http://a/\n");
 
-        let err = create_file(
+        let err = create_file_inner(
             target.to_string_lossy().into_owned(),
             "GET http://b/\n".to_string(),
         )
@@ -921,7 +1226,7 @@ mod tests {
         fs::write(&target, "base\n").unwrap();
 
         // Matching snapshot → write.
-        let outcome = save_file(
+        let outcome = save_file_inner(
             target_text.clone(),
             "mine\n".to_string(),
             Some("base\n".to_string()),
@@ -932,7 +1237,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&target).unwrap(), "mine\n");
 
         // Stale snapshot → conflict, disk untouched, current content returned.
-        let outcome = save_file(
+        let outcome = save_file_inner(
             target_text,
             "other\n".to_string(),
             Some("base\n".to_string()),
@@ -950,14 +1255,14 @@ mod tests {
         // Expected None + missing → create.
         let created = root.join("new.http");
         let created_text = created.to_string_lossy().into_owned();
-        let outcome = save_file(created_text.clone(), "new\n".to_string(), None)
+        let outcome = save_file_inner(created_text.clone(), "new\n".to_string(), None)
             .await
             .expect("create succeeds");
         assert!(matches!(outcome, SaveOutcome::Saved));
         assert_eq!(fs::read_to_string(&created).unwrap(), "new\n");
 
         // Expected None + existing → conflict.
-        let outcome = save_file(created_text, "clobber\n".to_string(), None)
+        let outcome = save_file_inner(created_text, "clobber\n".to_string(), None)
             .await
             .expect("conflict is not an error");
         match outcome {
@@ -969,7 +1274,7 @@ mod tests {
         assert_eq!(fs::read_to_string(&created).unwrap(), "new\n");
 
         // Expected Some + missing → conflict with None.
-        let outcome = save_file(
+        let outcome = save_file_inner(
             root.join("gone.http").to_string_lossy().into_owned(),
             "x\n".to_string(),
             Some("old\n".to_string()),
@@ -993,7 +1298,7 @@ mod tests {
         let target_text = target.to_string_lossy().into_owned();
         fs::write(&target, "base\n").unwrap();
 
-        let outcome = save_file(
+        let outcome = save_file_inner(
             target_text,
             "next\n".to_string(),
             Some("base\n".to_string()),
@@ -1021,7 +1326,7 @@ mod tests {
         fs::write(&target, "base\n").unwrap();
 
         let content = "x".repeat(MAX_EDITOR_FILE_BYTES as usize + 1);
-        let error = save_file(target_text, content, Some("base\n".to_string()))
+        let error = save_file_inner(target_text, content, Some("base\n".to_string()))
             .await
             .expect_err("oversized buffer must be rejected");
         assert!(error.contains("too large"), "{error}");
@@ -1037,13 +1342,13 @@ mod tests {
         fs::write(&target, "hello\n").unwrap();
 
         assert_eq!(
-            read_file(target.to_string_lossy().into_owned())
+            read_file_inner(target.to_string_lossy().into_owned())
                 .await
                 .expect("read succeeds"),
             Some("hello\n".to_string())
         );
         assert_eq!(
-            read_file(root.join("missing.http").to_string_lossy().into_owned())
+            read_file_inner(root.join("missing.http").to_string_lossy().into_owned())
                 .await
                 .expect("missing is not an error"),
             None
@@ -1065,7 +1370,7 @@ mod tests {
         let http = root.join("req.http");
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             2, // request line (`### a` is line 1)
@@ -1094,7 +1399,7 @@ mod tests {
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1124,7 +1429,7 @@ mod tests {
         let http = root.join("req.http");
         fs::write(&http, &content).unwrap();
 
-        let error = resolve_request(
+        let error = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content,
             3,
@@ -1154,7 +1459,7 @@ mod tests {
         let content = "### a\nGET http://localhost/api\nX-Override: mine\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             2,
@@ -1192,17 +1497,17 @@ mod tests {
         fs::write(&http, content).unwrap();
         let path = http.to_string_lossy().into_owned();
 
-        let second = resolve_request(path.clone(), content.to_string(), 7, None, Vec::new())
+        let second = resolve_request_inner(path.clone(), content.to_string(), 7, None, Vec::new())
             .await
             .expect("request 2's line resolves to request 2");
         assert_eq!(second.request.expect("present").url, "http://two/");
 
-        let body_err = resolve_request(path.clone(), content.to_string(), 4, None, Vec::new())
+        let body_err = resolve_request_inner(path.clone(), content.to_string(), 4, None, Vec::new())
             .await
             .expect_err("a body line is not a request line — no walk-back");
         assert!(body_err.contains("no request on line 4"), "{body_err}");
 
-        let separator_err = resolve_request(path, content.to_string(), 6, None, Vec::new())
+        let separator_err = resolve_request_inner(path, content.to_string(), 6, None, Vec::new())
             .await
             .expect_err("a separator line is not a request line");
         assert!(separator_err.contains("no request on line 6"), "{separator_err}");
@@ -1219,7 +1524,7 @@ mod tests {
 
         // A buffer without any request has nothing to resolve.
         let empty =
-            resolve_request(path.clone(), "# just a comment\n".to_string(), 1, None, Vec::new())
+            resolve_request_inner(path.clone(), "# just a comment\n".to_string(), 1, None, Vec::new())
                 .await
                 .expect_err("no request → nothing to copy");
         assert!(!empty.is_empty(), "{empty}");
@@ -1228,7 +1533,7 @@ mod tests {
         // even though the request line itself is intact. The frontend keeps
         // the last good request list, so the menu can still be open here.
         let broken =
-            resolve_request(path, "GET http://ok/\nX-Token\n".to_string(), 1, None, Vec::new())
+            resolve_request_inner(path, "GET http://ok/\nX-Token\n".to_string(), 1, None, Vec::new())
                 .await
                 .expect_err("malformed header → nothing to copy");
         assert!(
@@ -1251,7 +1556,7 @@ mod tests {
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1289,7 +1594,7 @@ mod tests {
         let content = "GET http://localhost/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1322,7 +1627,7 @@ mod tests {
         let content = "GET http://localhost/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1356,7 +1661,7 @@ mod tests {
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1385,7 +1690,7 @@ mod tests {
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1419,7 +1724,7 @@ mod tests {
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1458,7 +1763,7 @@ mod tests {
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
 
-        let outcome = resolve_request(
+        let outcome = resolve_request_inner(
             http.to_string_lossy().into_owned(),
             content.to_string(),
             1,
@@ -1471,6 +1776,98 @@ mod tests {
         assert!(outcome.resolved);
         assert!(outcome.warning.is_none());
         assert_eq!(request.url, "https://session.example.com/api");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn path_policy_rejects_outside_paths_and_accepts_roots_and_grants() {
+        let root = temp_workspace("policy");
+        let ws = root.join("ws");
+        fs::create_dir_all(&ws).unwrap();
+        let settings = SettingsStore::open(root.join("settings.toml"));
+        settings
+            .add_workspace_root(ws.to_string_lossy().as_ref())
+            .unwrap();
+        let policy = PathPolicy::default();
+
+        assert!(
+            ensure_allowed(
+                ws.join("a.http").to_string_lossy().as_ref(),
+                "read",
+                &settings,
+                &policy
+            )
+            .is_ok()
+        );
+        assert!(
+            ensure_allowed(
+                root.join("outside.http").to_string_lossy().as_ref(),
+                "read",
+                &settings,
+                &policy
+            )
+            .is_err()
+        );
+
+        let picked = root.join("picked.http");
+        fs::write(&picked, "GET https://example.com/\n").unwrap();
+        policy.grant(&picked);
+        assert!(
+            ensure_allowed(
+                picked.to_string_lossy().as_ref(),
+                "read",
+                &settings,
+                &policy
+            )
+            .is_ok()
+        );
+        assert!(
+            ensure_allowed(
+                root.join("sibling.http").to_string_lossy().as_ref(),
+                "read",
+                &settings,
+                &policy
+            )
+            .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn changed_absolute_output_dirs_need_a_trusted_root() {
+        let root = temp_workspace("output-policy");
+        let ws = root.join("ws");
+        let outside = root.join("out");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let settings = SettingsStore::open(root.join("settings.toml"));
+        settings
+            .add_workspace_root(ws.to_string_lossy().as_ref())
+            .unwrap();
+        let policy = PathPolicy::default();
+
+        let current = settings.get();
+        let mut draft = current.clone();
+        draft.response_output.dir = outside.to_string_lossy().into_owned();
+        assert!(validate_output_changes(&current, &draft, &settings, &policy).is_err());
+
+        // A picker grant (or a path inside a root) is accepted.
+        policy.grant(&outside);
+        assert!(validate_output_changes(&current, &draft, &settings, &policy).is_ok());
+
+        draft.response_output.dir = ws.join("out").to_string_lossy().into_owned();
+        assert!(validate_output_changes(&current, &draft, &settings, &policy).is_ok());
+
+        // Relative output dirs resolve under a root.
+        draft.response_output.dir = "out".into();
+        assert!(validate_output_changes(&current, &draft, &settings, &policy).is_ok());
+
+        // Unchanged absolute values stay trusted across restarts.
+        let mut trusted = current.clone();
+        trusted.response_output.dir = outside.to_string_lossy().into_owned();
+        assert!(validate_output_changes(&trusted, &trusted, &settings, &policy).is_ok());
 
         let _ = fs::remove_dir_all(&root);
     }

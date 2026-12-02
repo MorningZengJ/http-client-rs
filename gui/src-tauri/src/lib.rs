@@ -1,5 +1,6 @@
 mod commands;
 mod output_paths;
+mod path_policy;
 mod security;
 mod settings;
 mod trash_ops;
@@ -16,6 +17,7 @@ pub fn run() {
         .plugin(tauri_plugin_process::init())
         .manage(watcher::WorkspaceWatchState::default())
         .manage(trash_ops::DeleteStacks::default())
+        .manage(path_policy::PathPolicy::default())
         .setup(|app| {
             use tauri::Manager;
             // `<app_config_dir>/settings.toml` — the single source of
@@ -26,6 +28,11 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::open_file,
+            commands::pick_file,
+            commands::pick_directory,
+            commands::pick_workspace_root,
+            commands::remove_workspace_root,
+            commands::migrate_workspace_roots,
             commands::list_requests,
             commands::requests_in_file,
             commands::diagnostics,

@@ -16,6 +16,9 @@ use tauri::{AppHandle, Manager};
 
 use httpc_core::paths::{path_key, path_within};
 
+use crate::path_policy::PathPolicy;
+use crate::settings::SettingsStore;
+
 const STACK_CAP: usize = 50;
 const RESTORE_SUPPORTED: bool = cfg!(any(
     target_os = "windows",
@@ -94,7 +97,17 @@ pub async fn delete_paths(
     app: AppHandle,
     paths: Vec<String>,
     roots: Vec<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
 ) -> Result<DeleteOutcome, String> {
+    let configured: Vec<PathBuf> = settings
+        .workspace_roots()
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    for root in &roots {
+        policy.ensure(Path::new(root), &configured, "delete")?;
+    }
     tokio::task::spawn_blocking(move || delete_blocking(&app, paths, roots))
         .await
         .map_err(|error| error.to_string())?
@@ -157,6 +170,22 @@ pub async fn redo_delete(
     }
 }
 
+/// Keep backend-owned workspace roots in step with deletions and
+/// restores: a deleted mount disappears, undo/redo re-adds or removes it.
+fn sync_workspace_roots(app: &AppHandle, add: &[String], remove: &[String]) {
+    let store = app.state::<SettingsStore>().inner().clone();
+    for root in remove {
+        if let Err(error) = store.remove_workspace_root(root) {
+            eprintln!("failed to remove workspace root {root}: {error}");
+        }
+    }
+    for root in add {
+        if let Err(error) = store.add_workspace_root(root) {
+            eprintln!("failed to restore workspace root {root}: {error}");
+        }
+    }
+}
+
 fn delete_blocking(
     app: &AppHandle,
     paths: Vec<String>,
@@ -169,6 +198,9 @@ fn delete_blocking(
         removed_roots,
         items,
     } = deletion;
+    // A deleted mount disappears from the backend-owned root list; undo
+    // puts it back.
+    sync_workspace_roots(app, &[], &removed_roots);
 
     let state = app.state::<DeleteStacks>();
     let mut stacks = state
@@ -248,6 +280,7 @@ fn undo_blocking(app: &AppHandle) -> Result<Option<UndoOutcome>, String> {
         })
         .cloned()
         .collect();
+    sync_workspace_roots(app, &restored_roots, &[]);
 
     let (can_undo, can_redo) = {
         let mut stacks = state
@@ -336,6 +369,7 @@ fn redo_blocking(app: &AppHandle, roots: Vec<String>) -> Result<Option<RedoOutco
         removed_roots,
         items,
     } = deletion;
+    sync_workspace_roots(app, &[], &removed_roots);
 
     let (can_undo, can_redo) = {
         let mut stacks = state
