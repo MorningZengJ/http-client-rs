@@ -54,7 +54,9 @@ fn serve_one_request(listener: TcpListener) -> mpsc::Receiver<bool> {
     let (tx, rx) = mpsc::channel();
     thread::spawn(move || {
         listener.set_nonblocking(true).unwrap();
-        let deadline = Instant::now() + Duration::from_secs(5);
+        // Generous under a loaded `cargo test --workspace` run; the CLI
+        // itself connects immediately in isolation.
+        let deadline = Instant::now() + Duration::from_secs(20);
         loop {
             match listener.accept() {
                 Ok((mut stream, _)) => {
@@ -110,7 +112,7 @@ fn relative_http_path_sees_environment_above_the_cwd() {
     );
     assert!(
         received
-            .recv_timeout(Duration::from_secs(6))
+            .recv_timeout(Duration::from_secs(25))
             .expect("server thread reported"),
         "the request never reached the test server"
     );

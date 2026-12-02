@@ -44,6 +44,20 @@ pub use chain::{
 };
 pub use error::{ErrorInfo, HttpcError, display_chain};
 
+/// Optional filesystem allowlist for request-controlled file references.
+///
+/// The CLI leaves [`RunOptions::file_access`] as `None` (unrestricted).
+/// The GUI builds it from the mounted workspace roots plus the `.http`
+/// file's own directory, so a malicious `.http` cannot read or write
+/// arbitrary files through `< file` / `>>` directives.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileAccessPolicy {
+    /// Directories a request may read `< file` references from.
+    pub read_roots: Vec<PathBuf>,
+    /// Directories a request may write `>>` / `>>!` targets to.
+    pub write_roots: Vec<PathBuf>,
+}
+
 /// High-level options for [`run_file`] / [`run_all`].
 #[derive(Debug, Clone, Default)]
 pub struct RunOptions {
@@ -59,6 +73,10 @@ pub struct RunOptions {
     /// Disk cache root for interceptor online modules and TS output;
     /// `None` keeps any caching in-memory only (CLI one-shots).
     pub script_cache_dir: Option<PathBuf>,
+    /// Optional allowlist for `< file` body references and `>>` save
+    /// targets. `None` = unrestricted (CLI). The GUI supplies the mounted
+    /// workspace roots plus the `.http` file's own directory.
+    pub file_access: Option<FileAccessPolicy>,
     /// Auto-save every response body beside the `.http` file as
     /// `YYYY-MM-DDTHHMMSS.<status>.<ext>` (local wall clock) after a
     /// successful run. GUI-only; the CLI keeps `>>` as its only save

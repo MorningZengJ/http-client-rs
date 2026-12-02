@@ -30,6 +30,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::error::{HttpcError, Result};
+use crate::FileAccessPolicy;
 
 /// Per-request flags parsed from `# @name` directive comments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
@@ -121,17 +122,34 @@ impl HttpFile {
 
 /// Read and parse a `.http` file from disk.
 pub fn parse_file(path: impl AsRef<Path>) -> Result<HttpFile> {
+    parse_file_with(path, None)
+}
+
+/// [`parse_file`] with an optional request-controlled file allowlist.
+pub fn parse_file_with(
+    path: impl AsRef<Path>,
+    file_access: Option<&FileAccessPolicy>,
+) -> Result<HttpFile> {
     let path = path.as_ref();
     let content = std::fs::read_to_string(path).map_err(|source| HttpcError::Io {
         path: path.to_path_buf(),
         source,
     })?;
-    parse_str(&content, path)
+    parse_str_with(&content, path, file_access)
 }
 
 /// Parse `.http` content already in memory. `< file` references are
 /// resolved relative to `path`'s directory.
 pub fn parse_str(content: &str, path: impl AsRef<Path>) -> Result<HttpFile> {
+    parse_str_with(content, path, None)
+}
+
+/// [`parse_str`] with an optional request-controlled file allowlist.
+pub fn parse_str_with(
+    content: &str,
+    path: impl AsRef<Path>,
+    file_access: Option<&FileAccessPolicy>,
+) -> Result<HttpFile> {
     let path = path.as_ref().to_path_buf();
     // Strip UTF-8 BOM (Windows editors add it) and normalize all line endings.
     let content = crate::text::strip_bom(content);
@@ -146,7 +164,7 @@ pub fn parse_str(content: &str, path: impl AsRef<Path>) -> Result<HttpFile> {
     for (idx, line) in lines.iter().enumerate() {
         let line_no = idx + 1;
         if let Some(rest) = line.strip_prefix("###") {
-            if let Some(req) = parse_block(&block, pending_name.take(), &path)? {
+            if let Some(req) = parse_block(&block, pending_name.take(), &path, file_access)? {
                 requests.push(req);
             }
             block.clear();
@@ -156,7 +174,7 @@ pub fn parse_str(content: &str, path: impl AsRef<Path>) -> Result<HttpFile> {
         }
         block.push((line_no, line));
     }
-    if let Some(req) = parse_block(&block, pending_name, &path)? {
+    if let Some(req) = parse_block(&block, pending_name, &path, file_access)? {
         requests.push(req);
     }
 
@@ -214,6 +232,7 @@ fn parse_block(
     lines: &[(usize, &str)],
     name: Option<String>,
     path: &Path,
+    file_access: Option<&FileAccessPolicy>,
 ) -> Result<Option<HttpRequest>> {
     let mut parts = BlockParts::default();
 
@@ -306,7 +325,7 @@ fn parse_block(
         body_lines.pop();
     }
     let body = if in_body && !body_lines.is_empty() {
-        Some(expand_body_file_refs(&body_lines, path)?)
+        Some(expand_body_file_refs(&body_lines, path, file_access)?)
     } else {
         None
     };
@@ -462,18 +481,26 @@ fn flags_from_directives(directives: &[String]) -> RequestFlags {
 /// matching lines are replaced in place (multipart-style usage). Read
 /// failures are reported with the reference's line number so editors can
 /// place a marker.
-fn expand_body_file_refs(lines: &[(usize, &str)], http_path: &Path) -> Result<String> {
+/// Body files are text; refuse anything larger than an editor buffer
+/// instead of materializing an arbitrary file into memory.
+const MAX_BODY_FILE_BYTES: u64 = 16 * 1024 * 1024;
+
+fn expand_body_file_refs(
+    lines: &[(usize, &str)],
+    http_path: &Path,
+    file_access: Option<&FileAccessPolicy>,
+) -> Result<String> {
     if lines.len() == 1
         && let Some(target) = file_ref_target(lines[0].1)
     {
-        return read_file_ref(target, lines[0].0, http_path);
+        return read_file_ref(target, lines[0].0, http_path, file_access);
     }
 
     let mut out: Vec<String> = Vec::with_capacity(lines.len());
     for (line_no, line) in lines {
         match file_ref_target(line) {
             Some(target) => {
-                let content = read_file_ref(target, *line_no, http_path)?;
+                let content = read_file_ref(target, *line_no, http_path, file_access)?;
                 let mut content_lines = content.split('\n').collect::<Vec<&str>>();
                 // Drop the file's single trailing newline so splicing does
                 // not accumulate blank lines.
@@ -500,13 +527,32 @@ fn file_ref_target(line: &str) -> Option<&str> {
     if target.is_empty() { None } else { Some(target) }
 }
 
-fn read_file_ref(target: &str, line: usize, http_path: &Path) -> Result<String> {
+fn read_file_ref(
+    target: &str,
+    line: usize,
+    http_path: &Path,
+    file_access: Option<&FileAccessPolicy>,
+) -> Result<String> {
     let base = http_path.parent().unwrap_or_else(|| Path::new("."));
     let resolved = base.join(target);
-    std::fs::read_to_string(&resolved).map_err(|source| HttpcError::Parse {
-        path: http_path.to_path_buf(),
-        line,
-        message: format!("cannot read file reference {target:?}: {source}"),
+    if let Some(policy) = file_access
+        && !crate::paths::is_within_any(&resolved, &policy.read_roots)
+    {
+        return Err(HttpcError::Parse {
+            path: http_path.to_path_buf(),
+            line,
+            message: format!(
+                "file reference is outside the workspace: {}",
+                resolved.display()
+            ),
+        });
+    }
+    crate::fs_io::read_to_string_capped(&resolved, MAX_BODY_FILE_BYTES).map_err(|error| {
+        HttpcError::Parse {
+            path: http_path.to_path_buf(),
+            line,
+            message: format!("cannot read file reference {target:?}: {error}"),
+        }
     })
 }
 
@@ -807,6 +853,50 @@ mod tests {
                 assert!(message.contains("missing.txt"), "message: {message}");
             }
             other => panic!("unexpected result: {other:?}"),
+        }
+    }
+
+    #[test]
+    fn file_reference_inside_the_access_policy_is_allowed() {
+        let dir = TempDir::new();
+        dir.write("payload.json", "{\"from\":\"file\"}");
+        let http = dir.write(
+            "test.http",
+            "POST http://a/\nContent-Type: application/json\n\n< ./payload.json\n",
+        );
+        let policy = FileAccessPolicy {
+            read_roots: vec![dir.0.clone()],
+            write_roots: Vec::new(),
+        };
+
+        let file = parse_file_with(&http, Some(&policy)).unwrap();
+        assert_eq!(
+            file.requests[0].body.as_deref(),
+            Some("{\"from\":\"file\"}")
+        );
+    }
+
+    #[test]
+    fn file_reference_outside_the_access_policy_is_rejected() {
+        let dir = TempDir::new();
+        let outside = TempDir::new();
+        let secret = outside.write("secret.txt", "top-secret");
+        let content = format!("POST http://a/\n\n< {}\n", secret.display());
+        let http = dir.write("test.http", &content);
+        let policy = FileAccessPolicy {
+            read_roots: vec![dir.0.clone()],
+            write_roots: Vec::new(),
+        };
+
+        match parse_file_with(&http, Some(&policy)) {
+            Err(HttpcError::Parse { line, message, .. }) => {
+                assert_eq!(line, 3, "reference sits on line 3");
+                assert!(
+                    message.contains("outside the workspace"),
+                    "message: {message}"
+                );
+            }
+            other => panic!("expected a policy error, got {other:?}"),
         }
     }
 

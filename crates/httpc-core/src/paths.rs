@@ -169,6 +169,23 @@ pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
     path_key(a) == path_key(b)
 }
 
+/// Whether `path` lives under at least one **existing** root.
+///
+/// Missing/stale roots grant nothing, so a deleted workspace folder can
+/// never re-authorize writes by being recreated implicitly. Comparison is
+/// component-aware and canonicalizes the path when possible.
+pub(crate) fn is_within_any(path: &Path, roots: &[PathBuf]) -> bool {
+    if roots.is_empty() {
+        return false;
+    }
+    let target = absolute_for_compare(path);
+    roots.iter().any(|root| {
+        std::fs::canonicalize(root)
+            .map(|root| path_within(&target, &root))
+            .unwrap_or(false)
+    })
+}
+
 /// Directories to inspect for one `.http` file: its own directory first,
 /// then each ancestor up to the filesystem root (nearer first).
 pub(crate) fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
@@ -380,5 +397,52 @@ mod tests {
         if cfg!(unix) {
             assert!(!paths_equal(Path::new("/tmp/A"), Path::new("/tmp/a")));
         }
+    }
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            use std::sync::atomic::{AtomicU64, Ordering};
+            static SEQ: AtomicU64 = AtomicU64::new(0);
+            let dir = std::env::temp_dir().join(format!(
+                "httpc-paths-test-{}-{}",
+                std::process::id(),
+                SEQ.fetch_add(1, Ordering::Relaxed)
+            ));
+            let _ = std::fs::remove_dir_all(&dir);
+            std::fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = std::fs::remove_dir_all(&self.0);
+        }
+    }
+
+    #[test]
+    fn within_any_requires_an_existing_root() {
+        let root = TempDir::new();
+        let other = TempDir::new();
+
+        // A not-yet-created file below the root is allowed.
+        assert!(is_within_any(
+            &root.0.join("sub").join("a.txt"),
+            std::slice::from_ref(&root.0)
+        ));
+        // A sibling tree is not.
+        assert!(!is_within_any(
+            &other.0.join("a.txt"),
+            std::slice::from_ref(&root.0)
+        ));
+        // A stale/missing root grants nothing.
+        assert!(!is_within_any(
+            &root.0.join("a.txt"),
+            &[root.0.join("missing-root")]
+        ));
+        // No policy roots grants nothing.
+        assert!(!is_within_any(&root.0.join("a.txt"), &[]));
     }
 }

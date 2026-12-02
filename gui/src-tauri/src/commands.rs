@@ -39,6 +39,25 @@ fn context_warning(error: httpc_core::HttpcError) -> String {
     to_string(error)
 }
 
+/// Request-controlled file allowlist for `< file` body references and
+/// `>>` save targets: mounted workspace roots plus the `.http` file's
+/// own directory. The CLI never sets a policy, so it stays unrestricted.
+fn file_access_for(
+    file_path: &Path,
+    roots: &[PathBuf],
+) -> httpc_core::FileAccessPolicy {
+    let mut read_roots = roots.to_vec();
+    let mut write_roots = roots.to_vec();
+    if let Some(parent) = file_path.parent() {
+        read_roots.push(parent.to_path_buf());
+        write_roots.push(parent.to_path_buf());
+    }
+    httpc_core::FileAccessPolicy {
+        read_roots,
+        write_roots,
+    }
+}
+
 /// `<app_cache_dir>/httpc-script-cache` — disk cache for interceptor
 /// online modules and stripped TS output (shared by `run` and
 /// `clear_script_cache` so both always target the same directory).
@@ -239,6 +258,7 @@ pub async fn run(
     let cli_vars = env::parse_var_assignments(&vars).map_err(to_string)?;
     let file_path = PathBuf::from(&path);
     let roots = output_paths::parse_roots(&roots);
+    let file_access = file_access_for(&file_path, &roots);
     // Copy just the transport/output-relevant bits before any await; the
     // full AppSettings (including `ignored_dirs`) need not be cloned.
     let (exec, interceptors, output_resolution, trace_scripts) = {
@@ -275,6 +295,7 @@ pub async fn run(
         auto_save,
         auto_save_dir,
         trace_scripts,
+        file_access: Some(file_access),
     };
 
     let report = if all {
@@ -338,13 +359,17 @@ pub async fn resolve_request(
     content: String,
     line: usize,
     environment: Option<String>,
+    roots: Vec<String>,
 ) -> Result<ResolvedRequest, String> {
     tokio::task::spawn_blocking(move || {
         let file_path = PathBuf::from(&path);
+        let roots = output_paths::parse_roots(&roots);
+        let file_access = file_access_for(&file_path, &roots);
         // The one failure with nothing to copy: the buffer does not
         // parse (the menu may have been built from the last good
         // request list before the edit that broke it).
-        let file = parser::parse_str(&content, &file_path).map_err(to_string)?;
+        let file = parser::parse_str_with(&content, &file_path, Some(&file_access))
+            .map_err(to_string)?;
         let raw = file
             .requests
             .iter()
@@ -1030,6 +1055,7 @@ mod tests {
             content.to_string(),
             2, // request line (`### a` is line 1)
             Some("dev".to_string()),
+            Vec::new(),
         )
         .await
         .expect("resolve succeeds");
@@ -1058,6 +1084,7 @@ mod tests {
             content.to_string(),
             1,
             None,
+            Vec::new(),
         )
         .await
         .expect("resolve succeeds");
@@ -1070,6 +1097,34 @@ mod tests {
         );
 
         let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_rejects_body_refs_outside_the_roots() {
+        let root = temp_workspace("resolve-policy-root");
+        let outside = temp_workspace("resolve-policy-outside");
+        let secret = outside.join("secret.txt");
+        fs::write(&secret, "top-secret").unwrap();
+        let content = format!("POST http://a/\n\n< {}\n", secret.display());
+        let http = root.join("req.http");
+        fs::write(&http, &content).unwrap();
+
+        let error = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content,
+            3,
+            None,
+            vec![root.to_string_lossy().into_owned()],
+        )
+        .await
+        .expect_err("an outside body reference is rejected");
+        assert!(
+            error.contains("outside the workspace"),
+            "clear policy error: {error}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+        let _ = fs::remove_dir_all(&outside);
     }
 
     #[tokio::test]
@@ -1089,6 +1144,7 @@ mod tests {
             content.to_string(),
             2,
             None,
+            Vec::new(),
         )
         .await
         .expect("resolve succeeds");
@@ -1121,17 +1177,17 @@ mod tests {
         fs::write(&http, content).unwrap();
         let path = http.to_string_lossy().into_owned();
 
-        let second = resolve_request(path.clone(), content.to_string(), 7, None)
+        let second = resolve_request(path.clone(), content.to_string(), 7, None, Vec::new())
             .await
             .expect("request 2's line resolves to request 2");
         assert_eq!(second.request.expect("present").url, "http://two/");
 
-        let body_err = resolve_request(path.clone(), content.to_string(), 4, None)
+        let body_err = resolve_request(path.clone(), content.to_string(), 4, None, Vec::new())
             .await
             .expect_err("a body line is not a request line — no walk-back");
         assert!(body_err.contains("no request on line 4"), "{body_err}");
 
-        let separator_err = resolve_request(path, content.to_string(), 6, None)
+        let separator_err = resolve_request(path, content.to_string(), 6, None, Vec::new())
             .await
             .expect_err("a separator line is not a request line");
         assert!(separator_err.contains("no request on line 6"), "{separator_err}");
@@ -1148,7 +1204,7 @@ mod tests {
 
         // A buffer without any request has nothing to resolve.
         let empty =
-            resolve_request(path.clone(), "# just a comment\n".to_string(), 1, None)
+            resolve_request(path.clone(), "# just a comment\n".to_string(), 1, None, Vec::new())
                 .await
                 .expect_err("no request → nothing to copy");
         assert!(!empty.is_empty(), "{empty}");
@@ -1157,7 +1213,7 @@ mod tests {
         // even though the request line itself is intact. The frontend keeps
         // the last good request list, so the menu can still be open here.
         let broken =
-            resolve_request(path, "GET http://ok/\nX-Token\n".to_string(), 1, None)
+            resolve_request(path, "GET http://ok/\nX-Token\n".to_string(), 1, None, Vec::new())
                 .await
                 .expect_err("malformed header → nothing to copy");
         assert!(
@@ -1185,6 +1241,7 @@ mod tests {
             content.to_string(),
             1,
             None,
+            Vec::new(),
         )
         .await
         .expect("the copy still proceeds");
@@ -1222,6 +1279,7 @@ mod tests {
             content.to_string(),
             1,
             None,
+            Vec::new(),
         )
         .await
         .expect("the copy still proceeds");
@@ -1254,6 +1312,7 @@ mod tests {
             content.to_string(),
             1,
             None,
+            Vec::new(),
         )
         .await
         .expect("the copy still proceeds");
@@ -1287,6 +1346,7 @@ mod tests {
             content.to_string(),
             1,
             Some("nope".to_string()),
+            Vec::new(),
         )
         .await
         .expect("the copy still proceeds");
@@ -1315,6 +1375,7 @@ mod tests {
             content.to_string(),
             1,
             None,
+            Vec::new(),
         )
         .await
         .expect("the copy still proceeds");
@@ -1348,6 +1409,7 @@ mod tests {
             content.to_string(),
             1,
             None,
+            Vec::new(),
         )
         .await
         .expect("the copy still proceeds");
@@ -1386,6 +1448,7 @@ mod tests {
             content.to_string(),
             1,
             Some("dev".to_string()),
+            Vec::new(),
         )
         .await
         .expect("resolve succeeds");

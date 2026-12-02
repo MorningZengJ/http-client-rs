@@ -1,5 +1,6 @@
 mod commands;
 mod output_paths;
+mod security;
 mod settings;
 mod trash_ops;
 mod watcher;
@@ -7,6 +8,7 @@ mod watcher;
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
+        .plugin(security::navigation_guard())
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_clipboard_manager::init())

@@ -68,6 +68,7 @@ export function RequestIntentionMenu({
         current.content,
         anchor.line,
         current.activeEnv,
+        useStore.getState().workspaceRoots,
       );
       if (!dto.request) {
         notify({

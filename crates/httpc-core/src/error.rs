@@ -28,6 +28,11 @@ pub enum HttpcError {
         max: u64,
     },
 
+    /// A request-controlled file reference (`< file`, `>>` save target)
+    /// resolved outside the caller-provided workspace roots.
+    #[error("refusing to {action} {path}: outside the workspace")]
+    FileAccessDenied { action: &'static str, path: PathBuf },
+
     #[error("{path}:{line}: {message}")]
     Parse {
         path: PathBuf,

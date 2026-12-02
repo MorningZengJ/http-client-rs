@@ -35,7 +35,7 @@ use crate::intercept::{
     TraceSummary, VarsProvider, nested,
 };
 use crate::parser::HttpRequest;
-use crate::RunOptions;
+use crate::{FileAccessPolicy, RunOptions};
 
 /// Module loading (bootstrap + imports) budget.
 const LOAD_TIMEOUT: Duration = Duration::from_secs(10);
@@ -551,6 +551,7 @@ fn envelope_error(message: impl Into<String>) -> ResponseEnvelope {
 fn execute_run_request(
     vars: &VarsProvider,
     exec: &ExecOptions,
+    file_access: Option<&FileAccessPolicy>,
     http_path: &Path,
     file: &str,
     selector: Option<&str>,
@@ -571,8 +572,14 @@ fn execute_run_request(
     };
     let vars = vars();
     let outcome = tokio::task::block_in_place(|| {
-        tokio::runtime::Handle::current()
-            .block_on(nested::execute_nested(&vars, exec, http_path, file, target))
+        tokio::runtime::Handle::current().block_on(nested::execute_nested(
+            &vars,
+            exec,
+            file_access,
+            http_path,
+            file,
+            target,
+        ))
     });
     match outcome {
         Ok(response) => ResponseEnvelope {
@@ -712,6 +719,7 @@ impl InterceptorSet {
             }
         }
         let exec = options.exec.clone();
+        let file_access = options.file_access.clone();
 
         let cache = options.script_cache_dir.clone().map(DiskCache::new);
         if let Some(cache) = &cache {
@@ -748,7 +756,7 @@ impl InterceptorSet {
             let logs = logs.clone();
             context.async_with(async move |ctx| {
                 install_fetch_host(&ctx, fetcher)?;
-                install_run_request_host(&ctx, http_path, exec.clone(), vars)?;
+                install_run_request_host(&ctx, http_path, exec.clone(), file_access, vars)?;
                 install_resend_request_host(&ctx, exec)?;
                 install_log_host(&ctx, logs)?;
                 let promise = ctx
@@ -1101,6 +1109,7 @@ fn install_run_request_host(
     ctx: &Ctx<'_>,
     http_path: PathBuf,
     exec: ExecOptions,
+    file_access: Option<FileAccessPolicy>,
     vars: VarsProvider,
 ) -> std::result::Result<(), JsFailure> {
     let host = Function::new(
@@ -1108,9 +1117,16 @@ fn install_run_request_host(
         Async(
             move |file: std::string::String, selector: Option<std::string::String>| {
                 let (http_path, exec, vars) = (http_path.clone(), exec.clone(), vars.clone());
+                let file_access = file_access.clone();
                 async move {
-                    let envelope =
-                        execute_run_request(&vars, &exec, &http_path, &file, selector.as_deref());
+                    let envelope = execute_run_request(
+                        &vars,
+                        &exec,
+                        file_access.as_ref(),
+                        &http_path,
+                        &file,
+                        selector.as_deref(),
+                    );
                     serde_json::to_string(&envelope).unwrap_or_else(|_| {
                         "{\"error\":\"runRequest envelope encode failed\"}".to_string()
                     })

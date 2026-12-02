@@ -13,6 +13,7 @@ const store = vi.hoisted(() => {
   interface State {
     running: boolean;
     tabs: unknown[];
+    workspaceRoots: string[];
     selectRequest: ReturnType<typeof vi.fn>;
     runSelected: ReturnType<typeof vi.fn>;
     setActiveEnv: ReturnType<typeof vi.fn>;
@@ -20,6 +21,7 @@ const store = vi.hoisted(() => {
   const state: State = {
     running: false,
     tabs: [],
+    workspaceRoots: [],
     selectRequest: vi.fn(),
     runSelected: vi.fn(),
     setActiveEnv: vi.fn(),
@@ -251,6 +253,7 @@ describe("RequestIntentionMenu", () => {
         tab.content,
         anchor.line,
         "prod",
+        store.state.workspaceRoots,
       ),
     );
     expect(curlMocks.toCurl).toHaveBeenCalledWith({ url: "http://one/" });

@@ -89,12 +89,14 @@ export const api = {
     content: string,
     line: number,
     environment: string | null,
+    roots: string[],
   ): Promise<ResolvedRequest> {
     return invoke<ResolvedRequest>("resolve_request", {
       path,
       content,
       line,
       environment,
+      roots,
     });
   },
 

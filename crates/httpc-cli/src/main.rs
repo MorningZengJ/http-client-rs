@@ -188,6 +188,9 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
         auto_save: false,
         auto_save_dir: None,
         trace_scripts: args.script_debug,
+        // The CLI is a local power tool: request file references are not
+        // sandboxed (the GUI supplies a workspace policy).
+        file_access: None,
     })
 }
 

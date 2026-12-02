@@ -19,6 +19,7 @@ use crate::exec::{ExecOptions, ExecResponse};
 use crate::header_rules;
 use crate::parser;
 use crate::vars::{self, VarMap};
+use crate::FileAccessPolicy;
 
 /// Which request of the target file to run, as spelled by the script.
 pub(crate) enum Target {
@@ -53,12 +54,13 @@ pub(crate) fn resolve_path(base_http: &Path, file_arg: &str) -> PathBuf {
 pub(crate) async fn execute_nested(
     vars: &VarMap,
     exec: &ExecOptions,
+    file_access: Option<&FileAccessPolicy>,
     base_http: &Path,
     file_arg: &str,
     target: Target,
 ) -> Result<ExecResponse> {
     let path = resolve_path(base_http, file_arg);
-    let file = parser::parse_file(&path)?;
+    let file = parser::parse_file_with(&path, file_access)?;
     let request = match target {
         Target::First => file.select(None, None)?.clone(),
         Target::Name(name) => file.select(Some(name.as_str()), None)?.clone(),

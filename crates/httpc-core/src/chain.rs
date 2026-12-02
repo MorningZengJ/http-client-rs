@@ -17,7 +17,9 @@ use crate::parser::{self, HttpFile, HttpRequest};
 use crate::session::{self, Session};
 use crate::text::json_scalar_to_string;
 use crate::vars::{self, VarMap};
-use crate::{display_chain, intercept, HttpcError, RunOptions, RunResult, SavedFile};
+use crate::{
+    FileAccessPolicy, HttpcError, RunOptions, RunResult, SavedFile, display_chain, intercept,
+};
 
 /// A run that stopped early: the fatal error plus whatever the
 /// interceptor buffers still held — drained before the engine is
@@ -134,7 +136,7 @@ async fn run_str_fallible(
     index: Option<usize>,
     options: &RunOptions,
 ) -> std::result::Result<RunResult, RunFailure> {
-    let file = parser::parse_str(content, path)?;
+    let file = parser::parse_str_with(content, path, options.file_access.as_ref())?;
     let request = file.select(name, index)?.clone();
     let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
     // One client pair for the run (reused by `run_one`).
@@ -205,7 +207,7 @@ async fn run_all_str_fallible(
     options: &RunOptions,
     report: &mut RunReport,
 ) -> std::result::Result<(), RunFailure> {
-    let file = parser::parse_str(content, path)?;
+    let file = parser::parse_str_with(content, path, options.file_access.as_ref())?;
     let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
     // One client pair for the whole chain (reused across requests).
     let clients = exec::ClientPool::new(&options.exec)?;
@@ -423,7 +425,12 @@ async fn run_one(
     if let Some(interceptors) = interceptors {
         response = interceptors.on_response(&resolved, response).await?;
     }
-    let saved = save_targets(&resolved, &file.path, &response)?;
+    let saved = save_targets(
+        &resolved,
+        &file.path,
+        &response,
+        options.file_access.as_ref(),
+    )?;
     // Automatic saving is best-effort: a bad output directory must not
     // discard a successful response. The caller turns this into a
     // warning notification.
@@ -456,7 +463,12 @@ async fn run_one(
 /// Write `>>` / `>>!` save targets. Relative paths resolve against the
 /// `.http` file's directory; `>>` keeps an existing file unless `!` is
 /// given.
-fn save_targets(request: &HttpRequest, http_path: &Path, response: &ExecResponse) -> Result<Vec<SavedFile>> {
+fn save_targets(
+    request: &HttpRequest,
+    http_path: &Path,
+    response: &ExecResponse,
+    file_access: Option<&FileAccessPolicy>,
+) -> Result<Vec<SavedFile>> {
     if request.save_targets.is_empty() {
         return Ok(Vec::new());
     }
@@ -466,6 +478,16 @@ fn save_targets(request: &HttpRequest, http_path: &Path, response: &ExecResponse
         let mut path = PathBuf::from(&target.path);
         if path.is_relative() {
             path = base.join(path);
+        }
+        // Policy first: even a skipped `>>` (existing file) must not
+        // reveal whether an outside path exists.
+        if let Some(policy) = file_access
+            && !crate::paths::is_within_any(&path, &policy.write_roots)
+        {
+            return Err(HttpcError::FileAccessDenied {
+                action: "write",
+                path,
+            });
         }
         if path.exists() && !target.force {
             saved.push(SavedFile { path, written: false });
@@ -600,6 +622,19 @@ mod tests {
             body: body.as_bytes().to_vec(),
             elapsed: std::time::Duration::from_millis(1),
         }
+    }
+
+    fn temp_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-chain-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
     }
 
     #[test]
@@ -737,7 +772,7 @@ mod tests {
             extract: vec![],
         };
 
-        let saved = save_targets(&request, &http_path, &response).unwrap();
+        let saved = save_targets(&request, &http_path, &response, None).unwrap();
         assert!(saved[0].written);
         assert!(!saved[1].written, ">> must not overwrite");
         assert!(saved[2].written, ">>! must overwrite");
@@ -745,6 +780,44 @@ mod tests {
         assert_eq!(content, "saved-body");
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn save_targets_outside_the_access_policy_are_rejected() {
+        let root = temp_dir("save-policy-root");
+        let outside = temp_dir("save-policy-outside");
+        let http_path = root.join("t.http");
+        let target = outside.join("leak.txt");
+        let response = response_with("secret", &[]);
+        let request = HttpRequest {
+            name: None,
+            method: "GET".into(),
+            url: "http://a/".into(),
+            headers: vec![],
+            body: None,
+            line: 1,
+            flags: Default::default(),
+            save_targets: vec![SaveTarget {
+                path: target.to_string_lossy().into_owned(),
+                force: true,
+            }],
+            extract: vec![],
+        };
+        let policy = FileAccessPolicy {
+            read_roots: vec![root.clone()],
+            write_roots: vec![root.clone()],
+        };
+
+        match save_targets(&request, &http_path, &response, Some(&policy)) {
+            Err(HttpcError::FileAccessDenied { action, .. }) => {
+                assert_eq!(action, "write");
+            }
+            other => panic!("expected a policy error, got {other:?}"),
+        }
+        assert!(!target.exists(), "nothing may be written outside the roots");
+
+        let _ = std::fs::remove_dir_all(&root);
+        let _ = std::fs::remove_dir_all(&outside);
     }
 
     /// `YYYY-MM-DDTHHMMSS.<status>.<ext>` with digits only before the
