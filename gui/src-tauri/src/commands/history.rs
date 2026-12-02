@@ -13,7 +13,7 @@ const MAX_HISTORY_BYTES: u64 = 64 * 1024 * 1024;
 pub async fn load_history(app: tauri::AppHandle) -> Result<String, IpcError> {
     tokio::task::spawn_blocking(move || -> Result<String, IpcError> {
         let path = app_config_dir(&app)?.join("history.json");
-        match httpc_core::fs_io::read_to_string_capped(&path, MAX_HISTORY_BYTES) {
+        match httpc_core::facade::fs::read_to_string_capped(&path, MAX_HISTORY_BYTES) {
             Ok(text) => Ok(text),
             Err(error) if error.is_not_found() => Ok("[]".to_string()),
             Err(error) => Err(error.into()),
@@ -39,7 +39,7 @@ pub async fn save_history(app: tauri::AppHandle, contents: String) -> Result<(),
     tokio::task::spawn_blocking(move || -> Result<(), IpcError> {
         let dir = app_config_dir(&app)?;
         std::fs::create_dir_all(&dir)?;
-        httpc_core::fs_io::write_atomic(&dir.join("history.json"), contents.as_bytes())?;
+        httpc_core::facade::fs::write_atomic(&dir.join("history.json"), contents.as_bytes())?;
         Ok(())
     })
     .await?

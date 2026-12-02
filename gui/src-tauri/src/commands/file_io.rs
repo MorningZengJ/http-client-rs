@@ -2,8 +2,10 @@
 
 use std::path::{Path, PathBuf};
 
-use httpc_core::{env, parser};
+use httpc_core::facade::run::load_environments;
+use httpc_core::parser;
 
+use crate::context_cache::ContextCache;
 use crate::output_paths;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
@@ -65,9 +67,10 @@ pub async fn open_file(
     ensure_allowed(&path, "read", &settings, &policy)?;
     tokio::task::spawn_blocking(move || -> Result<OpenedFile, IpcError> {
         let file_path = PathBuf::from(&path);
-        let content = httpc_core::fs_io::read_to_string_capped(&file_path, MAX_EDITOR_FILE_BYTES)?;
+        let content =
+            httpc_core::facade::fs::read_to_string_capped(&file_path, MAX_EDITOR_FILE_BYTES)?;
 
-        let environments: Vec<String> = env::load_environments(&file_path)
+        let environments: Vec<String> = load_environments(&file_path)
             .map(|envs| {
                 envs.names()
                     .into_iter()
@@ -110,7 +113,7 @@ pub async fn index_response_refs(
     policy: tauri::State<'_, PathPolicy>,
 ) -> Result<std::collections::BTreeMap<String, String>, IpcError> {
     ensure_allowed(&path, "read", &settings, &policy)?;
-    let output = settings.get_ref().response_output.clone();
+    let output = settings.snapshot().response_output.clone();
     let roots = output_paths::parse_roots(&roots);
     tokio::task::spawn_blocking(move || -> Result<_, IpcError> {
         let http_path = PathBuf::from(&path);
@@ -156,7 +159,10 @@ pub async fn read_file(
 /// Validation-free core of [`read_file`] (unit tests call this).
 async fn read_file_inner(path: String) -> Result<Option<String>, IpcError> {
     tokio::task::spawn_blocking(move || -> Result<Option<String>, IpcError> {
-        match httpc_core::fs_io::read_to_string_capped(Path::new(&path), MAX_EXTERNAL_CHECK_BYTES) {
+        match httpc_core::facade::fs::read_to_string_capped(
+            Path::new(&path),
+            MAX_EXTERNAL_CHECK_BYTES,
+        ) {
             Ok(text) => Ok(Some(text)),
             Err(error) if error.is_not_found() => Ok(None),
             Err(error) => Err(error.into()),
@@ -182,9 +188,14 @@ pub async fn save_file(
     expected_content: Option<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
 ) -> Result<SaveOutcome, IpcError> {
     ensure_allowed(&path, "write", &settings, &policy)?;
-    save_file_inner(path, content, expected_content).await
+    let outcome = save_file_inner(path, content, expected_content).await?;
+    // The saved file may be an environment/session file opened in the
+    // editor; drop cached context so the next diagnostics call rereads.
+    cache.clear();
+    Ok(outcome)
 }
 
 /// Validation-free core of [`save_file`] (unit tests call this).
@@ -214,16 +225,18 @@ fn save_file_blocking(
             ),
         ));
     }
-    let disk_content =
-        match httpc_core::fs_io::read_to_string_capped(Path::new(path), MAX_EXTERNAL_CHECK_BYTES) {
-            Ok(text) => Some(text),
-            Err(error) if error.is_not_found() => None,
-            Err(error) => return Err(error.into()),
-        };
+    let disk_content = match httpc_core::facade::fs::read_to_string_capped(
+        Path::new(path),
+        MAX_EXTERNAL_CHECK_BYTES,
+    ) {
+        Ok(text) => Some(text),
+        Err(error) if error.is_not_found() => None,
+        Err(error) => return Err(error.into()),
+    };
     if disk_content.as_deref() != expected_content {
         return Ok(SaveOutcome::Conflict { disk_content });
     }
-    httpc_core::fs_io::write_atomic(Path::new(path), content.as_bytes())?;
+    httpc_core::facade::fs::write_atomic(Path::new(path), content.as_bytes())?;
     Ok(SaveOutcome::Saved)
 }
 
@@ -236,9 +249,12 @@ pub async fn create_file(
     content: String,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
 ) -> Result<(), IpcError> {
     ensure_allowed(&path, "write", &settings, &policy)?;
-    create_file_inner(path, content).await
+    create_file_inner(path, content).await?;
+    cache.clear();
+    Ok(())
 }
 
 /// Validation-free core of [`create_file`] (unit tests call this).

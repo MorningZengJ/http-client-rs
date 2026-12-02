@@ -12,7 +12,7 @@ use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
-use httpc_core::exec::{ExecOptions, ProxySetting};
+use httpc_core::facade::run::{ExecOptions, ProxySetting};
 use serde::{Deserialize, Serialize};
 
 /// Visual skin — pure presentation data; the frontend applies it.
@@ -93,7 +93,7 @@ impl ManualProxy {
             ProxyProtocol::Http => "http",
             ProxyProtocol::Socks5 => "socks5",
         };
-        httpc_core::exec::manual_proxy_url(
+        httpc_core::facade::run::manual_proxy_url(
             scheme,
             &self.host,
             self.port,
@@ -383,7 +383,9 @@ pub struct SettingsStore {
 
 struct SettingsInner {
     path: PathBuf,
-    settings: RwLock<AppSettings>,
+    /// Immutable snapshots: a save publishes a new `Arc` instead of
+    /// mutating in place, so readers never hold a lock while using it.
+    settings: RwLock<Arc<AppSettings>>,
     /// Serializes disk writes. Reads never take this lock.
     write_lock: Mutex<()>,
 }
@@ -396,34 +398,38 @@ impl SettingsStore {
     /// Load `path`, falling back to defaults when missing or corrupt
     /// (a corrupt file is only replaced on the next explicit save).
     pub fn open(path: PathBuf) -> Self {
-        let settings = httpc_core::fs_io::read_to_string_capped(&path, MAX_SETTINGS_BYTES)
+        let settings = httpc_core::facade::fs::read_to_string_capped(&path, MAX_SETTINGS_BYTES)
             .ok()
             .and_then(|text| toml::from_str::<AppSettings>(&text).ok())
             .unwrap_or_default();
         Self {
             inner: Arc::new(SettingsInner {
                 path,
-                settings: RwLock::new(settings),
+                settings: RwLock::new(Arc::new(settings)),
                 write_lock: Mutex::new(()),
             }),
         }
     }
 
+    /// Clone of the current settings for callers that need to own or
+    /// mutate a copy (settings dialog drafts, tests).
     pub fn get(&self) -> AppSettings {
-        self.inner
-            .settings
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone()
+        self.snapshot().as_ref().clone()
     }
 
-    /// Borrowed view of the current settings (no clone). Hot paths —
-    /// completions fire per keystroke — read through this.
-    pub fn get_ref(&self) -> std::sync::RwLockReadGuard<'_, AppSettings> {
-        self.inner
-            .settings
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    /// Cheap snapshot of the current settings.
+    ///
+    /// Readers share one immutable `Arc`, so a save publishes a new
+    /// value instead of mutating in place; no lock is held while the
+    /// caller reads fields or moves the snapshot onto a blocking thread.
+    pub fn snapshot(&self) -> Arc<AppSettings> {
+        Arc::clone(
+            &self
+                .inner
+                .settings
+                .read()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        )
     }
 
     fn write_guard(&self) -> std::sync::MutexGuard<'_, ()> {
@@ -462,11 +468,11 @@ impl SettingsStore {
     pub fn add_workspace_root(&self, path: &str) -> Result<Vec<String>, String> {
         let _write = self.write_guard();
         let mut snapshot = self.get();
-        let key = httpc_core::paths::path_key(Path::new(path));
+        let key = httpc_core::facade::workspace::path_key(Path::new(path));
         if !snapshot
             .workspace_roots
             .iter()
-            .any(|root| httpc_core::paths::path_key(Path::new(root)) == key)
+            .any(|root| httpc_core::facade::workspace::path_key(Path::new(root)) == key)
         {
             snapshot.workspace_roots.push(path.to_string());
             self.persist_and_publish(snapshot)?;
@@ -478,11 +484,11 @@ impl SettingsStore {
     pub fn remove_workspace_root(&self, path: &str) -> Result<Vec<String>, String> {
         let _write = self.write_guard();
         let mut snapshot = self.get();
-        let key = httpc_core::paths::path_key(Path::new(path));
+        let key = httpc_core::facade::workspace::path_key(Path::new(path));
         let before = snapshot.workspace_roots.len();
         snapshot
             .workspace_roots
-            .retain(|root| httpc_core::paths::path_key(Path::new(root)) != key);
+            .retain(|root| httpc_core::facade::workspace::path_key(Path::new(root)) != key);
         if snapshot.workspace_roots.len() != before {
             self.persist_and_publish(snapshot)?;
         }
@@ -499,11 +505,11 @@ impl SettingsStore {
             return Ok(snapshot.workspace_roots);
         }
         for root in roots {
-            let key = httpc_core::paths::path_key(Path::new(&root));
+            let key = httpc_core::facade::workspace::path_key(Path::new(&root));
             if !snapshot
                 .workspace_roots
                 .iter()
-                .any(|existing| httpc_core::paths::path_key(Path::new(existing)) == key)
+                .any(|existing| httpc_core::facade::workspace::path_key(Path::new(existing)) == key)
             {
                 snapshot.workspace_roots.push(root);
             }
@@ -519,7 +525,7 @@ impl SettingsStore {
         if let Some(parent) = self.inner.path.parent() {
             std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
         }
-        httpc_core::fs_io::write_atomic(&self.inner.path, text.as_bytes())
+        httpc_core::facade::fs::write_atomic(&self.inner.path, text.as_bytes())
             .map_err(|err| err.to_string())
     }
 
@@ -532,7 +538,7 @@ impl SettingsStore {
             .inner
             .settings
             .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = Arc::new(settings);
         Ok(())
     }
 
@@ -553,12 +559,7 @@ impl SettingsStore {
     /// unsaved) settings — used by `test_connection`.
     pub fn set_last_test_url(&self, url: &str) -> Result<(), String> {
         let _write = self.write_guard();
-        let mut snapshot = self
-            .inner
-            .settings
-            .read()
-            .unwrap_or_else(|poisoned| poisoned.into_inner())
-            .clone();
+        let mut snapshot = self.get();
         snapshot.proxy.last_test_url = Some(url.to_string());
         // Publish only after the write succeeds: a failed save must not
         // expose a value the disk does not have.
@@ -990,6 +991,37 @@ mod tests {
         assert_eq!(
             reloaded.proxy.last_test_url.as_deref(),
             Some("http://probe/49")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn snapshots_are_shared_until_the_next_publish() {
+        let dir = temp_settings_dir("snapshot");
+        let path = dir.join("settings.toml");
+        let store = SettingsStore::open(path);
+
+        let first = store.snapshot();
+        let second = store.snapshot();
+        assert!(Arc::ptr_eq(&first, &second), "reads share one snapshot");
+
+        store
+            .save_from_frontend(AppSettings {
+                font_size: 15,
+                ..AppSettings::default()
+            })
+            .unwrap();
+        let third = store.snapshot();
+        assert!(
+            !Arc::ptr_eq(&second, &third),
+            "a save publishes a new value"
+        );
+        assert_eq!(third.font_size, 15);
+        assert_eq!(
+            second.font_size,
+            AppSettings::default().font_size,
+            "old snapshots stay immutable"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

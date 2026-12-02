@@ -192,27 +192,17 @@ async fn run_all_str_fallible(
 
 /// Variables visible to editors and other non-CLI consumers: environment
 /// files + session values + `$historyFolder`, **without** CLI overrides.
-/// Used by [`analyze`](crate::analyze) callers (GUI diagnostics/completions);
+/// Used by [`facade::editor`](crate::facade::editor) callers (GUI diagnostics/completions);
 /// the CLI layer adds `--var` on top via [`RunOptions::cli_vars`].
 pub fn context_vars(http_path: &Path, env_name: Option<&str>) -> Result<(Option<String>, VarMap)> {
     let environments: Environments = env::load_environments(http_path)?;
     let (environment, env_vars) = env::resolve_environment(&environments, env_name)?;
     let session = Session::load(http_path)?;
-    let merged = merge_context_vars(env_vars, session.values_ref(&session::env_key(environment)));
-    Ok((environment.map(str::to_string), merged))
-}
-
-/// Shared merge order: environment < session < `$historyFolder`.
-fn merge_context_vars(env_vars: &VarMap, session_vars: Option<&VarMap>) -> VarMap {
-    let mut vars = env_vars.clone();
-    if let Some(session_vars) = session_vars {
-        vars.extend(session_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
-    }
-    vars.insert(
-        "$historyFolder".to_string(),
-        ".httpc-history".to_string(),
+    let merged = crate::context::merge_context_vars(
+        env_vars,
+        session.values_ref(&session::env_key(environment)),
     );
-    vars
+    Ok((environment.map(str::to_string), merged))
 }
 
 /// Variables for editors/completions when the selected environment does
@@ -224,17 +214,7 @@ fn merge_context_vars(env_vars: &VarMap, session_vars: Option<&VarMap>) -> VarMa
 /// degrades to the union of all environments, and finally to just
 /// `$historyFolder` when no environment file loads.
 pub fn context_vars_union(http_path: &Path, env_name: Option<&str>) -> VarMap {
-    if let Ok((_, vars)) = context_vars(http_path, env_name) {
-        return vars;
-    }
-    let mut vars = VarMap::new();
-    if let Ok(environments) = env::load_environments(http_path) {
-        for env_vars in environments.environments.values() {
-            vars.extend(env_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
-        }
-    }
-    vars.insert("$historyFolder".to_string(), ".httpc-history".to_string());
-    vars
+    crate::context::context_snapshot(http_path, env_name).vars
 }
 
 /// Environment + session state shared across the requests of one
@@ -265,7 +245,10 @@ impl ChainState {
     /// Variables for one request: env files < session < CLI, plus the
     /// `$historyFolder` built-in (relative to the `.http` file).
     fn vars_for(&self, options: &RunOptions) -> VarMap {
-        let mut vars = merge_context_vars(&self.env_vars, self.session.values_ref(&self.session_key()));
+        let mut vars = crate::context::merge_context_vars(
+            &self.env_vars,
+            self.session.values_ref(&self.session_key()),
+        );
         vars.extend(options.cli_vars.iter().map(|(k, v)| (k.clone(), v.clone())));
         vars
     }

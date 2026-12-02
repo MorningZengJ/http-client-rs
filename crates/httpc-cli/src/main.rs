@@ -6,8 +6,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use colored::Colorize;
-use httpc_core::exec::ExecOptions;
-use httpc_core::{RunOptions, env, parser};
+use httpc_core::facade::run::{ExecOptions, RunOptions, parse_var_assignments};
+use httpc_core::parser;
 
 #[derive(Parser)]
 #[command(
@@ -123,7 +123,7 @@ fn list(file: &PathBuf) -> Result<()> {
 async fn run_single(args: RunArgs) -> Result<()> {
     let options = build_options(&args)?;
     let name = args.name.as_deref();
-    let report = httpc_core::run_file(&args.file, name, args.index, &options).await;
+    let report = httpc_core::facade::run::run_file(&args.file, name, args.index, &options).await;
 
     for result in &report.results {
         print_request_line(result);
@@ -137,7 +137,7 @@ async fn run_single(args: RunArgs) -> Result<()> {
 
 async fn run_all(args: RunArgs) -> Result<()> {
     let options = build_options(&args)?;
-    let report = httpc_core::run_all(&args.file, &options).await;
+    let report = httpc_core::facade::run::run_all(&args.file, &options).await;
 
     for (position, result) in report.results.iter().enumerate() {
         if position > 0 {
@@ -154,7 +154,7 @@ async fn run_all(args: RunArgs) -> Result<()> {
 
 /// Print the failed phase's buffered console output and source
 /// excerpt, then surface the error (the caller returns it to `main`).
-fn finish_report(report: httpc_core::RunReport, args: &RunArgs) -> Result<()> {
+fn finish_report(report: httpc_core::facade::run::RunReport, args: &RunArgs) -> Result<()> {
     let Some(error) = report.error else {
         return Ok(());
     };
@@ -169,7 +169,7 @@ fn finish_report(report: httpc_core::RunReport, args: &RunArgs) -> Result<()> {
 }
 
 fn build_options(args: &RunArgs) -> Result<RunOptions> {
-    let cli_vars = env::parse_var_assignments(&args.vars).context("invalid --var assignment")?;
+    let cli_vars = parse_var_assignments(&args.vars).context("invalid --var assignment")?;
     Ok(RunOptions {
         env_name: args.env.clone(),
         cli_vars,
@@ -181,7 +181,9 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
             // the three-mode proxy setting belongs to the GUI config.
             proxy: Default::default(),
         },
-        interceptors: httpc_core::intercept::InterceptorMode::from_enabled(!args.no_interceptor),
+        interceptors: httpc_core::facade::intercept::InterceptorMode::from_enabled(
+            !args.no_interceptor,
+        ),
         // One-shot CLI runs keep any module/TS cache in-memory only.
         script_cache_dir: None,
         // The CLI never auto-saves — `>>` is its only save channel.
@@ -194,7 +196,7 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
     })
 }
 
-fn print_request_line(result: &httpc_core::RunResult) {
+fn print_request_line(result: &httpc_core::facade::run::RunResult) {
     let label = result.request.name.as_deref().unwrap_or("-");
     let mut line = format!(
         "{} {} {}",
@@ -211,7 +213,7 @@ fn print_request_line(result: &httpc_core::RunResult) {
     println!("{line}");
 }
 
-fn print_response(response: &httpc_core::exec::ExecResponse, verbose: bool) {
+fn print_response(response: &httpc_core::facade::run::ExecResponse, verbose: bool) {
     let status_text = format!("{} {}", response.status, response.reason);
     let colored_status = match response.status {
         200..=299 => status_text.green().bold(),
@@ -241,7 +243,7 @@ fn print_response(response: &httpc_core::exec::ExecResponse, verbose: bool) {
 /// Interceptor `console.*` output, one line per entry: `log: [file
 /// phase] level message` — printed between the request line and the
 /// response so script context reads top-down.
-fn print_logs(logs: &[httpc_core::intercept::ScriptLog]) {
+fn print_logs(logs: &[httpc_core::facade::intercept::ScriptLog]) {
     for entry in logs {
         let level = match entry.level.as_str() {
             "error" => entry.level.red(),
@@ -262,7 +264,7 @@ fn print_logs(logs: &[httpc_core::intercept::ScriptLog]) {
     }
 }
 
-fn print_saved(saved: &[httpc_core::SavedFile]) {
+fn print_saved(saved: &[httpc_core::facade::run::SavedFile]) {
     for file in saved {
         if file.written {
             println!("{} {}", "saved:".dimmed(), file.path.display());
@@ -278,8 +280,8 @@ fn print_saved(saved: &[httpc_core::SavedFile]) {
 
 /// `trace:` lines — hook lifecycle rows from `--script-debug`
 /// (`trace: onRequest [file] ok 12ms — GET url (3 headers, 128 B)`).
-fn print_traces(traces: &[httpc_core::intercept::ScriptTrace]) {
-    use httpc_core::intercept::TraceStatus;
+fn print_traces(traces: &[httpc_core::facade::intercept::ScriptTrace]) {
+    use httpc_core::facade::intercept::TraceStatus;
     for trace in traces {
         let status = match trace.status {
             TraceStatus::Ok => "ok".green(),
@@ -314,7 +316,7 @@ fn print_traces(traces: &[httpc_core::intercept::ScriptTrace]) {
 
 /// ` — GET url (3 headers, 128 B)` / ` — 200 url (…)` for a trace
 /// summary; absent pieces are simply left out.
-fn format_summary(summary: &httpc_core::intercept::TraceSummary) -> String {
+fn format_summary(summary: &httpc_core::facade::intercept::TraceSummary) -> String {
     let head = match (&summary.method, summary.status) {
         (Some(method), _) => method.clone(),
         (None, Some(status)) => status.to_string(),
@@ -332,11 +334,8 @@ fn format_summary(summary: &httpc_core::intercept::TraceSummary) -> String {
 
 /// Best-effort source excerpt around a structured script error: two
 /// context lines, the failing line, and a caret under the column.
-fn print_error_snippet(error: &httpc_core::HttpcError) {
-    let httpc_core::HttpcError::Interceptor {
-        file, position, ..
-    } = error
-    else {
+fn print_error_snippet(error: &httpc_core::facade::error::HttpcError) {
+    let httpc_core::facade::error::HttpcError::Interceptor { file, position, .. } = error else {
         return;
     };
     let Some(position) = position else {

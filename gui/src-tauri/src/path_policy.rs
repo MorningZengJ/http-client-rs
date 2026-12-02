@@ -32,11 +32,11 @@ impl PathPolicy {
 
     /// Remember a path the user just picked. Duplicates are ignored.
     pub fn grant(&self, path: &Path) {
-        let key = httpc_core::paths::path_key(path);
+        let key = httpc_core::facade::workspace::path_key(path);
         let mut grants = self.write();
         if grants
             .iter()
-            .any(|existing| httpc_core::paths::path_key(existing) == key)
+            .any(|existing| httpc_core::facade::workspace::path_key(existing) == key)
         {
             return;
         }
@@ -49,13 +49,13 @@ impl PathPolicy {
     pub fn allows(&self, path: &Path, roots: &[PathBuf]) -> bool {
         if roots
             .iter()
-            .any(|root| httpc_core::paths::is_within_root(path, root))
+            .any(|root| httpc_core::facade::workspace::is_within_root(path, root))
         {
             return true;
         }
         self.read()
             .iter()
-            .any(|grant| httpc_core::paths::is_within_root(path, grant))
+            .any(|grant| httpc_core::facade::workspace::is_within_root(path, grant))
     }
 
     /// Fail with a stable message when `path` is outside the allowlist.

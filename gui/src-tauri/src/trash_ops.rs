@@ -14,8 +14,9 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use httpc_core::paths::{path_key, path_within};
+use httpc_core::facade::workspace::{path_key, path_within};
 
+use crate::context_cache::ContextCache;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
 
@@ -108,9 +109,13 @@ pub async fn delete_paths(
     for root in &roots {
         policy.ensure(Path::new(root), &configured, "delete")?;
     }
-    tokio::task::spawn_blocking(move || delete_blocking(&app, paths, roots))
+    let cache = app.state::<ContextCache>().inner().clone();
+    let outcome = tokio::task::spawn_blocking(move || delete_blocking(&app, paths, roots))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| error.to_string())??;
+    // Deleted files may include environment or session files.
+    cache.clear();
+    Ok(outcome)
 }
 
 #[tauri::command]
@@ -123,9 +128,12 @@ pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, String> 
         )
     ))]
     {
-        tokio::task::spawn_blocking(move || undo_blocking(&app))
+        let cache = app.state::<ContextCache>().inner().clone();
+        let outcome = tokio::task::spawn_blocking(move || undo_blocking(&app))
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())??;
+        cache.clear();
+        Ok(outcome)
     }
     #[cfg(not(any(
         target_os = "windows",
@@ -153,9 +161,12 @@ pub async fn redo_delete(
         )
     ))]
     {
-        tokio::task::spawn_blocking(move || redo_blocking(&app, roots))
+        let cache = app.state::<ContextCache>().inner().clone();
+        let outcome = tokio::task::spawn_blocking(move || redo_blocking(&app, roots))
             .await
-            .map_err(|error| error.to_string())?
+            .map_err(|error| error.to_string())??;
+        cache.clear();
+        Ok(outcome)
     }
     #[cfg(not(any(
         target_os = "windows",

@@ -3,9 +3,10 @@
 
 use std::path::{Path, PathBuf};
 
-use httpc_core::analyze::{self, CompletionItem, Diagnostic};
+use httpc_core::facade::editor::{self as core_editor, CompletionItem, Diagnostic};
 use httpc_core::parser;
 
+use crate::context_cache::ContextCache;
 use crate::output_paths;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
@@ -56,11 +57,13 @@ pub async fn diagnostics(
     environment: Option<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
 ) -> Result<Vec<Diagnostic>, IpcError> {
     ensure_allowed(&path, "read", &settings, &policy)?;
+    let cache = cache.inner().clone();
     let items = tokio::task::spawn_blocking(move || {
-        let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
-        analyze::diagnostics(&content, Path::new(&path), &vars)
+        let vars = cache.vars(Path::new(&path), environment.as_deref());
+        core_editor::diagnostics(&content, Path::new(&path), &vars)
     })
     .await?;
     Ok(items)
@@ -69,6 +72,9 @@ pub async fn diagnostics(
 /// Completions for the cursor. `line`/`column` are 0-based (the
 /// frontend subtracts 1 from Monaco's 1-based position). Prefix
 /// case-sensitivity comes from the `completion_ignore_case` setting.
+// Tauri exposes every parameter as an IPC field; bundling them into a
+// struct would change the frontend payload shape.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn completions(
     path: String,
@@ -78,12 +84,14 @@ pub async fn completions(
     environment: Option<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
 ) -> Result<Vec<CompletionItem>, IpcError> {
     ensure_allowed(&path, "read", &settings, &policy)?;
-    let ignore_case = settings.get_ref().completion_ignore_case;
+    let ignore_case = settings.snapshot().completion_ignore_case;
+    let cache = cache.inner().clone();
     let items = tokio::task::spawn_blocking(move || {
-        let vars = httpc_core::context_vars_union(Path::new(&path), environment.as_deref());
-        analyze::completions(&content, line, column, &vars, ignore_case)
+        let vars = cache.vars(Path::new(&path), environment.as_deref());
+        core_editor::completions(&content, line, column, &vars, ignore_case)
     })
     .await?;
     Ok(items)
@@ -115,7 +123,7 @@ pub struct ResolvedRequest {
 /// The editor buffer is parsed in-memory (unsaved edits visible);
 /// environment files, session values and directory header rules load
 /// from disk — the same sources `diagnostics` reads. Resolution order
-/// mirrors the run path in `httpc_core::chain`: substitute variables,
+/// mirrors the run path in `httpc_core::facade::run`: substitute variables,
 /// then apply header rules against the resolved method/URL. Interceptor
 /// hooks are skipped — no network call happens here.
 #[tauri::command]
@@ -160,7 +168,8 @@ async fn resolve_request_inner(
         // A broken environment file or header rules must not block the
         // copy: degrade to no variables / raw placeholders plus a
         // warning. Shared with every other resolution call site.
-        let outcome = httpc_core::resolve::resolve_soft(&raw, &file_path, environment.as_deref());
+        let outcome =
+            httpc_core::facade::editor::resolve_soft(&raw, &file_path, environment.as_deref());
         Ok(ResolvedRequest {
             request: Some(outcome.request),
             resolved: outcome.resolved,
@@ -195,7 +204,7 @@ pub async fn jump_variable(
         return Ok(None);
     }
     let target = tokio::task::spawn_blocking(move || {
-        httpc_core::navigate::variable_definition(
+        httpc_core::facade::editor::variable_definition(
             Path::new(&path),
             &content,
             &name,
@@ -218,6 +227,9 @@ pub async fn jump_variable(
 /// filename is first searched in the configured output directories —
 /// the activation-time index cache is only a fast path and may be
 /// cold after a run or an edit.
+// Tauri exposes every parameter as an IPC field; bundling them into a
+// struct would change the frontend payload shape.
+#[allow(clippy::too_many_arguments)]
 #[tauri::command]
 pub async fn jump_file_reference(
     path: String,
@@ -227,16 +239,18 @@ pub async fn jump_file_reference(
     response_ref: bool,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
 ) -> Result<Option<String>, IpcError> {
     if ensure_allowed(&path, "read", &settings, &policy).is_err() {
         return Ok(None);
     }
-    let output = settings.get_ref().response_output.clone();
+    let output = settings.snapshot().response_output.clone();
+    let cache = cache.inner().clone();
     let found = tokio::task::spawn_blocking(move || {
         let http_path = Path::new(&path);
-        let vars = httpc_core::context_vars_union(http_path, environment.as_deref());
+        let vars = cache.vars(http_path, environment.as_deref());
         if response_ref {
-            let expanded = httpc_core::vars::substitute(&reference, &vars)
+            let expanded = httpc_core::facade::editor::substitute(&reference, &vars)
                 .unwrap_or_else(|_| reference.clone());
             let name = expanded.trim();
             if output_paths::is_bare_filename(name) {
@@ -247,7 +261,7 @@ pub async fn jump_file_reference(
                 }
             }
         }
-        httpc_core::navigate::resolve_file_reference(http_path, &reference, &vars)
+        httpc_core::facade::editor::resolve_file_reference(http_path, &reference, &vars)
             .map(|file| file.to_string_lossy().into_owned())
     })
     .await
@@ -260,14 +274,14 @@ pub async fn jump_file_reference(
 mod tests {
     use super::*;
     use crate::commands::test_support::temp_workspace;
-    use httpc_core::env;
+    use httpc_core::facade::run::SHARED_ENV_FILE;
     use std::fs;
 
     #[tokio::test]
     async fn resolve_request_substitutes_environment_variables() {
         let root = temp_workspace("resolve-env");
         fs::write(
-            root.join(env::SHARED_ENV_FILE),
+            root.join(SHARED_ENV_FILE),
             r#"{"dev": {"host": "example.com", "token": "t1"}}"#,
         )
         .unwrap();
@@ -473,7 +487,7 @@ mod tests {
     async fn resolve_request_degrades_when_environment_is_ambiguous() {
         let root = temp_workspace("resolve-ambiguous");
         fs::write(
-            root.join(env::SHARED_ENV_FILE),
+            root.join(SHARED_ENV_FILE),
             r#"{"dev": {"host": "dev.example.com"}, "prod": {"host": "prod.example.com"}}"#,
         )
         .unwrap();
@@ -578,7 +592,7 @@ mod tests {
     async fn resolve_request_warns_on_unknown_environment() {
         let root = temp_workspace("resolve-unknown-env");
         fs::write(
-            root.join(env::SHARED_ENV_FILE),
+            root.join(SHARED_ENV_FILE),
             r#"{"dev": {"host": "example.com"}}"#,
         )
         .unwrap();
@@ -610,7 +624,7 @@ mod tests {
     #[tokio::test]
     async fn resolve_request_warns_on_corrupt_environment_file() {
         let root = temp_workspace("resolve-corrupt-env");
-        fs::write(root.join(env::SHARED_ENV_FILE), "{broken").unwrap();
+        fs::write(root.join(SHARED_ENV_FILE), "{broken").unwrap();
         let http = root.join("req.http");
         let content = "GET https://{{host}}/api\n";
         fs::write(&http, content).unwrap();
@@ -640,7 +654,7 @@ mod tests {
     async fn resolve_request_keeps_the_environment_warning_when_rules_also_fail() {
         let root = temp_workspace("resolve-warning-order");
         fs::write(
-            root.join(env::SHARED_ENV_FILE),
+            root.join(SHARED_ENV_FILE),
             r#"{"dev": {"host": "dev.example.com"}, "prod": {"host": "prod.example.com"}}"#,
         )
         .unwrap();
@@ -675,12 +689,12 @@ mod tests {
     async fn resolve_request_prefers_session_values_over_environment() {
         let root = temp_workspace("resolve-session");
         fs::write(
-            root.join(env::SHARED_ENV_FILE),
+            root.join(SHARED_ENV_FILE),
             r#"{"dev": {"host": "env.example.com"}}"#,
         )
         .unwrap();
         fs::write(
-            root.join(httpc_core::session::SESSION_FILE),
+            root.join(httpc_core::facade::run::SESSION_FILE),
             r#"{"dev": {"host": "session.example.com"}}"#,
         )
         .unwrap();

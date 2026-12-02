@@ -148,7 +148,7 @@ pub async fn pick_directory(
 
 /// Recursively scan mounted workspace folders and return a tree of
 /// relevant files. The scan policy (file filtering, pruning, budget,
-/// hidden-directory skip) lives in [`httpc_core::workspace`]; this command
+/// hidden-directory skip) lives in [`httpc_core::facade::workspace`]; this command
 /// only forwards the ignored directories from settings and runs the walk
 /// off the main thread.
 #[tauri::command]
@@ -156,14 +156,14 @@ pub async fn scan_workspace(
     folders: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
-) -> Result<Vec<httpc_core::workspace::ScanNode>, IpcError> {
+) -> Result<Vec<httpc_core::facade::workspace::ScanNode>, IpcError> {
     for folder in &folders {
         ensure_allowed(folder, "scan", &settings, &policy)?;
     }
-    let ignored_dirs = settings.get_ref().ignored_dirs.clone();
+    let ignored_dirs = settings.snapshot().ignored_dirs.clone();
     let nodes = tokio::task::spawn_blocking(move || {
         let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
-        httpc_core::workspace::scan_workspace(&roots, &ignored_dirs)
+        httpc_core::facade::workspace::scan_workspace(&roots, &ignored_dirs)
     })
     .await?;
     Ok(nodes)
@@ -177,14 +177,14 @@ pub async fn list_workspace_dirs(
     folders: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
-) -> Result<Vec<httpc_core::workspace::ScanNode>, IpcError> {
+) -> Result<Vec<httpc_core::facade::workspace::ScanNode>, IpcError> {
     for folder in &folders {
         ensure_allowed(folder, "scan", &settings, &policy)?;
     }
-    let ignored_dirs = settings.get_ref().ignored_dirs.clone();
+    let ignored_dirs = settings.snapshot().ignored_dirs.clone();
     let nodes = tokio::task::spawn_blocking(move || {
         let roots: Vec<PathBuf> = folders.iter().map(PathBuf::from).collect();
-        httpc_core::workspace::list_directories(&roots, &ignored_dirs)
+        httpc_core::facade::workspace::list_directories(&roots, &ignored_dirs)
     })
     .await?;
     Ok(nodes)

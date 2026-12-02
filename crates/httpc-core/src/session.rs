@@ -108,14 +108,15 @@ impl Session {
         Ok(Self { environments })
     }
 
-    /// Values recorded for `env_key` (see [`env_key`]).
+    /// Owned view of the values recorded for `env_key`; test helper.
+    #[cfg(test)]
     pub fn values(&self, env_key: &str) -> VarMap {
         self.values_ref(env_key).cloned().unwrap_or_default()
     }
 
     /// Borrowed view of the values recorded for `env_key`; `None` when
     /// the block is absent. Merge paths use this to avoid cloning the
-    /// whole block through [`Session::values`].
+    /// whole block.
     pub fn values_ref(&self, env_key: &str) -> Option<&VarMap> {
         self.environments.get(env_key)
     }
@@ -143,12 +144,6 @@ impl Session {
         session.update(env_key, updates);
         session.save_to(&path)?;
         Ok(session)
-    }
-
-    /// Persist to disk. Writes are atomic (temp file + rename) so a crash
-    /// cannot leave a corrupt session behind.
-    pub fn save(&self, http_path: &Path) -> Result<()> {
-        self.save_to(&Self::path_for(http_path))
     }
 
     fn save_to(&self, path: &Path) -> Result<()> {
@@ -268,7 +263,7 @@ mod tests {
         let mut session = Session::default();
         session.update("dev", &VarMap::from([("token".to_string(), "abc".to_string())]));
         session.update("prod", &VarMap::from([("token".to_string(), "xyz".to_string())]));
-        session.save(&http).unwrap();
+        session.save_to(&Session::path_for(&http)).unwrap();
 
         let loaded = Session::load(&http).unwrap();
         assert_eq!(loaded.values("dev").get("token").map(String::as_str), Some("abc"));

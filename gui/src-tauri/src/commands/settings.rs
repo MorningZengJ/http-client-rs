@@ -19,7 +19,7 @@ pub async fn save_settings(
     store: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
 ) -> Result<(), IpcError> {
-    validate_output_changes(&store.get(), &settings, &store, &policy)?;
+    validate_output_changes(&store.snapshot(), &settings, &store, &policy)?;
     let store = store.inner().clone();
     tokio::task::spawn_blocking(move || {
         store
@@ -38,13 +38,13 @@ pub async fn test_connection(
     test_url: String,
     draft: AppSettings,
     store: tauri::State<'_, SettingsStore>,
-) -> Result<httpc_core::exec::ProbeResult, IpcError> {
+) -> Result<httpc_core::facade::run::ProbeResult, IpcError> {
     let url = test_url.trim().to_string();
     if url.is_empty() {
         return Err(IpcError::new("invalid_request", "test URL is empty"));
     }
     let options = draft.exec_options();
-    let result = httpc_core::exec::probe_connection(&url, &options).await;
+    let result = httpc_core::facade::run::probe_connection(&url, &options).await;
     let store = store.inner().clone();
     tokio::task::spawn_blocking(move || {
         store

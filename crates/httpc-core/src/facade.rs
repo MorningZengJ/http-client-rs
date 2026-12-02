@@ -1,9 +1,10 @@
 //! Stable, grouped re-exports for CLI and GUI consumers.
 //!
-//! Consumers should import from a facade group instead of reaching
-//! into internal modules. The underlying modules stay public until the
-//! remaining visibility tightening lands; this module is the surface
-//! that will survive it.
+//! Consumers import from a facade group instead of reaching into
+//! internal modules. Everything else in the crate is private (only
+//! [`parser`](crate::parser) and [`exec`](crate::exec) remain public as
+//! the shared data-model/transport layer), so this module is the
+//! supported surface.
 
 /// Running requests: the orchestration entry points, their options
 /// and results, and the transport types they consume.
@@ -11,11 +12,27 @@ pub mod run {
     pub use crate::chain::{
         RunReport, context_vars, context_vars_union, run_all, run_all_str, run_file, run_str,
     };
+    pub use crate::env::{
+        Environments, PRIVATE_ENV_FILE, SHARED_ENV_FILE, load_environments, parse_var_assignments,
+    };
     pub use crate::exec::{
         ExecOptions, ExecResponse, ProbeResult, ProxySetting, effective_proxy_url,
         manual_proxy_url, probe_connection,
     };
+    pub use crate::session::SESSION_FILE;
     pub use crate::{FileAccessPolicy, RunOptions, RunResult, SavedFile};
+}
+
+/// Errors and their user-facing rendering.
+pub mod error {
+    pub use crate::error::{ErrorInfo, HttpcError, display_chain};
+}
+
+/// Atomic writes and size-capped reads (settings, history, sessions).
+pub mod fs {
+    pub use crate::fs_io::{
+        FileStamp, ReadError, file_stamp, read_bytes_capped, read_to_string_capped, write_atomic,
+    };
 }
 
 /// Editor support: diagnostics, completions, navigation, and the
@@ -24,6 +41,7 @@ pub mod editor {
     pub use crate::analyze::{
         CompletionItem, CompletionKind, Diagnostic, Severity, completions, diagnostics,
     };
+    pub use crate::context::{ContextSnapshot, SourceStamp, StampState, context_snapshot};
     pub use crate::navigate::{
         Definition, jumpable_variables, resolve_file_reference, variable_definition,
     };

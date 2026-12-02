@@ -1,6 +1,8 @@
 mod commands;
+mod context_cache;
 mod output_paths;
 mod path_policy;
+mod proxy_cache;
 mod security;
 mod settings;
 mod trash_ops;
@@ -18,6 +20,8 @@ pub fn run() {
         .manage(watcher::WorkspaceWatchState::default())
         .manage(trash_ops::DeleteStacks::default())
         .manage(path_policy::PathPolicy::default())
+        .manage(context_cache::ContextCache::default())
+        .manage(proxy_cache::ProxyCache::default())
         .setup(|app| {
             use tauri::Manager;
             // `<app_config_dir>/settings.toml` — the single source of

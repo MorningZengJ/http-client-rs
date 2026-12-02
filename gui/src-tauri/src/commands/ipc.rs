@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use httpc_core::HttpcError;
+use httpc_core::facade::error::HttpcError;
 
 use crate::path_policy::PathPolicy;
 use crate::settings::{AppSettings, SettingsStore};
@@ -41,7 +41,7 @@ impl From<HttpcError> for IpcError {
     fn from(error: HttpcError) -> Self {
         Self {
             code: code_of(&error),
-            message: httpc_core::display_chain(&error),
+            message: httpc_core::facade::error::display_chain(&error),
             path: path_of(&error),
         }
     }
@@ -53,8 +53,8 @@ impl From<std::io::Error> for IpcError {
     }
 }
 
-impl From<httpc_core::fs_io::ReadError> for IpcError {
-    fn from(error: httpc_core::fs_io::ReadError) -> Self {
+impl From<httpc_core::facade::fs::ReadError> for IpcError {
+    fn from(error: httpc_core::facade::fs::ReadError) -> Self {
         HttpcError::from(error).into()
     }
 }
@@ -124,15 +124,15 @@ fn path_of(error: &HttpcError) -> Option<String> {
 /// roots …) — the GUI banner shows this verbatim, so a bare
 /// `Display` ("error sending request for url") would hide the cause.
 pub(super) fn to_string<E: std::error::Error + 'static>(error: E) -> String {
-    httpc_core::display_chain(&error)
+    httpc_core::facade::error::display_chain(&error)
 }
 
 /// [`to_string`] for an environment-resolution failure shown in the
 /// GUI. Only `AmbiguousEnvironment` is reworded: its `Display` names
 /// the CLI's `--env` flag, which does not exist in the desktop app —
 /// there the environment is picked from the "Run with" selector.
-pub(super) fn context_warning(error: httpc_core::HttpcError) -> String {
-    if let httpc_core::HttpcError::AmbiguousEnvironment(names) = &error {
+pub(super) fn context_warning(error: HttpcError) -> String {
+    if let HttpcError::AmbiguousEnvironment(names) = &error {
         return format!("multiple environments available ({names}); select one in Run with");
     }
     to_string(error)
@@ -141,14 +141,17 @@ pub(super) fn context_warning(error: httpc_core::HttpcError) -> String {
 /// Request-controlled file allowlist for `< file` body references and
 /// `>>` save targets: mounted workspace roots plus the `.http` file's
 /// own directory. The CLI never sets a policy, so it stays unrestricted.
-pub(super) fn file_access_for(file_path: &Path, roots: &[PathBuf]) -> httpc_core::FileAccessPolicy {
+pub(super) fn file_access_for(
+    file_path: &Path,
+    roots: &[PathBuf],
+) -> httpc_core::facade::run::FileAccessPolicy {
     let mut read_roots = roots.to_vec();
     let mut write_roots = roots.to_vec();
     if let Some(parent) = file_path.parent() {
         read_roots.push(parent.to_path_buf());
         write_roots.push(parent.to_path_buf());
     }
-    httpc_core::FileAccessPolicy {
+    httpc_core::facade::run::FileAccessPolicy {
         read_roots,
         write_roots,
     }
@@ -169,7 +172,7 @@ fn configured_roots(settings: &SettingsStore) -> Vec<PathBuf> {
 /// `<>` index resolved there is allowed; relative dirs live under a
 /// workspace root already.
 fn approved_output_roots(settings: &SettingsStore) -> Vec<PathBuf> {
-    let snapshot = settings.get_ref();
+    let snapshot = settings.snapshot();
     let mut roots = Vec::new();
     let mut push = |value: &str| {
         let path = Path::new(value);
@@ -278,7 +281,7 @@ mod tests {
 
     #[test]
     fn read_error_maps_too_large_to_its_code() {
-        let error = httpc_core::fs_io::ReadError::TooLarge {
+        let error = httpc_core::facade::fs::ReadError::TooLarge {
             path: "big.http".into(),
             len: 2,
             max: 1,

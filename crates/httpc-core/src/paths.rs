@@ -189,7 +189,7 @@ pub(crate) fn is_within_any(path: &Path, roots: &[PathBuf]) -> bool {
 /// Whether `path` is `root` or lives below it, resolving symlinks and
 /// lexical `..` when possible.
 ///
-/// Unlike [`is_within_any`], the leaf does not have to exist yet: new
+/// Unlike `is_within_any`, the leaf does not have to exist yet: new
 /// save targets are compared through their nearest existing parent, so
 /// `root/out/new.json` is still inside `root`. Roots that do not exist
 /// are compared lexically (a configured output directory may be created

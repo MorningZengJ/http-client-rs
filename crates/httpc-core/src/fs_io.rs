@@ -60,6 +60,33 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Metadata fingerprint used to detect file changes without reading the
+/// contents (editor context caching).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct FileStamp {
+    /// Modification time, when the filesystem reports one.
+    pub modified: Option<std::time::SystemTime>,
+    /// File length in bytes.
+    pub len: u64,
+}
+
+/// Stamp `path` without reading it.
+///
+/// `Ok(None)` when the path is missing or is not a regular file —
+/// matching `Path::is_file`, which environment discovery uses. Other
+/// metadata errors are returned so callers can refuse to cache.
+pub fn file_stamp(path: &Path) -> std::io::Result<Option<FileStamp>> {
+    match std::fs::metadata(path) {
+        Ok(meta) if meta.is_file() => Ok(Some(FileStamp {
+            modified: meta.modified().ok(),
+            len: meta.len(),
+        })),
+        Ok(_) => Ok(None),
+        Err(source) if source.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(source) => Err(source),
+    }
+}
+
 /// Why a capped read failed.
 #[derive(Debug, thiserror::Error)]
 pub enum ReadError {
@@ -259,5 +286,33 @@ mod tests {
         let error = read_to_string_capped(&path, 100).unwrap_err();
         assert!(error.is_not_found());
         assert!(matches!(HttpcError::from(error), HttpcError::Io { .. }));
+    }
+
+    #[test]
+    fn file_stamp_tracks_content_and_existence() {
+        let dir = TempDir::new();
+        let path = dir.0.join("state.txt");
+
+        assert_eq!(
+            file_stamp(&path).unwrap(),
+            None,
+            "missing files have no stamp"
+        );
+
+        fs::write(&path, b"one").unwrap();
+        let first = file_stamp(&path).unwrap().expect("file now exists");
+        assert_eq!(first.len, 3);
+
+        fs::write(&path, b"three").unwrap();
+        let second = file_stamp(&path).unwrap().expect("file still exists");
+        assert_eq!(second.len, 5);
+        assert_ne!(first, second, "length change must change the stamp");
+
+        fs::create_dir(dir.0.join("sub")).unwrap();
+        assert_eq!(
+            file_stamp(&dir.0.join("sub")).unwrap(),
+            None,
+            "directories are not readable files"
+        );
     }
 }

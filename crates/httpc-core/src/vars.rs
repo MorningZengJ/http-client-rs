@@ -13,7 +13,7 @@ use crate::parser::HttpRequest;
 pub type VarMap = HashMap<String, String>;
 
 /// `{{name}}` placeholder; names contain no braces. Compiled once per
-/// process. Exposed for editor diagnostics ([`crate::analyze`]).
+/// process. Exposed for editor diagnostics ([`facade::editor`](crate::facade::editor)).
 pub(crate) static PLACEHOLDER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"\{\{([^{}]*)\}\}").expect("static regex is valid"));
 
@@ -74,7 +74,7 @@ pub enum SubstError {
 /// 1. The provided `vars` map (so CLI/environment definitions can shadow
 ///    anything, including dynamic variables).
 /// 2. Built-in dynamic variables starting with `$` (see
-///    [`resolve_dynamic`]).
+///    `resolve_dynamic`).
 ///
 /// Names are looked up after trimming whitespace (`{{ name }}` works).
 /// Unterminated `{{` sequences are left as-is. Substituted values are not

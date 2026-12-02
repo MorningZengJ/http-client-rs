@@ -394,7 +394,7 @@ pub fn effective_proxy_url(setting: &ProxySetting) -> Option<String> {
 
 /// Send a fully resolved request (no remaining `{{variables}}`).
 /// Builds a one-shot client; callers that run several requests should
-/// reuse a [`ClientPool`] via [`execute_with_client`] instead.
+/// reuse a `ClientPool` via `execute_with_client` instead.
 pub async fn execute(request: &HttpRequest, options: &ExecOptions) -> Result<ExecResponse> {
     let follow = options.follow_redirects && !request.flags.no_redirect;
     let client = build_client(options, follow)?;

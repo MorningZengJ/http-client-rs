@@ -25,7 +25,7 @@ pub struct Definition {
 /// `http_path` with editor buffer `content`:
 ///
 /// 1. an in-file `> name = …` extract rule (line of the rule),
-/// 2. an environment file key (see [`env::find_variable_source`]),
+/// 2. an environment file key (see `env::find_variable_source`),
 /// 3. a `.httpc-session.json` key (persisted extract from an earlier run).
 ///
 /// `None` for dynamic variables (`$…`), unknown names, or missing files.

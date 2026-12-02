@@ -25,8 +25,7 @@ use notify_debouncer_full::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use httpc_core::paths::{path_key, strip_root};
-use httpc_core::workspace::is_ignored_dir_name;
+use httpc_core::facade::workspace::{is_ignored_dir_name, path_key, strip_root};
 
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
@@ -170,9 +169,16 @@ fn take_debouncer(app: &AppHandle) -> Option<FullDebouncer> {
 fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
     match result {
         Ok(events) => {
+            // Environment/session files can change without the tree
+            // rescanning, so drop cached editor context on every batch.
+            if !events.is_empty()
+                && let Some(cache) = app.try_state::<crate::context_cache::ContextCache>()
+            {
+                cache.clear();
+            }
             let ignored_dirs = app
                 .try_state::<SettingsStore>()
-                .map(|settings| settings.get_ref().ignored_dirs.clone())
+                .map(|settings| settings.snapshot().ignored_dirs.clone())
                 .unwrap_or_default();
             let changed_paths = collect_file_change_paths(&events, roots, &ignored_dirs);
             if !changed_paths.is_empty() {
@@ -190,8 +196,11 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
             }
         }
         Err(errors) => {
-            // Overflow / backend failure means the tree may be stale;
-            // still ask the frontend to rescan.
+            // Overflow / backend failure means the tree (and possibly
+            // env/session metadata) may be stale.
+            if let Some(cache) = app.try_state::<crate::context_cache::ContextCache>() {
+                cache.clear();
+            }
             for error in &errors {
                 eprintln!("workspace watcher error: {error}");
             }
@@ -280,7 +289,7 @@ pub(crate) fn path_requests_rescan(
     // Hidden files are visible to the scanner when their extension is
     // relevant (e.g. `.hidden.http`), so only directory-like final
     // components get the hidden/ignored test.
-    let file_like = httpc_core::workspace::is_relevant_file(last);
+    let file_like = httpc_core::facade::workspace::is_relevant_file(last);
     let check_last = is_directory || !file_like;
 
     for name in &components[..components.len() - 1] {

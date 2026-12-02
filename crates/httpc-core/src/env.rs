@@ -27,6 +27,7 @@ use std::sync::LazyLock;
 use serde::de::Error as _;
 use serde_json::Value;
 
+use crate::context::SourceStamp;
 use crate::error::{HttpcError, Result};
 use crate::paths::{absolute_for_compare, discovery_base, paths_equal};
 use crate::text::{json_block_end, json_scalar_to_string, utf16_len};
@@ -55,6 +56,17 @@ impl Environments {
 
 /// Load environments for the `.http` file at `http_path`.
 pub fn load_environments(http_path: &Path) -> Result<Environments> {
+    Ok(load_environments_with_stamps(http_path)?.0)
+}
+
+/// Load environments plus a change stamp for every candidate file.
+///
+/// The stamps cover both file names in every ancestor directory —
+/// including files that do not exist and private files skipped by
+/// `expose-to` — because creating, deleting, or editing any of them can
+/// change the resolved variables. Editor caches revalidate with these
+/// stamps instead of re-reading the files.
+pub fn load_environments_with_stamps(http_path: &Path) -> Result<(Environments, Vec<SourceStamp>)> {
     // Absolute base: a relative `api/list.http` must still see environment
     // files above the current working directory.
     let base = discovery_base(http_path);
@@ -63,19 +75,26 @@ pub fn load_environments(http_path: &Path) -> Result<Environments> {
     let http_abs = base.http_abs;
     let mut shared: BTreeMap<String, VarMap> = BTreeMap::new();
     let mut private: BTreeMap<String, VarMap> = BTreeMap::new();
+    let mut stamps = Vec::with_capacity(dirs.len().saturating_mul(2));
 
     // Walk farthest → nearest so nearer files win on key conflicts.
     for dir in dirs.iter().rev() {
         let is_file_dir = dir == &file_dir;
 
         let shared_path = dir.join(SHARED_ENV_FILE);
-        if shared_path.is_file() {
+        let shared_stamp = SourceStamp::probe(&shared_path);
+        let shared_exists = shared_stamp.is_present();
+        stamps.push(shared_stamp);
+        if shared_exists {
             let envs = read_env_file(&shared_path, false)?;
             merge_environments(&mut shared, envs);
         }
 
         let private_path = dir.join(PRIVATE_ENV_FILE);
-        if private_path.is_file() {
+        let private_stamp = SourceStamp::probe(&private_path);
+        let private_exists = private_stamp.is_present();
+        stamps.push(private_stamp);
+        if private_exists {
             let text = std::fs::read_to_string(&private_path).map_err(|source| HttpcError::Io {
                 path: private_path.clone(),
                 source,
@@ -97,7 +116,7 @@ pub fn load_environments(http_path: &Path) -> Result<Environments> {
     let mut environments = shared;
     merge_environments(&mut environments, private);
 
-    Ok(Environments { environments })
+    Ok((Environments { environments }, stamps))
 }
 
 /// Where a variable is defined: the winning environment file (same

@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use crate::proxy_cache::ProxyCache;
 use crate::settings::SettingsStore;
 
 use super::ipc::IpcError;
@@ -31,7 +32,7 @@ pub(super) fn app_config_dir(app: &tauri::AppHandle) -> Result<PathBuf, IpcError
 pub async fn clear_script_cache(app: tauri::AppHandle) -> Result<(), IpcError> {
     let dir = script_cache_dir(&app)?;
     tokio::task::spawn_blocking(move || {
-        httpc_core::intercept::loader::clear_script_cache(&dir).map_err(IpcError::from)
+        httpc_core::facade::intercept::clear_script_cache(&dir).map_err(IpcError::from)
     })
     .await?
 }
@@ -51,12 +52,13 @@ pub fn system_locale() -> Option<String> {
 #[tauri::command]
 pub async fn effective_proxy(
     settings: tauri::State<'_, SettingsStore>,
+    cache: tauri::State<'_, ProxyCache>,
 ) -> Result<Option<String>, IpcError> {
-    let options = settings.get_ref().exec_options();
-    let proxy =
-        tokio::task::spawn_blocking(move || httpc_core::exec::effective_proxy_url(&options.proxy))
-            .await
-            .ok()
-            .flatten();
+    let options = settings.snapshot().exec_options();
+    let cache = cache.inner().clone();
+    let proxy = tokio::task::spawn_blocking(move || cache.effective(&options.proxy))
+        .await
+        .ok()
+        .flatten();
     Ok(proxy)
 }

@@ -2,8 +2,16 @@
 
 use std::path::PathBuf;
 
-use httpc_core::{RunOptions, RunResult, env};
+use httpc_core::facade::error::ErrorInfo;
+use httpc_core::facade::intercept::{
+    InterceptorMode, ScriptLog, ScriptPreviewOptions, ScriptPreviewReport, ScriptTrace,
+    run_script_preview,
+};
+use httpc_core::facade::run::{
+    RunOptions, RunReport, RunResult, parse_var_assignments, run_all_str, run_str,
+};
 
+use crate::context_cache::ContextCache;
 use crate::output_paths;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
@@ -38,11 +46,11 @@ pub struct RunOutcome {
     pub results: Vec<RunResult>,
     /// `None` on success; structured so the frontend can render a
     /// clickable stack instead of parsing free text.
-    pub error: Option<httpc_core::ErrorInfo>,
+    pub error: Option<ErrorInfo>,
     /// Buffered `console.*` lines not attached to any result.
-    pub pending_logs: Vec<httpc_core::intercept::ScriptLog>,
+    pub pending_logs: Vec<ScriptLog>,
     /// Buffered trace records not attached to any result.
-    pub pending_traces: Vec<httpc_core::intercept::ScriptTrace>,
+    pub pending_traces: Vec<ScriptTrace>,
 }
 
 /// Run one request (or every request when `all` is true) from the
@@ -53,6 +61,7 @@ pub async fn run(
     request: RunRequest,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
     app: tauri::AppHandle,
 ) -> Result<RunOutcome, IpcError> {
     ensure_allowed(&request.path, "read", &settings, &policy)?;
@@ -66,16 +75,15 @@ pub async fn run(
         vars,
         roots,
     } = request;
-    let cli_vars = env::parse_var_assignments(&vars)?;
+    let cli_vars = parse_var_assignments(&vars)?;
     let file_path = PathBuf::from(&path);
     let roots = output_paths::parse_roots(&roots);
     let mut file_access = file_access_for(&file_path, &roots);
     // Copy just the transport/output-relevant bits before any await; the
     // full AppSettings (including `ignored_dirs`) need not be cloned.
     let (exec, interceptors, output_resolution, trace_scripts) = {
-        let snapshot = settings.get_ref();
-        let interceptors =
-            httpc_core::intercept::InterceptorMode::from_enabled(snapshot.interceptors_enabled);
+        let snapshot = settings.snapshot();
+        let interceptors = InterceptorMode::from_enabled(snapshot.interceptors_enabled);
         let resolution = snapshot.response_output.enabled.then(|| {
             output_paths::resolve_output_dir(&snapshot.response_output, &file_path, &roots)
         });
@@ -116,11 +124,14 @@ pub async fn run(
     };
 
     let report = if all {
-        httpc_core::run_all_str(&content, &file_path, &options).await
+        run_all_str(&content, &file_path, &options).await
     } else {
-        httpc_core::run_str(&content, &file_path, name.as_deref(), index, &options).await
+        run_str(&content, &file_path, name.as_deref(), index, &options).await
     };
-    let httpc_core::RunReport {
+    // `>` extraction writes session values; editor diagnostics and
+    // navigation must see them on the next call.
+    cache.clear();
+    let RunReport {
         mut results,
         error,
         pending_logs,
@@ -173,7 +184,7 @@ pub async fn run_script(
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
     app: tauri::AppHandle,
-) -> Result<httpc_core::intercept::ScriptPreviewReport, IpcError> {
+) -> Result<ScriptPreviewReport, IpcError> {
     ensure_allowed(&request.script_path, "read", &settings, &policy)?;
     if let Some(http_path) = request.http_path.as_deref() {
         ensure_allowed(http_path, "read", &settings, &policy)?;
@@ -189,8 +200,8 @@ pub async fn run_script(
         .unwrap_or_else(|| PathBuf::from(&request.script_path));
     let file_access = file_access_for(&context_path, &roots);
     let options = {
-        let snapshot = settings.get_ref();
-        httpc_core::intercept::ScriptPreviewOptions {
+        let snapshot = settings.snapshot();
+        ScriptPreviewOptions {
             http_path: request.http_path.as_deref().map(PathBuf::from),
             request_name: request.request_name,
             request_index: request.request_index,
@@ -201,8 +212,5 @@ pub async fn run_script(
             file_access: Some(file_access),
         }
     };
-    Ok(
-        httpc_core::intercept::run_script_preview(&PathBuf::from(&request.script_path), &options)
-            .await,
-    )
+    Ok(run_script_preview(&PathBuf::from(&request.script_path), &options).await)
 }

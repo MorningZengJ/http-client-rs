@@ -4,17 +4,21 @@
 //! GUI, or editor integration can share the same pipeline:
 //!
 //! 1. [`parser`] — turn `.http` text into [`parser::HttpRequest`]s.
-//! 2. [`env`] — load `http-client.env.json` / `http-client.private.env.json`
-//!    with directory-scoped private isolation.
-//! 3. [`session`] — persist variables extracted by `> name = source`
-//!    rules across runs (request chaining).
-//! 4. [`vars`] — resolve `{{variable}}` placeholders.
+//! 2. Environment files — load `http-client.env.json` /
+//!    `http-client.private.env.json` with directory-scoped private
+//!    isolation (see [`facade::run::load_environments`]).
+//! 3. Sessions — persist variables extracted by `> name = source` rules
+//!    across runs (request chaining).
+//! 4. Variables — resolve `{{variable}}` placeholders
+//!    ([`facade::editor::substitute`]).
 //! 5. [`exec`] — send the request with reqwest.
 //!
-//! [`chain`] orchestrates the run pipeline (parse → env → session → vars →
-//! exec), and its entry points are re-exported here: [`run_file`] executes
-//! one request; [`run_all`] executes every request in a file sequentially,
-//! letting extracted variables flow forward.
+//! [`facade`] is the stable surface for external consumers; internal
+//! modules are private so the pipeline can evolve. Its `run` group
+//! orchestrates parse → env → session → vars → exec:
+//! [`facade::run::run_file`] executes one request;
+//! [`facade::run::run_all`] executes every request in a file
+//! sequentially, letting extracted variables flow forward.
 
 use std::path::PathBuf;
 
@@ -22,24 +26,25 @@ use crate::exec::{ExecOptions, ExecResponse};
 use crate::parser::HttpRequest;
 use crate::vars::VarMap;
 
-pub mod analyze;
-pub mod chain;
-pub mod env;
-pub mod error;
+mod analyze;
+mod chain;
+mod context;
+mod env;
+mod error;
 pub mod exec;
 pub mod facade;
-pub mod faker;
-pub mod fs_io;
-pub mod header_rules;
-pub mod intercept;
-pub mod navigate;
+mod faker;
+mod fs_io;
+mod header_rules;
+mod intercept;
+mod navigate;
 pub mod parser;
-pub mod paths;
-pub mod resolve;
-pub mod session;
+mod paths;
+mod resolve;
+mod session;
 mod text;
-pub mod vars;
-pub mod workspace;
+mod vars;
+mod workspace;
 
 pub use chain::{
     RunReport, context_vars, context_vars_union, run_all, run_all_str, run_file, run_str,
