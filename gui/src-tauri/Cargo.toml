@@ -10,7 +10,10 @@ repository.workspace = true
 # The `_lib` suffix keeps the lib name unique and avoids conflicts with
 # the bin name (Windows-only cargo issue, see cargo#8519).
 name = "httpc_gui_lib"
-crate-type = ["staticlib", "cdylib", "rlib"]
+# Desktop-only app: the binary links the rlib directly. The Tauri
+# template's `staticlib`/`cdylib` targets are for iOS/Android and made
+# every debug build emit a >1 GiB staticlib that cargo never reclaimed.
+crate-type = ["rlib"]
 
 [build-dependencies]
 tauri-build = { version = "2", features = [] }
