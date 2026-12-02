@@ -21,6 +21,8 @@ tokio = { workspace = true }
 rquickjs = { workspace = true }
 swc_next_type_strip = { workspace = true }
 url = { workspace = true }
+toml = { workspace = true }
+serde-saphyr = { workspace = true }
 
 # Windows system proxy lookup (`Internet Settings` registry values).
 [target.'cfg(windows)'.dependencies]

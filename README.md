@@ -16,7 +16,7 @@ httpc run requests.http --index 2 -e dev --var token=abc
 
 | Crate / Directory | Description |
 |-------|------|
-| `crates/httpc-core` | Core library: parsing, environment variables, `{{}}` substitution, request execution, sessions/request chaining, directory interceptors (QuickJS engine), editor diagnostics and completions (`analyze`) |
+| `crates/httpc-core` | Core library: parsing, environment variables, `{{}}` substitution, request execution, sessions/request chaining, directory interceptors (QuickJS engine), directory header rules (`.headers.*`), editor diagnostics and completions (`analyze`) |
 | `crates/httpc-cli` | The `httpc` CLI, a thin shell over core |
 | `gui/` | Desktop GUI (Tauri 2 + React + Monaco), reusing all core capabilities |
 
@@ -46,7 +46,7 @@ npm run tauri build          # output: gui/src-tauri/target/release/
 - **Editor status line**: language chip · Ln/Col (follows the cursor) · UTF-8 · content size · **Format** (default `Ctrl+Alt+L`, customizable; formats the selection when present, otherwise the whole file. JSON/JS/TS/HTML/CSS use Monaco's official language services, XML uses `xml-formatter`, Markdown uses Prettier; `.http` has its own structural rules, see "Formatting" below)
 - **Response tabs**: Response / Headers / Cookies (Cookies parses response `Set-Cookie` and annotates attributes in grey); the readout card stays visible on every tab; empty states include a line-art document graphic
 - **Exchange merged window (Request/Response on one screen)**: the top half shows the request that was **actually sent** — the final form after variable substitution and `onRequest` interceptors (method-colored readout card + environment/flags + request headers + JSON-pretty body); the bottom half shows the response readout card and the Response/Headers/Cookies/Logs tabs; both halves have a full-width clickable section header (▸/▾, collapse is session-only, accordion-style — at least one section is always expanded), and the divider can be dragged taller (double-click to reset); `Alt+3` toggles the whole window
-- **Request history rail (left of the Exchange window)**: executed endpoints are persisted and grouped **by file** (method+URL unique within a file; re-runs refresh instead of duplicating; capped at 200), hovering a row reveals × to delete it (deletes only the record, never the `.http` file); the Request/Response panels **follow only that panel's selection** — switching files or clicking the request list no longer changes them; docked bottom-left with the Exchange window, with a draggable vertical divider (double-click resets, width persists in `httpc.layout`); records live in `%APPDATA%\com.httpc.app\history.json` (atomic tmp+rename write; silently empty on corruption)
+- **Request history rail (left of the Exchange window)**: executed endpoints are persisted and grouped **by file** (unique within a file: `###`-named requests by name — re-running after a method or URL edit refreshes the row — unnamed ones by method+URL as sent, duplicate names share one row; capped at 200), hovering a row reveals × to delete it (deletes only the record, never the `.http` file); the Request/Response panels **follow only that panel's selection** — switching files or clicking the request list no longer changes them; docked bottom-left with the Exchange window, with a draggable vertical divider (double-click resets, width persists in `httpc.layout`); records live in `%APPDATA%\com.httpc.app\history.json` (atomic tmp+rename write; silently empty on corruption)
 - **Bottom status bar**: Ready / Running… / Error · Environment (two-way synced with the toolbar; dropdown opens upward) · Proxy (manual shows `host:port`; system reads the real system proxy through the `effective_proxy` command; click opens Settings) · Online / Offline (`navigator.onLine`) · Settings gear
 - **Icon system**: Tabler line icons throughout (workspace header, tree folders/files, tab close, tool-window stripes, response tabs, status bar, settings pages); text badges are used only where necessary (GET/POST methods, http/json chips, dirty dots)
 - **IDEA-style tool windows (6 dock zones)**: top-left/bottom-left, top-right/bottom-right, bottom-left/bottom-right; only one window is shown per zone at a time; each edge has an icon stripe grouped by the two zones and positioned by dock location (click to show/hide, `Alt+1...5` toggles Workspace/Requests/Exchange/Notifications/Script console, rebindable in Settings → Shortcuts); **the Notifications panel records only failures and warnings** (successful runs are not listed) and carries an unread badge; the Script console stripe icon shows a dot badge while fresh script output landed with the window hidden; errors/warnings also pop floating banners bottom-right (at most 3, stacked upward; warnings auto-close after 5s, errors require manual close, queued entries fill freed slots) and panel rows expand to show full multi-line details; drag a window header or press-drag a stripe icon to re-dock (all six drop zones highlight while dragging, release to drop, Esc cancels), or use the ⋮ menu's "Move to top-left … bottom-right / Hide"; dividers between the two zones on an edge are draggable, as are the history/details columns inside the Exchange window; hover highlights the accent, double-click resets; the editor always stays centered and the status bar fixed; layout is stored in localStorage (`httpc.layout`; old `httpc.split*` keys are migrated and removed on startup)
@@ -175,7 +175,7 @@ export async function onResponse(response, request) { // optional: after the res
 - **Object shapes**: request `{ name, method, url, headers, body }`; response `{ status, reason, url, headers, body, elapsedMs }` (`elapsedMs` is read-only); `headers` is a plain object (duplicate names joined with `, `, `set-cookie` joined with newlines and split back into pairs); `body` is a string — unchanged hooks keep the original bytes, while rewriting a non-UTF-8 response re-encodes it as text (known limitation)
 - **Rewrite semantics**: mutate the argument in place, or return a plain object (only `name/method/url/headers/body` participate in replacement; other fields are preserved); any other return value uses the mutated argument; invalid field types (e.g. `method: 42`) fail loudly instead of silently coercing
 - **Imports (Deno-style)**: `./helper.ts` / `../lib/x.js` (local, types stripped automatically — types are only removed, **not checked**; non-erasable syntax such as `enum`/namespaces fails loudly), `https://…` (online JS, disk-cached), `npm:package` (resolved through the esm.sh CDN; must be a pure ESM package); bare package names are not supported (explicit error listing the three forms); hooks can use the global `await fetch(url, { method, headers, body })` (timeout/proxy/TLS follow the current run's settings)
-- **Run a specific request from a script**: hooks can use the global `await runRequest(file, nameOrIndex?)` to execute a request in **another `.http` file** and get its response (same shape as the `onResponse` argument: `{ status, reason, url, headers, body, elapsedMs }`). `file` is an absolute path or a path relative to the current `.http` file's directory; the second argument is a `###` name or a 0-based index (omitted = the file's first request). The target file is **read from disk** (unsaved editor changes are invisible); the target file's interceptors, `>>` saving and `>` extraction **do not run** (naturally no recursion or side effects); `{{variables}}` resolve with the current run's context (values extracted by earlier requests in `run_all` are visible); timeout/proxy/TLS also follow the current run's settings
+- **Run a specific request from a script**: hooks can use the global `await runRequest(file, nameOrIndex?)` to execute a request in **another `.http` file** and get its response (same shape as the `onResponse` argument: `{ status, reason, url, headers, body, elapsedMs }`). `file` is an absolute path or a path relative to the current `.http` file's directory; the second argument is a `###` name or a 0-based index (omitted = the file's first request). The target file is **read from disk** (unsaved editor changes are invisible); the target file's interceptors, `>>` saving and `>` extraction **do not run** (naturally no recursion or side effects), but its directory's header rules **do** apply (they are pure data, resolved against the target file's own directory chain); `{{variables}}` resolve with the current run's context (values extracted by earlier requests in `run_all` are visible); timeout/proxy/TLS also follow the current run's settings. Nested requests also apply the header rules found on the directory chain of the target file.
 - **Resend any request**: hooks can use the global `await resendRequest(request)` to send a script-built request object directly (`{ method, url, headers?, body?, name? }`, `method`/`url` required) and get the response (same shape as the `onResponse` argument). It does no `{{variable}}` substitution (the hook argument is already substituted); it bypasses all interceptors and does no `>>` saving or `>` extraction; the retry response **does not** re-enter `onResponse` (the script owns any loop limit). Typical use: `onResponse` detects 401/not-logged-in → `runRequest` logs in → set `Authorization` → `return await resendRequest(request)`, and both `>>` saving and `>` extraction see the retried response. Note: after a full replacement `elapsedMs` is still the original response's value; directives such as `@no-redirect` are not carried (the global redirect setting always applies); non-UTF-8 response bodies are re-encoded as text (same limitation as hook rewrites)
 - **Cache**: online modules and TS transpilation results go to a disk cache (`app_cache_dir/httpc-script-cache`), **cleared automatically on the first run each day**; the Settings page's "Clear cache" button clears it manually
 - **Error semantics**: script exceptions or timeouts (hook 5s / load 10s) **abort this request** — the GUI bottom-right error banner and Notifications panel, and CLI stderr, show `interceptor <file> failed:` + the error message + the JS stack (original line numbers for `.ts`); failures are never silently ignored. Console lines and traces buffered before the failure stay visible in the GUI's Script console (the CLI prints them before the error). A hook that returns normally but leaves a field with the wrong type is a Rust-side validation error (no JS stack): it names the field and the actual JSON kind, e.g. ``onResponse: `body` must be a string (got object)``, and a non-string `body` also reminds you to write parsed values back with `JSON.stringify`
@@ -216,6 +216,7 @@ Compatible with IDEA's names; place them in the `.http` file's directory or **an
 
 - `http-client.env.json` — shared environments, visible to every `.http` below
 - `http-client.private.env.json` — private environments, by default usable **only by `.http` files in the same directory**
+- `.headers.yml` / `.headers.yaml` / `.headers.json` / `.headers.toml` — directory header rules (see "Header files" below)
 
 ```json
 {
@@ -238,6 +239,57 @@ A private file grants access to other `.http` files through the reserved key `ex
 ```
 
 A single environment is selected automatically; multiple environments require `-e/--env` (to avoid sending with the wrong one).
+
+## Header files `.headers.yml|yaml|json|toml`
+
+Like directory interceptors, but declarative: one file adds the same request headers to every `.http` file under a path. Four formats share one schema; place the file in the `.http` file's directory or **any ancestor directory** (search upward to the filesystem root, nearest wins). Only one `.headers.*` file is used per directory, in this order: `.headers.yml`, `.headers.yaml`, `.headers.json`, `.headers.toml`.
+
+```yaml
+# `.headers.yml` — every request under this directory gets these headers
+headers:
+  X-Client: httpc
+
+# Conditional rules (both filters are optional; omit = no restriction):
+rules:
+  - method: [POST, PUT, PATCH]          # a string or a list; case-insensitive
+    url: '^https://api\.example\.com/'  # regex, unanchored search on the final URL
+    headers:
+      Authorization: 'Bearer {{token}}'
+```
+
+The same file as JSON and TOML:
+
+```json
+{
+  "headers": { "X-Client": "httpc" },
+  "rules": [
+    { "method": ["POST", "PUT"], "url": "^https://api\\.example\\.com/",
+      "headers": { "Authorization": "Bearer {{token}}" } }
+  ]
+}
+```
+
+```toml
+[headers]
+X-Client = "httpc"
+
+[[rules]]
+method = ["POST", "PUT"]
+url = '^https://api\.example\.com/'
+
+[rules.headers]
+Authorization = 'Bearer {{token}}'
+```
+
+**Precedence** (for one header name): farthest directory < nearer directory < earlier rule < later rule < the `.http` file itself. A nearer file that exists but has no matching rule does not block the upward search — its headers and its ancestors' headers are still merged.
+
+**Conflicts**: headers the `.http` request already declares win; `.headers.*` only fills in what is missing. A rule with `override: true` replaces the request's same-named headers instead (and it only matters when the rule actually wins).
+
+**Values** support `{{variables}}` (environment files, session values, and dynamic ones like `{{$uuid}}`), resolved per request — a variable extracted by an earlier request in the same file is available to a later one's injected headers.
+
+Files are read from disk on every run: save the `.headers.*` file before running. In the desktop GUI, create one from the workspace tree's **＋ New File** dialog (header rules have a fixed `.headers.<ext>` name, only the format varies). One file per directory is enforced there — if one already exists, the dialog reports it instead of creating a second one that would be silently ignored.
+
+Values starting with `{{` must be quoted. Never put real tokens in the file itself; reference `{{token}}` from a private environment file.
 
 ## CLI
 

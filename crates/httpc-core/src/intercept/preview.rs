@@ -166,6 +166,10 @@ fn build_context(options: &ScriptPreviewOptions) -> Result<(VarMap, HttpRequest)
         .clone();
     let (_, vars) = context_vars(http_path, options.env_name.as_deref())?;
     let request = vars::substitute_request(&request, &vars)?;
+    // Match `run_one`'s pipeline so the preview shows hooks the exact
+    // request that would go out, headers included.
+    let headers = crate::header_rules::load(http_path)?;
+    let request = headers.apply(request, &vars)?;
     Ok((vars, request))
 }
 

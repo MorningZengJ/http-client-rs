@@ -9,8 +9,8 @@ import { basename } from "../path";
  * with their real language service instead of being forced to JSON.
  */
 
-/** What kind of editor a tab gets: `.http` requests, env JSON, directory interceptor scripts, or any other opened file. */
-export type FileKind = "http" | "env" | "interceptor" | "file";
+/** What kind of editor a tab gets: `.http` requests, env JSON, directory interceptor scripts, directory header rules, or any other opened file. */
+export type FileKind = "http" | "env" | "interceptor" | "headers" | "file";
 
 /** `.http` / `.rest` request buffers. */
 export function isHttpPath(path: string): boolean {
@@ -22,6 +22,101 @@ export function isHttpPath(path: string): boolean {
 export function isInterceptorPath(path: string): boolean {
   const lower = basename(path).toLowerCase();
   return lower.endsWith(".interceptor.js") || lower.endsWith(".interceptor.ts");
+}
+
+/** Extensions a directory header-rule file may take, highest precedence
+ *  first (the same order the backend resolves them in). */
+export const HEADERS_EXTENSIONS = ["yml", "yaml", "json", "toml"] as const;
+export type HeadersExtension = (typeof HEADERS_EXTENSIONS)[number];
+
+/** `.headers.yml|yaml|json|toml` — directory header-rule files. */
+export function isHeadersPath(path: string): boolean {
+  const lower = basename(path).toLowerCase();
+  return HEADERS_EXTENSIONS.some((ext) => lower === `.headers.${ext}`);
+}
+
+/** The `.headers.<ext>` file name for an extension. */
+export function headersFileName(extension: HeadersExtension): string {
+  return `.headers.${extension}`;
+}
+
+/**
+ * Canonical file name for a new header-rule file. The base name is
+ * fixed, so a well-formed `.headers.<ext>` (any case) is normalized to
+ * lowercase; anything else falls back to `.headers.yml` — the format
+ * with the highest lookup precedence.
+ */
+export function normalizeHeadersFileName(name: string): string {
+  const lower = name.toLowerCase();
+  return isHeadersPath(lower) ? lower : headersFileName("yml");
+}
+
+/** The format extension of a header-rule file path, or `null`. */
+export function headersExtensionOf(path: string): HeadersExtension | null {
+  if (!isHeadersPath(path)) return null;
+  const lower = basename(path).toLowerCase();
+  return HEADERS_EXTENSIONS.find((ext) => lower === headersFileName(ext)) ?? null;
+}
+
+/**
+ * Starter content for a new header-rule file in `extension`'s format.
+ * All four carry the same working rule (an unconditional `X-Client`
+ * header) so the file is valid the moment it is created. YAML and TOML
+ * support comments and also show the optional fields; JSON cannot, so
+ * it only gets the minimal shape.
+ */
+export function headersTemplate(extension: HeadersExtension): string {
+  switch (extension) {
+    case "json":
+      return [
+        "{",
+        '  "rules": [',
+        "    {",
+        '      "headers": {',
+        '        "X-Client": "httpc"',
+        "      }",
+        "    }",
+        "  ]",
+        "}",
+        "",
+      ].join("\n");
+    case "toml":
+      return [
+        "# Directory header rules: apply to every .http in this directory and",
+        "# below (looked up to the filesystem root; nearer directories win).",
+        "# Only one .headers.* file is used per directory (yml > yaml > json > toml).",
+        "# Headers the .http file declares win; `override = true` replaces them.",
+        "",
+        "# [[rules]]",
+        '# method = ["POST", "PUT", "PATCH"]   # optional; string or list',
+        "# url = '^https://api\\.example\\.com/'  # optional; regex on the final URL",
+        "# override = false",
+        "# [rules.headers]",
+        "# Authorization = 'Bearer {{token}}'",
+        "",
+        "[[rules]]",
+        "[rules.headers]",
+        'X-Client = "httpc"',
+        "",
+      ].join("\n");
+    default:
+      return [
+        "# Directory header rules: apply to every .http in this directory and",
+        "# below (looked up to the filesystem root; nearer directories win).",
+        "# Only one .headers.* file is used per directory (yml > yaml > json > toml).",
+        "# Headers the .http file declares win; `override: true` replaces them.",
+        "",
+        "rules:",
+        "  # - method: [POST, PUT, PATCH]   # optional; string or list",
+        "  #   url: '^https://api\\.example\\.com/'  # optional; regex on the final URL",
+        "  #   override: false",
+        "  #   headers:",
+        "  #     Authorization: 'Bearer {{token}}'",
+        "  - headers:",
+        "      X-Client: httpc",
+        "",
+      ].join("\n");
+  }
 }
 
 /** Environment / session configuration JSON (the files the env selector reads). */
@@ -38,6 +133,8 @@ export function isEnvPath(path: string): boolean {
 export function kindForPath(path: string): FileKind {
   if (isHttpPath(path)) return "http";
   if (isInterceptorPath(path)) return "interceptor";
+  // Header rules before env: `.headers.json` is not an env file.
+  if (isHeadersPath(path)) return "headers";
   if (isEnvPath(path)) return "env";
   return "file";
 }
@@ -68,6 +165,9 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   ".markdown": "markdown",
   ".yaml": "yaml",
   ".yml": "yaml",
+  // Monaco ships no TOML language; `ini` highlights `#` comments,
+  // `[section]` headers and `key = value` pairs close enough to be useful.
+  ".toml": "ini",
 };
 
 import i18n from "../i18n";
@@ -84,8 +184,10 @@ export function languageIdForPath(path: string): string {
 export function displayLanguageForPath(path: string): string {
   if (isHttpPath(path)) return "HTTP";
   if (isInterceptorPath(path)) return i18n.t("editor.languageInterceptor");
-  if (isEnvPath(path)) return "JSON";
+  // Header rules keep their real format label (YAML / JSON / TOML).
   const language = languageIdForPath(path);
+  if (isHeadersPath(path) && language === "ini") return "TOML";
+  if (isEnvPath(path)) return "JSON";
   const labels: Record<string, string> = {
     json: "JSON",
     javascript: "JS",

@@ -209,7 +209,8 @@ export interface ScriptPreviewReport {
 
 /** One recorded execution in the request-history panel. */
 export interface HistoryEntry {
-  /** Uniqueness key: source path + method + wire URL (see history.ts). */
+  /** Uniqueness key: source path + `###` name, or source path + method
+   *  + wire URL for unnamed requests (see history.ts). */
   id: string;
   /** Absolute path of the `.http` file the run started from (group key). */
   path: string;

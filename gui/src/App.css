@@ -1279,6 +1279,12 @@ body.splitting-row * {
   color: var(--s2xx);
 }
 
+/* Directory header rules (`.headers.*`) — one identity for every
+   format, distinct from .http / interceptor / env file colors. */
+.tree-file-icon.f-headers {
+  color: var(--m-patch);
+}
+
 /* Workspace selection reuses the active-row look: the open tab is
    already selected, and multi-select rows share the same lamp bar
    instead of a separate tint. */
@@ -1450,6 +1456,10 @@ body.splitting-row * {
 
 .newfile-kind-icon.k-interceptor {
   color: var(--m-post);
+}
+
+.newfile-kind-icon.k-headers {
+  color: var(--m-patch);
 }
 
 .request-rail {

@@ -7,14 +7,19 @@ import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
 import { monaco } from "./editor/setup";
 import { applyHttpTheme } from "./editor/httpThemeRuntime";
 import {
+  HEADERS_EXTENSIONS,
+  headersExtensionOf,
+  headersFileName,
+  headersTemplate,
   isEnvPath,
   kindForPath,
+  normalizeHeadersFileName,
   SUPPORTED_OPEN_EXTENSIONS,
   type FileKind,
 } from "./editor/fileLanguage";
 import { analyzeMerge, mergeTooLarge } from "./editor/merge";
 import { classifyExternalChange } from "./externalChange";
-import { sanitizeHistory, upsertHistory } from "./history";
+import { locateHistoryRequest, sanitizeHistory, upsertHistory } from "./history";
 import {
   appendConsoleEntry,
   consoleRunsFromResults,
@@ -502,6 +507,10 @@ function normalizeNewFileName(kind: NewFileKind, name: string): string {
   if (kind === "env") {
     return /\.json$/i.test(name) ? name : `${name}.json`;
   }
+  if (kind === "headers") {
+    // The base name is fixed; only the format extension is free.
+    return normalizeHeadersFileName(name);
+  }
   if (/\.interceptor\.(js|ts)$/i.test(name)) return name;
   const scripted = name.match(/^(.*)\.(js|ts)$/i);
   if (scripted) {
@@ -544,6 +553,49 @@ function resolveNewFilePath(
 
 const HTTP_TEMPLATE = "### New request\nGET https://example.com\n\n";
 const ENV_TEMPLATE = '{\n  "dev": {\n    "host": "https://example.com"\n  }\n}\n';
+
+/** Starter content for a new file of `kind` at `path`. */
+function templateForNewFile(kind: NewFileKind, path: string): string {
+  switch (kind) {
+    case "http":
+      return HTTP_TEMPLATE;
+    case "env":
+      return ENV_TEMPLATE;
+    case "headers":
+      // Unknown extensions never reach here: the name is normalized first.
+      return headersTemplate(headersExtensionOf(path) ?? "yml");
+    default:
+      // The extension is already normalized: *.interceptor.js|ts.
+      return /\.ts$/i.test(path)
+        ? INTERCEPTOR_TEMPLATE_TS
+        : INTERCEPTOR_TEMPLATE_JS;
+  }
+}
+
+/**
+ * The `.headers.*` file already present in `dir`, if any — checked on
+ * disk (the tree may be stale or the folder not mounted). `exceptPath`
+ * is the file about to be created; an existing file there is left to
+ * `createFile` to report as a normal "already exists" collision.
+ */
+async function findExistingHeadersFile(
+  dir: string,
+  exceptPath: string,
+): Promise<string | null> {
+  for (const ext of HEADERS_EXTENSIONS) {
+    const candidate = joinPath(dir, headersFileName(ext));
+    if (samePath(candidate, exceptPath)) continue;
+    try {
+      // `readFile` resolves null when the file does not exist.
+      if ((await api.readFile(candidate)) !== null) return candidate;
+    } catch {
+      // Unreadable (not missing): treat as present so we never add a
+      // second file next to one we cannot inspect.
+      return candidate;
+    }
+  }
+  return null;
+}
 /**
  * Interceptor stub: working pass-through hooks plus commented examples
  * for every supported import style (Deno-style locals, https, npm:).
@@ -999,8 +1051,9 @@ export const useStore = create<AppState>((set, get) => {
       ) {
         void refreshResponseRefIndex();
       }
-      // Record into the global history (file+method+URL unique) and
-      // point the Request/Response panels at this batch.
+      // Record into the global history (one row per request block: a
+      // `###` name, else method+URL as sent) and point the
+      // Request/Response panels at this batch.
       const { next, selectedId } = upsertHistory(
         get().history,
         path,
@@ -2128,18 +2181,17 @@ export const useStore = create<AppState>((set, get) => {
       const resolved = resolveNewFilePath(kind, dir, fileName);
       if ("error" in resolved) return resolved.error;
       const path = resolved.path;
+      // Only one `.headers.*` is honoured per directory (yml > yaml >
+      // json > toml); a second one would be silently ignored, so refuse
+      // and point at the file that is in effect.
+      if (kind === "headers") {
+        const existing = await findExistingHeadersFile(dir, path);
+        if (existing) {
+          return i18n.t("newFile.headersExists", { name: basename(existing) });
+        }
+      }
       try {
-        await api.createFile(
-          path,
-          kind === "http"
-            ? HTTP_TEMPLATE
-            : kind === "env"
-              ? ENV_TEMPLATE
-              : // The extension is already normalized: *.interceptor.js|ts.
-                /\.ts$/i.test(path)
-                ? INTERCEPTOR_TEMPLATE_TS
-                : INTERCEPTOR_TEMPLATE_JS,
-        );
+        await api.createFile(path, templateForNewFile(kind, path));
       } catch (error) {
         return String(error);
       }
@@ -2602,30 +2654,22 @@ export const useStore = create<AppState>((set, get) => {
       }
 
       // Re-parse the content about to run (an open tab's request list
-      // may lag behind edits), then locate the recorded request in it.
-      // Named requests match by name+method only — a line fallback
-      // could silently hit a different request after edits; unnamed
-      // ones fall back to their (method-checked) 1-based line.
+      // may lag behind edits), then locate the recorded request in it
+      // by the same rule that keys history entries.
       let summaries: RequestSummary[];
       try {
         summaries = await api.listRequests(entry.path, content);
       } catch {
         summaries = [];
       }
-      const match =
-        request.name != null
-          ? summaries.find(
-              (s) => s.name === request.name && s.method === request.method,
-            )
-          : summaries.find(
-              (s) =>
-                s.line === request.line && s.method === request.method,
-            );
+      const match = locateHistoryRequest(summaries, request);
       if (!match) {
         notify({
           level: "error",
           title: i18n.t("store.requestNotFoundTitle"),
-          detail: `${request.method} ${request.url}`,
+          // Named blocks are identified by their name; only unnamed
+          // ones are best described by what they send.
+          detail: request.name || `${request.method} ${request.url}`,
           source: i18n.t("source.run"),
         });
         return;

@@ -389,6 +389,30 @@ mod tests {
     }
 
     #[test]
+    fn header_rule_files_request_a_rescan_in_every_format() {
+        let roots = vec![path("ws")];
+        // Dot-prefixed *file* names are not hidden directories: creating
+        // a `.headers.*` file (e.g. from the New File dialog) must show
+        // up in the tree without a manual refresh.
+        for name in [
+            ".headers.yml",
+            ".headers.yaml",
+            ".headers.json",
+            ".headers.toml",
+        ] {
+            assert!(
+                path_requests_rescan(
+                    &path(&format!("ws/sub/{name}")),
+                    &EventKind::Create(CreateKind::File),
+                    &roots,
+                    &[],
+                ),
+                "{name} must request a rescan"
+            );
+        }
+    }
+
+    #[test]
     fn ignored_and_hidden_directories_are_filtered() {
         let roots = vec![path("ws")];
         assert!(!path_requests_rescan(

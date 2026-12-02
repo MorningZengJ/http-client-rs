@@ -28,6 +28,7 @@ pub mod env;
 pub mod error;
 pub mod exec;
 pub mod faker;
+pub mod header_rules;
 pub mod intercept;
 pub mod navigate;
 pub mod parser;

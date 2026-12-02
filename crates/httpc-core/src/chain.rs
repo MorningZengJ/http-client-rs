@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock};
 use crate::env::{self, Environments};
 use crate::error::Result;
 use crate::exec::{self, ExecResponse};
+use crate::header_rules;
 use crate::parser::{self, HttpFile, HttpRequest};
 use crate::session::{self, Session};
 use crate::text::json_scalar_to_string;
@@ -137,11 +138,14 @@ async fn run_str_fallible(
     let chain = Arc::new(RwLock::new(ChainState::load(&file.path, options)?));
     // One client pair for the run (reused by `run_one`).
     let clients = exec::ClientPool::new(&options.exec)?;
+    let headers = header_rules::load(&file.path)?;
     let interceptors =
         intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
             .await?;
     let mut result =
-        match run_one(&file, &request, &chain, options, &clients, interceptors.as_ref()).await {
+        match run_one(&file, &request, &chain, options, &clients, &headers, interceptors.as_ref())
+            .await
+        {
             Ok(result) => result,
             Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
         };
@@ -209,15 +213,25 @@ async fn run_all_str_fallible(
     // One client pair for the whole chain (reused across requests).
     let clients = exec::ClientPool::new(&options.exec)?;
     // One interceptor set (one QuickJS runtime) for the whole chain.
+    let headers = header_rules::load(&file.path)?;
     let interceptors =
         intercept::InterceptorSet::prepare(&file.path, options, vars_provider(&chain, options))
             .await?;
     for request in &file.requests {
-        let mut result =
-            match run_one(&file, request, &chain, options, &clients, interceptors.as_ref()).await {
-                Ok(result) => result,
-                Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
-            };
+        let mut result = match run_one(
+            &file,
+            request,
+            &chain,
+            options,
+            &clients,
+            &headers,
+            interceptors.as_ref(),
+        )
+        .await
+        {
+            Ok(result) => result,
+            Err(error) => return Err(drain_failure(interceptors.as_ref(), error)),
+        };
         if let Some(interceptors) = &interceptors {
             result.logs = interceptors.take_logs();
             result.traces = interceptors.take_traces();
@@ -362,6 +376,7 @@ async fn run_one(
     chain: &RwLock<ChainState>,
     options: &RunOptions,
     clients: &exec::ClientPool,
+    header_rules: &header_rules::HeaderRules,
     interceptors: Option<&intercept::InterceptorSet>,
 ) -> Result<RunResult> {
     // Statement-local read guard: dropped before any `.await` below.
@@ -370,6 +385,11 @@ async fn run_one(
         .unwrap_or_else(|poison| poison.into_inner())
         .vars_for(options);
     let mut resolved = vars::substitute_request(request, &vars)?;
+    // Directory header rules: after variable substitution (rules match
+    // the final URL/method and their values resolve against the live
+    // variables), before interceptors (hooks see and may override the
+    // injected headers).
+    resolved = header_rules.apply(resolved, &vars)?;
     // Interception: after variable substitution (hooks see the exact
     // request that would go out) …
     if let Some(interceptors) = interceptors {

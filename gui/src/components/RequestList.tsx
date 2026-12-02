@@ -28,7 +28,9 @@ export function RequestList() {
         </div>
       )}
 
-      {(tab?.kind === "file" || tab?.kind === "interceptor") && (
+      {(tab?.kind === "file" ||
+        tab?.kind === "interceptor" ||
+        tab?.kind === "headers") && (
         <div className="rail-empty">
           <Trans
             i18nKey="requestList.noRequests"

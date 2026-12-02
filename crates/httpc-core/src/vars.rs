@@ -116,6 +116,18 @@ fn resolve_name(name: &str, vars: &VarMap) -> std::result::Result<String, SubstE
     }
 }
 
+/// Map a [`SubstError`] onto [`HttpcError`], attaching the sorted names
+/// of the available variables to "undefined" failures. Shared by
+/// [`substitute_request`] and the directory header-rule injection.
+pub(crate) fn subst_error(error: SubstError, available: &str) -> HttpcError {
+    match error {
+        SubstError::Undefined(name) => HttpcError::UndefinedVariable(name, available.to_string()),
+        SubstError::InvalidDynamic { name, message } => {
+            HttpcError::InvalidDynamicVariable(name, message)
+        }
+    }
+}
+
 /// Substitute variables in the URL, header names/values, and body of a
 /// request, producing a new resolved request.
 pub fn substitute_request(
@@ -123,14 +135,7 @@ pub fn substitute_request(
     vars: &VarMap,
 ) -> std::result::Result<HttpRequest, HttpcError> {
     let available = available_vars(vars);
-    let map_err = |error: SubstError| match error {
-        SubstError::Undefined(name) => {
-            HttpcError::UndefinedVariable(name, available.clone())
-        }
-        SubstError::InvalidDynamic { name, message } => {
-            HttpcError::InvalidDynamicVariable(name, message)
-        }
-    };
+    let map_err = |error: SubstError| subst_error(error, &available);
 
     let url = substitute(&request.url, vars).map_err(map_err)?;
     let headers = request

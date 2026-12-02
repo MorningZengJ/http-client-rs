@@ -1,26 +1,40 @@
-import type { HistoryEntry, RunResult } from "./types";
+import type { HistoryEntry, HttpRequest, RequestSummary, RunResult } from "./types";
 
 /**
  * Pure helpers for the request-history panel — no store imports so the
  * logic stays trivially testable and free of circular dependencies.
  *
- * An entry is unique per (source file, method, wire URL): `id` is built
- * from the request **as sent** (post-substitution, post-`onRequest`),
- * not `response.url`, which may be a redirect target.
+ * An entry is unique per (source file, request block): a `###`-named
+ * block keys on its name alone — editing the method or URL and
+ * re-running refreshes the row. An unnamed block has no identity but
+ * what it sends, so it keys on the request **as sent**
+ * (post-substitution, post-`onRequest`), not `response.url`, which may
+ * be a redirect target.
  */
 
 /** Maximum entries kept on disk and in the store. */
 export const HISTORY_CAP = 200;
 
-/** Uniqueness key for one executed endpoint of one file. */
+/** The `###` name identifying a request block, or null for unnamed.
+ *  Hooks may legally clear `name` or set `""` (the parser drops empty
+ *  names); those blocks have no name to key on. */
+function historyName(name: unknown): string | null {
+  return typeof name === "string" && name !== "" ? name : null;
+}
+
+/** Uniqueness key for one request block of one file: its `###` name
+ *  when it has one, else method + URL as sent. The named form is a
+ *  2-item JSON array, the unnamed one 3 — the two never collide. */
 export function makeHistoryId(
   path: string,
-  method: string,
-  url: string,
+  request: Pick<HttpRequest, "name" | "method" | "url">,
 ): string {
-    // JSON-array key: unambiguous field boundaries without raw NULs
-  // (paths and URLs may contain spaces or any delimiter).
-  return JSON.stringify([path, method, url]);
+  // JSON-array key: unambiguous field boundaries without raw NULs
+  // (paths, names and URLs may contain spaces or any delimiter).
+  const name = historyName(request.name);
+  return name === null
+    ? JSON.stringify([path, request.method, request.url])
+    : JSON.stringify([path, name]);
 }
 
 /** Newest first. Stable, so same-ms batch entries keep file order. */
@@ -44,13 +58,42 @@ export function upsertHistory(
   const fresh = new Map<string, HistoryEntry>();
   let selectedId = "";
   for (const result of results) {
-    const id = makeHistoryId(path, result.request.method, result.request.url);
+    const id = makeHistoryId(path, result.request);
     fresh.set(id, { id, path, fileName, ranAt: now, result });
     if (!selectedId) selectedId = id;
   }
   const rest = list.filter((entry) => !fresh.has(entry.id));
   const next = sortHistory([...fresh.values(), ...rest]).slice(0, HISTORY_CAP);
   return { next, selectedId };
+}
+
+/**
+ * Locate the request block a history entry came from, in the summaries
+ * of the content about to run — the same rule as the id. Named blocks
+ * match by name (first match, like the backend's `HttpFile::select`).
+ * Unnamed ones try method + URL, but a summary URL is the raw
+ * `{{template}}` while the recorded one is the wire URL after
+ * substitution and `onRequest`, so templated URLs fall back to the
+ * (method-checked) recorded line.
+ */
+export function locateHistoryRequest(
+  summaries: RequestSummary[],
+  request: Pick<HttpRequest, "name" | "method" | "url" | "line">,
+): RequestSummary | undefined {
+  const name = historyName(request.name);
+  if (name !== null) {
+    return summaries.find((summary) => summary.name === name);
+  }
+  return (
+    summaries.find(
+      (summary) =>
+        summary.method === request.method && summary.url === request.url,
+    ) ??
+    summaries.find(
+      (summary) =>
+        summary.method === request.method && summary.line === request.line,
+    )
+  );
 }
 
 /**
@@ -93,7 +136,7 @@ function coerceEntry(item: unknown): HistoryEntry | null {
   if (!isRunResult(result)) return null;
   return {
     // Recomputed rather than trusted: the id is derived data.
-    id: makeHistoryId(path, result.request.method, result.request.url),
+    id: makeHistoryId(path, result.request),
     path,
     fileName,
     ranAt,

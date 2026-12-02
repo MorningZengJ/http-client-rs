@@ -482,6 +482,11 @@ const zhCN = {
     description: "创建于 {{dir}}",
     interceptorDescription:
       "{{dir}}；*.interceptor.js/ts 对该目录所有 .http 生效",
+    headers: "请求头规则",
+    titleHeaders: "新建请求头规则",
+    headersDescription:
+      "创建于 {{dir}}；.headers.* 为该目录及其子目录的所有 .http 添加请求头",
+    headersExists: "该目录已存在 {{name}}；同一目录只使用一个 .headers.* 文件",
     name: "名称",
   },
   tabs: {

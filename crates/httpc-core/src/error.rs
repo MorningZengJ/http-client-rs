@@ -47,6 +47,16 @@ pub enum HttpcError {
         source: serde_json::Error,
     },
 
+    /// A directory header-rule file (`.headers.yml|yaml|json|toml`)
+    /// failed to parse or validate. Single-line `message` embeds the
+    /// parser's line/column when available and always names the file
+    /// path through `Display`.
+    #[error("invalid headers file {path}: {message}")]
+    HeadersFile {
+        path: PathBuf,
+        message: String,
+    },
+
     #[error("invalid variable assignment {0:?}; expected KEY=VALUE")]
     InvalidVarAssignment(String),
 

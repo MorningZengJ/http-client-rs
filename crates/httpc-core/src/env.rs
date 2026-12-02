@@ -103,7 +103,9 @@ pub fn load_environments(http_path: &Path) -> Result<Environments> {
 
 /// Directories to inspect for one `.http` file: its own directory first,
 /// then each ancestor up to the filesystem root (nearer first).
-fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
+/// `pub(crate)` for the directory header-rule lookup in
+/// [`crate::header_rules`].
+pub(crate) fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
     let mut dirs: Vec<PathBuf> = Vec::new();
     let mut current = Some(file_dir.to_path_buf());
     while let Some(dir) = current {

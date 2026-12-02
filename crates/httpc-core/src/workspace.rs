@@ -201,7 +201,8 @@ fn list_subdirs(
 }
 
 /// Files that are always shown and never compete with the external-file
-/// budget: request files, environment configs, and directory interceptors.
+/// budget: request files, environment configs, directory interceptors,
+/// and directory header-rule files.
 pub fn is_primary_file(name: &str) -> bool {
     let lower = name.to_ascii_lowercase();
     if lower.ends_with(".http") || lower.ends_with(".rest") {
@@ -209,6 +210,13 @@ pub fn is_primary_file(name: &str) -> bool {
     }
     // Directory interceptors (`auth.interceptor.js|ts`).
     if lower.ends_with(".interceptor.js") || lower.ends_with(".interceptor.ts") {
+        return true;
+    }
+    // Directory header rules (`.headers.yml|yaml|json|toml`). Without
+    // this the files would be invisible in the tree: `.toml` is not an
+    // external text extension at all, and yml/yaml/json would compete
+    // for the external-file budget.
+    if crate::header_rules::is_headers_file(&lower) {
         return true;
     }
     // Environment / session configuration JSON only (not every JSON blob).
@@ -367,6 +375,32 @@ mod tests {
         assert!(names.contains(&"other.rest"));
         let external = children.iter().filter(|n| n.name.ends_with(".js")).count();
         assert_eq!(external, 2, "external files respect their own budget");
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn header_rule_files_are_primary() {
+        let root = temp_workspace("headers-primary");
+        for name in [".headers.yml", ".headers.yaml", ".headers.json", ".headers.toml"] {
+            fs::write(root.join(name), "").unwrap();
+        }
+        // An ordinary TOML/YAML file stays external: only the reserved
+        // `.headers.*` names are primary.
+        fs::write(root.join("Cargo.toml"), "").unwrap();
+        fs::write(root.join("config.yaml"), "").unwrap();
+        fs::write(root.join("api.http"), "GET http://a/\n").unwrap();
+
+        let mut budget = MAX_NODES;
+        // External budget 0: every external file is dropped, so only
+        // primary files can survive.
+        let mut external_budget = 0;
+        let children = scan_dir(&root, 1, &mut budget, &mut external_budget, &[]).unwrap();
+        let names: Vec<&str> = children.iter().map(|n| n.name.as_str()).collect();
+        for name in [".headers.yml", ".headers.yaml", ".headers.json", ".headers.toml"] {
+            assert!(names.contains(&name), "{name} must be primary: {names:?}");
+        }
+        assert!(!names.contains(&"Cargo.toml"), "plain toml is not a workspace file");
+        assert!(!names.contains(&"config.yaml"), "plain yaml needs external budget");
         let _ = fs::remove_dir_all(&root);
     }
 

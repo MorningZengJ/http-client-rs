@@ -10,6 +10,8 @@ import {
 } from "react";
 import { Button, Menu, ScrollArea, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { isHeadersPath } from "../editor/fileLanguage";
+import { FileKindIcon } from "./FileKindIcon";
 import {
   IconBraces,
   IconChevronDown,
@@ -244,9 +246,13 @@ function NodeRow({
   }
 
   const lower = node.name.toLowerCase();
-  const isJson = lower.endsWith(".json") || lower.endsWith(".jsonc");
+  // Header-rule files keep one identity regardless of format (matching
+  // their tab icon), instead of scattering over json/code/other icons.
+  const isHeaders = isHeadersPath(node.name);
+  const isJson = !isHeaders && (lower.endsWith(".json") || lower.endsWith(".jsonc"));
   const isHttp = lower.endsWith(".http") || lower.endsWith(".rest");
   const isCode =
+    !isHeaders &&
     /\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|html|htm|css|scss|less|xml|svg|md|markdown|ya?ml)$/.test(
       lower,
     );
@@ -275,11 +281,21 @@ function NodeRow({
       >
         <span
           className={`tree-file-icon ${
-            isJson ? "f-json" : isHttp ? "f-http" : isCode ? "f-code" : "f-other"
+            isHeaders
+              ? "f-headers"
+              : isJson
+                ? "f-json"
+                : isHttp
+                  ? "f-http"
+                  : isCode
+                    ? "f-code"
+                    : "f-other"
           }`}
           aria-hidden="true"
         >
-          {isJson ? (
+          {isHeaders ? (
+            <FileKindIcon kind="headers" size={14} />
+          ) : isJson ? (
             <IconBraces size={14} />
           ) : isCode ? (
             <IconFileCode size={14} />

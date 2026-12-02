@@ -1,0 +1,1412 @@
+//! Directory header-rule files (`.headers.yml|yaml|json|toml`):
+//! declarative, interceptor-like request headers for every `.http`
+//! request under a path.
+//!
+//! Lookup walks from the `.http` file's directory up to the filesystem
+//! root (same model as environment files). Per directory the first
+//! existing file of `.headers.yml`, `.headers.yaml`, `.headers.json`,
+//! `.headers.toml` wins — the four names are alternative encodings of
+//! one config. Nearer files take priority on conflicts; a file that
+//! exists but does not cover the request (no rule matches) contributes
+//! nothing, so the upward walk naturally continues.
+//!
+//! Conflict semantics: a header the `.http` request itself declares
+//! always wins unless the winning rule carries `override: true`, which
+//! replaces every same-named pair on the request (CSS-cascade style).
+//! Header values support `{{variables}}` (incl. dynamic ones), resolved
+//! per request against the live variable map.
+
+use std::path::{Path, PathBuf};
+
+use regex::Regex;
+use serde::Deserialize as DeserializeDerive;
+use serde::de::{self, Deserializer, MapAccess, Visitor};
+
+use crate::env::ancestor_dirs;
+use crate::error::{HttpcError, Result};
+use crate::parser::HttpRequest;
+use crate::text::strip_bom;
+use crate::vars::{self, VarMap};
+
+/// Directory file names that carry header rules, highest first.
+const HEADERS_FILES: [&str; 4] = [
+    ".headers.yml",
+    ".headers.yaml",
+    ".headers.json",
+    ".headers.toml",
+];
+
+/// True when `name` is one of the directory header-rule file names
+/// (ASCII case-insensitive; the lookup itself joins the canonical
+/// lowercase spelling).
+pub fn is_headers_file(name: &str) -> bool {
+    HEADERS_FILES
+        .iter()
+        .any(|known| name.eq_ignore_ascii_case(known))
+}
+
+/// One compiled rule layer. `headers` from the file's top level and
+/// every rule produce one layer each, ordered lowest → highest priority.
+#[derive(Debug)]
+struct Layer {
+    /// Source file, for error messages.
+    path: PathBuf,
+    /// `None` = any method. Uppercased.
+    methods: Option<Vec<String>>,
+    /// `None` = any URL. Unanchored search on the resolved URL.
+    url: Option<Regex>,
+    /// Replace the request's same-named headers instead of filling gaps.
+    force_override: bool,
+    headers: Vec<(String, String)>,
+}
+
+/// Compiled header rules for one `.http` file. Cheap to build: a few
+/// existence checks per ancestor directory per run (no caching, like
+/// environment files).
+#[derive(Debug, Default)]
+pub struct HeaderRules {
+    layers: Vec<Layer>,
+}
+
+/// A headers map collected as ordered `(name, value)` pairs. Hand-rolled
+/// deserialization (instead of `#[serde(flatten)]`, which none of the
+/// three format crates support reliably and which conflicts with
+/// `deny_unknown_fields`): streams every key — catching duplicate keys
+/// even in JSON, where `serde_json::Value` would keep the last silently.
+#[derive(Debug, Default)]
+struct RawHeaders {
+    entries: Vec<(String, Scalar)>,
+}
+
+impl<'de> DeserializeDerive<'de> for RawHeaders {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct HeadersVisitor;
+
+        impl<'de> Visitor<'de> for HeadersVisitor {
+            type Value = RawHeaders;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a map of header names to values")
+            }
+
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                let mut entries: Vec<(String, Scalar)> = Vec::new();
+                while let Some(key) = map.next_key::<String>()? {
+                    if entries.iter().any(|(known, _)| *known == key) {
+                        return Err(de::Error::custom(format!("duplicate header {key:?}")));
+                    }
+                    let value = map.next_value::<Scalar>()?;
+                    entries.push((key, value));
+                }
+                Ok(RawHeaders { entries })
+            }
+        }
+
+        // Non-map inputs (string, list, …) fall through to the visitor's
+        // default "invalid type" errors, naming the actual kind.
+        deserializer.deserialize_map(HeadersVisitor)
+    }
+}
+
+impl RawHeaders {
+    /// Validate names/values and produce ordered pairs.
+    fn into_pairs(self, path: &Path, where_: &str) -> Result<Vec<(String, String)>> {
+        let mut seen: Vec<String> = Vec::new();
+        let mut pairs = Vec::with_capacity(self.entries.len());
+        for (name, value) in self.entries {
+            let name = name.trim().to_string();
+            if name.is_empty() {
+                return Err(headers_error(
+                    path,
+                    format!("{where_}: empty header name"),
+                ));
+            }
+            if HeaderNameCheck::from_bytes(name.as_bytes()).is_err() {
+                return Err(headers_error(
+                    path,
+                    format!("{where_}: invalid header name {name:?}"),
+                ));
+            }
+            let lower = name.to_ascii_lowercase();
+            if seen.contains(&lower) {
+                return Err(headers_error(
+                    path,
+                    format!("{where_}: duplicate header {name:?}"),
+                ));
+            }
+            seen.push(lower);
+            let value = value.into_string(path, where_)?;
+            if HeaderValueCheck::from_str(&value).is_err() {
+                return Err(headers_error(
+                    path,
+                    format!("{where_}: invalid value for header {name:?}"),
+                ));
+            }
+            pairs.push((name, value));
+        }
+        Ok(pairs)
+    }
+}
+
+/// One `rules` entry. `method` accepts a single string or a list;
+/// `url` is a regex pattern compiled at load time; both are optional
+/// and AND-ed. Values are coerced like environment files: numbers and
+/// booleans become text, `null` becomes the empty string.
+#[derive(Debug, DeserializeDerive)]
+#[serde(deny_unknown_fields)]
+struct RawRule {
+    #[serde(default)]
+    method: Option<MethodMatcher>,
+    #[serde(default)]
+    url: Option<String>,
+    #[serde(default, rename = "override")]
+    force_override: bool,
+    #[serde(default)]
+    headers: RawHeaders,
+}
+
+/// `method: POST` or `method: [POST, PUT]`.
+#[derive(Debug, DeserializeDerive)]
+#[serde(untagged)]
+enum MethodMatcher {
+    One(String),
+    Many(Vec<String>),
+}
+
+/// String, number, boolean or null — coerced to text like environment
+/// files (`json_scalar_to_string`). Arrays and objects are type errors
+/// naming the actual kind. Hand-rolled via `deserialize_any` so all
+/// three format crates behave identically.
+#[derive(Debug)]
+enum Scalar {
+    Text(String),
+    Number(String),
+    Flag(bool),
+    Nothing,
+}
+
+impl<'de> DeserializeDerive<'de> for Scalar {
+    fn deserialize<D: Deserializer<'de>>(deserializer: D) -> std::result::Result<Self, D::Error> {
+        struct ScalarVisitor;
+
+        impl<'de> Visitor<'de> for ScalarVisitor {
+            type Value = Scalar;
+
+            fn expecting(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+                f.write_str("a string, number, boolean or null")
+            }
+
+            fn visit_str<E: de::Error>(self, text: &str) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Text(text.to_string()))
+            }
+
+            fn visit_string<E: de::Error>(self, text: String) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Text(text))
+            }
+
+            fn visit_u64<E: de::Error>(self, n: u64) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Number(n.to_string()))
+            }
+
+            fn visit_i64<E: de::Error>(self, n: i64) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Number(n.to_string()))
+            }
+
+            fn visit_u128<E: de::Error>(self, n: u128) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Number(n.to_string()))
+            }
+
+            fn visit_i128<E: de::Error>(self, n: i128) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Number(n.to_string()))
+            }
+
+            fn visit_f64<E: de::Error>(self, n: f64) -> std::result::Result<Scalar, E> {
+                // serde_json's Number gives the shortest round-trip
+                // text; NaN/∞ (JSON-illegal but possible from other
+                // formats) fall back to plain Display.
+                let text = match serde_json::Number::from_f64(n) {
+                    Some(number) => number.to_string(),
+                    None => n.to_string(),
+                };
+                Ok(Scalar::Number(text))
+            }
+
+            fn visit_bool<E: de::Error>(self, flag: bool) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Flag(flag))
+            }
+
+            fn visit_unit<E: de::Error>(self) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Nothing)
+            }
+
+            fn visit_none<E: de::Error>(self) -> std::result::Result<Scalar, E> {
+                Ok(Scalar::Nothing)
+            }
+
+            fn visit_some<D: Deserializer<'de>>(
+                self,
+                deserializer: D,
+            ) -> std::result::Result<Scalar, D::Error> {
+                deserializer.deserialize_any(ScalarVisitor)
+            }
+        }
+
+        deserializer.deserialize_any(ScalarVisitor)
+    }
+}
+
+impl Scalar {
+    fn into_string(self, path: &Path, where_: &str) -> Result<String> {
+        let text = match self {
+            Scalar::Text(text) => text,
+            Scalar::Number(text) => text,
+            Scalar::Flag(flag) => flag.to_string(),
+            Scalar::Nothing => String::new(),
+        };
+        if !text.contains('\n') {
+            return Ok(text);
+        }
+        // Multi-line values are almost always a quoting mistake and
+        // would fail HeaderValue validation anyway — reject with a
+        // message that names the location.
+        Err(headers_error(
+            path,
+            format!("{where_}: header values must be single-line"),
+        ))
+    }
+}
+
+/// The whole file: top-level headers plus conditional rules.
+#[derive(Debug, DeserializeDerive)]
+#[serde(deny_unknown_fields)]
+struct RawFile {
+    #[serde(default)]
+    headers: RawHeaders,
+    #[serde(default)]
+    rules: Vec<RawRule>,
+}
+
+/// Build a [`HttpcError::HeadersFile`] with the file's canonical spelling.
+fn headers_error(path: &Path, message: impl Into<String>) -> HttpcError {
+    HttpcError::HeadersFile {
+        path: path.to_path_buf(),
+        message: message.into(),
+    }
+}
+
+/// Load-time name/value validation against the real HTTP grammar, so a
+/// bad file fails the run with a message naming the file instead of a
+/// transport error mid-flight.
+use reqwest::header::{HeaderName as HeaderNameCheck, HeaderValue as HeaderValueCheck};
+
+/// Load the header rules visible to the `.http` file at `http_path`
+/// (its directory plus every ancestor, nearest wins). No files → empty
+/// rules; every request passes through unchanged.
+pub fn load(http_path: &Path) -> Result<HeaderRules> {
+    // Walk from the absolute path: a relative input would otherwise be
+    // bounded by the CWD (`api/list.http` never sees ancestors above it).
+    let http_abs = std::path::absolute(http_path).unwrap_or_else(|_| http_path.to_path_buf());
+    let file_dir = http_abs
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."));
+    let mut dirs = ancestor_dirs(file_dir);
+    // Nearest → farthest, so nearer directories append later and win.
+    dirs.reverse();
+
+    let mut rules = HeaderRules::default();
+    for dir in dirs {
+        for name in HEADERS_FILES {
+            let path = dir.join(name);
+            if !path.is_file() {
+                continue;
+            }
+            let text = std::fs::read_to_string(&path).map_err(|source| HttpcError::Io {
+                path: path.clone(),
+                source,
+            })?;
+            let raw = parse_file(&path, strip_bom(&text))?;
+            rules.push_file(path, raw)?;
+            break; // one file per directory
+        }
+    }
+    Ok(rules)
+}
+
+impl HeaderRules {
+    /// Compile one file into ordered layers (top-level headers first,
+    /// then each rule in file order).
+    fn push_file(&mut self, path: PathBuf, raw: RawFile) -> Result<()> {
+        let top = raw
+            .headers
+            .into_pairs(&path, "headers")?;
+        if !top.is_empty() {
+            self.layers.push(Layer {
+                path: path.clone(),
+                methods: None,
+                url: None,
+                force_override: false,
+                headers: top,
+            });
+        }
+        for (index, rule) in raw.rules.into_iter().enumerate() {
+            let where_ = format!("rule {index}");
+            let headers = rule.headers.into_pairs(&path, &where_)?;
+            let methods = match rule.method {
+                None => None,
+                Some(MethodMatcher::One(method)) => Some(vec![uppercase_method(&path, &where_, method)?]),
+                Some(MethodMatcher::Many(methods)) => Some(
+                    methods
+                        .into_iter()
+                        .map(|method| uppercase_method(&path, &where_, method))
+                        .collect::<Result<Vec<_>>>()?,
+                ),
+            };
+            let url = match rule.url {
+                None => None,
+                Some(pattern) => Some(Regex::new(&pattern).map_err(|error| {
+                    headers_error(
+                        &path,
+                        format!("{where_}: invalid url regex: {error}"),
+                    )
+                })?),
+            };
+            if headers.is_empty() {
+                // A rule with no headers is dead weight but not an
+                // error — matching nothing contributes nothing.
+                continue;
+            }
+            self.layers.push(Layer {
+                path: path.clone(),
+                methods,
+                url,
+                force_override: rule.force_override,
+                headers,
+            });
+        }
+        Ok(())
+    }
+
+    /// Apply the rules to one resolved request. Matching happens on the
+    /// request's final method and URL (post `{{variable}}` substitution).
+    pub fn apply(&self, request: HttpRequest, vars: &VarMap) -> Result<HttpRequest> {
+        if self.layers.is_empty() {
+            return Ok(request);
+        }
+        // (name_lower, raw name, raw value, override, source file) in
+        // first-seen order; higher-priority layers overwrite in place.
+        let mut winners: Vec<(String, String, String, bool, &Path)> = Vec::new();
+        for layer in &self.layers {
+            if !layer_matches(layer, &request) {
+                continue;
+            }
+            for (name, value) in &layer.headers {
+                let lower = name.to_ascii_lowercase();
+                let existing = winners
+                    .iter_mut()
+                    .find(|(known, ..)| *known == lower);
+                match existing {
+                    Some(entry) => {
+                        entry.1 = name.clone();
+                        entry.2 = value.clone();
+                        entry.3 = layer.force_override;
+                        entry.4 = &layer.path;
+                    }
+                    None => winners.push((
+                        lower,
+                        name.clone(),
+                        value.clone(),
+                        layer.force_override,
+                        &layer.path,
+                    )),
+                }
+            }
+        }
+        if winners.is_empty() {
+            return Ok(request);
+        }
+
+        let available = vars::available_vars(vars);
+        let mut headers = request.headers;
+        for (lower, raw_name, raw_value, force_override, path) in winners {
+            let declared = headers
+                .iter()
+                .position(|(name, _)| name.to_ascii_lowercase() == lower);
+            match (declared, force_override) {
+                // The request's own header wins; the file only fills gaps.
+                (Some(_), false) => continue,
+                // `override: true` replaces every same-named pair.
+                (Some(position), true) => {
+                    let mut index = position;
+                    while index < headers.len() {
+                        if headers[index].0.to_ascii_lowercase() == lower {
+                            headers.remove(index);
+                        } else {
+                            index += 1;
+                        }
+                    }
+                }
+                (None, _) => {}
+            }
+            // Substitute, then re-validate: the resolved value must be a
+            // legal header value even though the raw template was.
+            let name = vars::substitute(&raw_name, vars)
+                .map_err(|error| subst_failure(path, &raw_name, error, &available))?;
+            let value = vars::substitute(&raw_value, vars)
+                .map_err(|subst| subst_failure(path, &raw_value, subst, &available))?;
+            if HeaderNameCheck::from_bytes(name.as_bytes()).is_err() {
+                return Err(headers_error(
+                    path,
+                    format!("header {raw_name:?}: invalid substituted name {name:?}"),
+                ));
+            }
+            if HeaderValueCheck::from_str(&value).is_err() {
+                return Err(headers_error(
+                    path,
+                    format!("header {raw_name:?}: substituted value is not a valid header value"),
+                ));
+            }
+            headers.push((name, value));
+        }
+
+        Ok(HttpRequest {
+            headers,
+            ..request
+        })
+    }
+}
+
+/// Method/URL gate for one layer.
+fn layer_matches(layer: &Layer, request: &HttpRequest) -> bool {
+    let method_ok = layer.methods.as_ref().is_none_or(|methods| {
+        methods
+            .iter()
+            .any(|method| method.eq_ignore_ascii_case(&request.method))
+    });
+    let url_ok = layer
+        .url
+        .as_ref()
+        .is_none_or(|url| url.is_match(&request.url));
+    method_ok && url_ok
+}
+
+/// Trim, uppercase and validate a `method` entry.
+fn uppercase_method(path: &Path, where_: &str, method: String) -> Result<String> {
+    let method = method.trim().to_ascii_uppercase();
+    if method.is_empty() {
+        return Err(headers_error(
+            path,
+            format!("{where_}: method must be a non-empty string"),
+        ));
+    }
+    Ok(method)
+}
+
+/// Variable failure while injecting: name the file, the offending
+/// template and the available variables.
+fn subst_failure(
+    path: &Path,
+    template: &str,
+    error: vars::SubstError,
+    available: &str,
+) -> HttpcError {
+    let detail = match error {
+        vars::SubstError::Undefined(name) => {
+            format!("undefined variable: {{{{{name}}}}} (available: {available})")
+        }
+        vars::SubstError::InvalidDynamic { name, message } => {
+            format!("invalid dynamic variable {{{{{name}}}}}: {message}")
+        }
+    };
+    headers_error(
+        path,
+        format!("header {template:?}: {detail}"),
+    )
+}
+
+// ---------------------------------------------------------------------------
+// Format-specific parsing (the only places the format crates appear)
+// ---------------------------------------------------------------------------
+
+/// Parse `.headers.json`.
+fn parse_json(path: &Path, text: &str) -> Result<RawFile> {
+    serde_json::from_str(text).map_err(|error| {
+        headers_error(path, format!("JSON parse error: {error}"))
+    })
+}
+
+/// Parse `.headers.yml|yaml` via serde-saphyr (pure Rust). Options
+/// tuned for header values: `strict_booleans` keeps YAML 1.1 spellings
+/// (`yes`/`no`/`on`/`off`) as strings instead of coercing them to
+/// booleans, and duplicate keys are rejected (the default policy).
+/// `.without_snippet()` keeps the error single-line with line/column
+/// instead of the default multi-line snippet.
+fn parse_yaml(path: &Path, text: &str) -> Result<RawFile> {
+    let options = serde_saphyr::options! {
+        strict_booleans: true,
+    };
+    serde_saphyr::from_str_with_options(text, options).map_err(|error| {
+        headers_error(
+            path,
+            format!("YAML parse error: {}", error.without_snippet()),
+        )
+    })
+}
+
+/// Parse `.headers.toml`. The crate's Display is a multi-line
+/// rustc-style snippet; flatten it to the project's single-line style,
+/// keeping location and reason.
+fn parse_toml(path: &Path, text: &str) -> Result<RawFile> {
+    toml::from_str(text).map_err(|error| {
+        headers_error(path, format!("TOML parse error: {}", flatten_error(&error.to_string())))
+    })
+}
+
+/// Collapse a multi-line parser error into one line: keep non-empty
+/// lines that are neither snippet rows (starting with `|`) nor source
+/// echoes, joined with ": ".
+fn flatten_error(display: &str) -> String {
+    display
+        .lines()
+        .map(str::trim)
+        .filter(|line| {
+            !line.is_empty()
+                && !line.starts_with('|')
+                && !line.starts_with("...")
+                && !line.starts_with('^')
+        })
+        .collect::<Vec<_>>()
+        .join(": ")
+}
+
+/// Dispatch on the file extension (case-insensitive; `load` only joins
+/// the canonical lowercase names).
+fn parse_file(path: &Path, text: &str) -> Result<RawFile> {
+    let lower = path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.to_ascii_lowercase())
+        .unwrap_or_default();
+    match lower.as_str() {
+        "json" => parse_json(path, text),
+        "toml" => parse_toml(path, text),
+        // `load` only reaches here for yml/yaml names.
+        _ => parse_yaml(path, text),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+
+    /// Isolated scratch directory, cleaned up on drop (env.rs style).
+    struct TempWorkspace {
+        root: PathBuf,
+    }
+
+    impl TempWorkspace {
+        fn new(label: &str) -> Self {
+            let root = std::env::temp_dir().join(format!(
+                "httpc-headers-test-{label}-{}-{}",
+                std::process::id(),
+                std::time::SystemTime::now()
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&root).unwrap();
+            Self { root }
+        }
+
+        fn write(&self, relative: &str, content: &str) -> PathBuf {
+            let path = self.root.join(relative);
+            if let Some(parent) = path.parent() {
+                fs::create_dir_all(parent).unwrap();
+            }
+            fs::write(&path, content).unwrap();
+            path
+        }
+
+        fn http(&self, relative: &str) -> PathBuf {
+            self.write(relative, "### a\nGET http://x/\n")
+        }
+    }
+
+    impl Drop for TempWorkspace {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.root);
+        }
+    }
+
+    fn request(method: &str, url: &str) -> HttpRequest {
+        HttpRequest {
+            name: None,
+            method: method.into(),
+            url: url.into(),
+            headers: vec![],
+            body: None,
+            line: 1,
+            flags: Default::default(),
+            save_targets: vec![],
+            extract: vec![],
+        }
+    }
+
+    fn header<'a>(req: &'a HttpRequest, name: &str) -> Option<&'a str> {
+        req.headers
+            .iter()
+            .find(|(key, _)| key.eq_ignore_ascii_case(name))
+            .map(|(_, value)| value.as_str())
+    }
+
+    fn vars(pairs: &[(&str, &str)]) -> VarMap {
+        pairs
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect()
+    }
+
+    // -- Parsing ------------------------------------------------------------
+
+    #[test]
+    fn all_four_formats_parse_identically() {
+        let ws = TempWorkspace::new("formats");
+        let yml = ws.write(
+            ".headers.yml",
+            "rules:\n  - method: [POST, PUT]\n    headers:\n      X-A: '1'\n      X-B: 2\n",
+        );
+        let yaml = ws.write(
+            ".headers.yaml",
+            "rules:\n  - method: POST\n    headers:\n      X-A: '1'\n",
+        );
+        let json = ws.write(
+            ".headers.json",
+            r#"{"rules":[{"method":"POST","headers":{"X-A":"1"}}]}"#,
+        );
+        let toml = ws.write(
+            ".headers.toml",
+            "[[rules]]\nmethod = \"POST\"\n[rules.headers]\nX-A = '1'\n",
+        );
+        for path in [yml.clone(), yaml, json, toml] {
+            let text = fs::read_to_string(&path).unwrap();
+            let raw = parse_file(&path, strip_bom(&text)).unwrap();
+            assert_eq!(raw.rules.len(), 1, "{}", path.display());
+        }
+        // Extra: the yml file carries a two-method list.
+        let raw = parse_file(&yml, strip_bom(&fs::read_to_string(&yml).unwrap())).unwrap();
+        match raw.rules[0].method.as_ref().unwrap() {
+            MethodMatcher::Many(list) => assert_eq!(list, &["POST", "PUT"]),
+            other => panic!("expected a method list, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn top_level_headers_parse_in_every_format() {
+        let ws = TempWorkspace::new("toplevel");
+        let cases: [(&str, &str); 4] = [
+            (".headers.yml", "headers:\n  X-A: '1'\n"),
+            (".headers.yaml", "headers:\n  X-A: '1'\n"),
+            (".headers.json", r#"{"headers":{"X-A":"1"}}"#),
+            (".headers.toml", "[headers]\nX-A = '1'\n"),
+        ];
+        for (name, text) in cases {
+            let path = ws.write(name, text);
+            let raw = parse_file(&path, text).unwrap();
+            let pairs = raw.headers.into_pairs(&path, "headers").unwrap();
+            assert_eq!(pairs, vec![("X-A".into(), "1".into())], "{name}");
+        }
+    }
+
+    #[test]
+    fn scalars_are_coerced_like_env_files() {
+        let ws = TempWorkspace::new("scalars");
+        let path = ws.write(
+            ".headers.json",
+            r#"{"headers":{"port":8080,"debug":true,"empty":null}}"#,
+        );
+        let raw = parse_file(&path, r#"{"headers":{"port":8080,"debug":true,"empty":null}}"#).unwrap();
+        let pairs = raw.headers.into_pairs(&path, "headers").unwrap();
+        assert_eq!(
+            pairs,
+            vec![
+                ("port".into(), "8080".into()),
+                ("debug".into(), "true".into()),
+                ("empty".into(), "".into()),
+            ]
+        );
+    }
+
+    #[test]
+    fn array_value_is_rejected() {
+        let ws = TempWorkspace::new("array");
+        let path = ws.write(".headers.json", r#"{"headers":{"X-A":["1","2"]}}"#);
+        let text = fs::read_to_string(&path).unwrap();
+        let error = parse_file(&path, &text).unwrap_err().to_string();
+        assert!(error.contains(".headers.json"), "{error}");
+        // The type error names the actual kind, not a generic message.
+        assert!(error.contains("sequence") || error.contains("array"), "{error}");
+    }
+
+    #[test]
+    fn bom_is_tolerated() {
+        let ws = TempWorkspace::new("bom");
+        let path = ws.write(".headers.json", "\u{feff}{\"headers\":{\"X-A\":\"1\"}}");
+        let text = fs::read_to_string(&path).unwrap();
+        parse_file(&path, strip_bom(&text)).unwrap();
+    }
+
+    #[test]
+    fn unknown_fields_are_rejected_at_both_levels() {
+        let ws = TempWorkspace::new("unknown");
+        let file = ws.write(".headers.json", r#"{"bogus":1}"#);
+        let text = fs::read_to_string(&file).unwrap();
+        let error = parse_file(&file, &text).unwrap_err();
+        assert!(error.to_string().contains(".headers.json"), "{error}");
+
+        let rule = ws.write(
+            ".headers.json",
+            r#"{"rules":[{"headers":{"X-A":"1"},"bogus":2}]}"#,
+        );
+        let text = fs::read_to_string(&rule).unwrap();
+        let error = parse_file(&rule, &text).unwrap_err();
+        assert!(error.to_string().contains(".headers.json"), "{error}");
+    }
+
+    // -- Validation and error paths -----------------------------------------
+
+    #[test]
+    fn invalid_header_name_and_value_name_the_file() {
+        let ws = TempWorkspace::new("invalid");
+        let path = ws.write(".headers.json", r#"{"headers":{"Bad Name":"1"}}"#);
+        let raw = parse_file(&path, r#"{"headers":{"Bad Name":"1"}}"#).unwrap();
+        let error = raw.headers.into_pairs(&path, "headers").unwrap_err();
+        assert!(error.to_string().contains(".headers.json"), "{error}");
+        assert!(error.to_string().contains("invalid header name"), "{error}");
+
+        let path = ws.write(".headers.json", r#"{"headers":{"X-A":"line1\nline2"}}"#);
+        let raw = parse_file(&path, r#"{"headers":{"X-A":"line1\nline2"}}"#).unwrap();
+        let error = raw.headers.into_pairs(&path, "headers").unwrap_err();
+        assert!(
+            error.to_string().contains("single-line") || error.to_string().contains("invalid value"),
+            "{error}"
+        );
+    }
+
+    #[test]
+    fn invalid_regex_names_the_rule() {
+        let ws = TempWorkspace::new("regex");
+        ws.write(
+            ".headers.json",
+            r#"{"rules":[{"url":"[","headers":{"X-A":"1"}}]}"#,
+        );
+        // Regex compilation happens in push_file; exercise it through load.
+        let http = ws.http("api.http");
+        let error = load(&http).unwrap_err();
+        assert!(error.to_string().contains(".headers.json"), "{error}");
+        assert!(error.to_string().contains("invalid url regex"), "{error}");
+    }
+
+    #[test]
+    fn empty_method_is_rejected() {
+        let ws = TempWorkspace::new("emptymethod");
+        ws.write(".headers.json", r#"{"rules":[{"method":"  ","headers":{"X-A":"1"}}]}"#);
+        let http = ws.http("api.http");
+        let error = load(&http).unwrap_err();
+        assert!(error.to_string().contains("method must be a non-empty"), "{error}");
+    }
+
+    #[test]
+    fn duplicate_header_in_one_map_is_rejected() {
+        // Hand-rolled RawHeaders deserialization streams every key, so
+        // even JSON (which normally keeps the last duplicate silently)
+        // rejects them at parse time.
+        let ws = TempWorkspace::new("dup");
+        ws.write(".headers.json", r#"{"headers":{"X-A":"1","x-a":"2"}}"#);
+        let http = ws.http("api.http");
+        let error = load(&http).unwrap_err().to_string();
+        assert!(error.contains(".headers.json"), "{error}");
+        assert!(error.contains("duplicate header"), "{error}");
+    }
+
+    #[test]
+    fn toml_error_is_single_line_with_location() {
+        let ws = TempWorkspace::new("tomlbroke");
+        ws.write(".headers.toml", "rules = 3\n");
+        let http = ws.http("api.http");
+        let error = load(&http).unwrap_err().to_string();
+        assert!(!error.contains('\n'), "single line: {error}");
+        assert!(error.contains(".headers.toml"), "{error}");
+        assert!(error.contains("line"), "{error}");
+    }
+
+    #[test]
+    fn yaml_error_is_single_line_with_location() {
+        let ws = TempWorkspace::new("yamlbroke");
+        ws.write(".headers.yml", "rules:\n  - [unclosed\n");
+        let http = ws.http("api.http");
+        let error = load(&http).unwrap_err().to_string();
+        assert!(!error.contains('\n'), "single line: {error}");
+        assert!(error.contains(".headers.yml"), "{error}");
+    }
+
+    // -- Lookup and precedence ----------------------------------------------
+
+    #[test]
+    fn no_files_means_no_change() {
+        let ws = TempWorkspace::new("empty");
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert!(out.headers.is_empty());
+    }
+
+    #[test]
+    fn nearer_file_overrides_far_file_but_other_headers_survive() {
+        let ws = TempWorkspace::new("nearfar");
+        ws.write(
+            ".headers.yml",
+            "headers:\n  X-Shared: far\n  X-Far-Only: keep\n",
+        );
+        ws.write("sub/.headers.yml", "headers:\n  X-Shared: near\n");
+        let http = ws.http("sub/api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-Shared"), Some("near"));
+        assert_eq!(header(&out, "X-Far-Only"), Some("keep"));
+    }
+
+    #[test]
+    fn nearer_file_without_matching_rule_does_not_block_upward() {
+        let ws = TempWorkspace::new("passthrough");
+        // Far rule matches GET; near rule only matches PUT.
+        ws.write(".headers.yml", "rules:\n  - method: GET\n    headers:\n      X-Top: yes\n");
+        ws.write("sub/.headers.yml", "rules:\n  - method: PUT\n    headers:\n      X-Near: nope\n");
+        let http = ws.http("sub/api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-Top"), Some("yes"), "far file still applies");
+        assert_eq!(header(&out, "X-Near"), None);
+    }
+
+    #[test]
+    fn one_file_per_directory_yml_beats_toml() {
+        let ws = TempWorkspace::new("onefile");
+        ws.write(".headers.yml", "headers:\n  X-From: yml\n");
+        ws.write(".headers.toml", "[headers]\nX-From = 'toml'\n");
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-From"), Some("yml"));
+    }
+
+    #[test]
+    fn later_rules_beat_earlier_ones_in_one_file() {
+        let ws = TempWorkspace::new("ruleorder");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - headers:\n      X-V: first\n  - headers:\n      X-V: second\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-V"), Some("second"));
+    }
+
+    #[test]
+    fn names_are_case_insensitive_across_layers() {
+        let ws = TempWorkspace::new("case");
+        ws.write(".headers.yml", "headers:\n  x-shared: lower\n");
+        ws.write("sub/.headers.toml", "[headers]\nX-Shared = 'upper'\n");
+        let http = ws.http("sub/api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-SHARED"), Some("upper"));
+    }
+
+    // -- Matching ------------------------------------------------------------
+
+    #[test]
+    fn method_string_list_and_case_insensitivity() {
+        let ws = TempWorkspace::new("methods");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - method: post\n    headers:\n      X-M: one\n  - method: [PUT, PATCH]\n    headers:\n      X-M: two\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("POST", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-M"), Some("one"));
+        let out = rules.apply(request("patch", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-M"), Some("two"));
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-M"), None);
+    }
+
+    #[test]
+    fn url_regex_is_unanchored_search_on_resolved_url() {
+        let ws = TempWorkspace::new("urlregex");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - url: '^https://api\\.example\\.com/v1/'\n    headers:\n      X-U: yes\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules
+            .apply(request("GET", "https://api.example.com/v1/users"), &vars(&[]))
+            .unwrap();
+        assert_eq!(header(&out, "X-U"), Some("yes"));
+        let out = rules
+            .apply(request("GET", "https://api.example.com/v2/users"), &vars(&[]))
+            .unwrap();
+        assert_eq!(header(&out, "X-U"), None);
+    }
+
+    #[test]
+    fn method_and_url_are_anded() {
+        let ws = TempWorkspace::new("and");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - method: POST\n    url: 'example'\n    headers:\n      X-A: yes\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "https://example.com/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-A"), None);
+        let out = rules.apply(request("POST", "https://other.com/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-A"), None);
+        let out = rules.apply(request("POST", "https://example.com/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-A"), Some("yes"));
+    }
+
+    #[test]
+    fn matching_happens_after_variable_substitution() {
+        let ws = TempWorkspace::new("resolved");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - url: '/tokened/'\n    headers:\n      X-R: yes\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        // The caller substitutes before apply; here the request arrives
+        // already resolved, matching the chain's call order.
+        let out = rules
+            .apply(request("GET", "http://x/tokened/"), &vars(&[]))
+            .unwrap();
+        assert_eq!(header(&out, "X-R"), Some("yes"));
+    }
+
+    // -- Conflicts and variables ---------------------------------------------
+
+    #[test]
+    fn request_header_wins_by_default_and_file_still_fills_gaps() {
+        let ws = TempWorkspace::new("conflict");
+        ws.write(
+            ".headers.yml",
+            "headers:\n  Authorization: 'Bearer file'\n  X-Other: '1'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let mut req = request("GET", "http://x/");
+        req.headers.push(("Authorization".into(), "Bearer own".into()));
+        let out = rules.apply(req, &vars(&[])).unwrap();
+        assert_eq!(header(&out, "Authorization"), Some("Bearer own"));
+        assert_eq!(header(&out, "X-Other"), Some("1"));
+        assert_eq!(out.headers.len(), 2);
+    }
+
+    #[test]
+    fn override_replaces_every_same_named_pair() {
+        let ws = TempWorkspace::new("override");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - override: true\n    headers:\n      Authorization: 'Bearer file'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let mut req = request("GET", "http://x/");
+        req.headers
+            .push(("authorization".into(), "Bearer own-a".into()));
+        req.headers
+            .push(("Authorization".into(), "Bearer own-b".into()));
+        let out = rules.apply(req, &vars(&[])).unwrap();
+        let auths: Vec<_> = out
+            .headers
+            .iter()
+            .filter(|(name, _)| name.eq_ignore_ascii_case("authorization"))
+            .collect();
+        assert_eq!(auths.len(), 1, "duplicates replaced: {:?}", out.headers);
+        assert_eq!(auths[0].1, "Bearer file");
+    }
+
+    #[test]
+    fn variables_substitute_and_dynamics_are_fresh_per_request() {
+        let ws = TempWorkspace::new("vars");
+        ws.write(
+            ".headers.yml",
+            "headers:\n  Authorization: 'Bearer {{token}}'\n  X-Id: '{{$uuid}}'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[("token", "t-42")]))
+            .unwrap();
+        assert_eq!(header(&out, "Authorization"), Some("Bearer t-42"));
+        let first = header(&out, "X-Id").unwrap().to_string();
+        assert_eq!(first.len(), 36, "uuid v4");
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[("token", "t-42")]))
+            .unwrap();
+        assert_ne!(header(&out, "X-Id"), Some(first.as_str()), "fresh per request");
+    }
+
+    #[test]
+    fn undefined_variable_fails_naming_file_and_template() {
+        let ws = TempWorkspace::new("undef");
+        ws.write(
+            ".headers.yml",
+            "headers:\n  Authorization: 'Bearer {{token}}'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let error = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap_err();
+        let text = error.to_string();
+        assert!(text.contains(".headers.yml"), "{text}");
+        assert!(text.contains("{{token}}"), "{text}");
+        assert!(text.contains("available:"), "{text}");
+    }
+
+    #[test]
+    fn substituted_newline_value_fails() {
+        let ws = TempWorkspace::new("newline");
+        ws.write(".headers.yml", "headers:\n  X-A: '{{value}}'\n");
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let error = rules
+            .apply(request("GET", "http://x/"), &vars(&[("value", "a\nb")]))
+            .unwrap_err();
+        assert!(
+            error.to_string().contains("not a valid header value"),
+            "{error}"
+        );
+    }
+
+    // -- Lookup mechanics ----------------------------------------------------
+
+    #[test]
+    fn relative_http_path_sees_ancestors_above_cwd() {
+        let ws = TempWorkspace::new("relative");
+        ws.write(".headers.yml", "headers:\n  X-Above: yes\n");
+        // Build a path relative to the CWD pointing into the temp dir.
+        let cwd = std::env::current_dir().unwrap();
+        let http_abs = ws.root.join("deep/api.http");
+        let relative = http_abs
+            .strip_prefix(&cwd)
+            .map(|rest| rest.to_path_buf())
+            .unwrap_or_else(|_| http_abs.clone());
+        fs::create_dir_all(ws.root.join("deep")).unwrap();
+        fs::write(&relative, "### a\nGET http://x/\n").unwrap();
+        let rules = load(&relative).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(header(&out, "X-Above"), Some("yes"));
+    }
+
+    #[test]
+    fn walk_stops_at_nothing_but_keeps_working_without_files() {
+        // A directory chain that runs to the filesystem root must not
+        // error even when nothing matches anywhere.
+        let ws = TempWorkspace::new("rootwalk");
+        let http = ws.http("a/b/c/d/api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert!(out.headers.is_empty());
+    }
+
+    #[test]
+    fn is_headers_file_matches_case_insensitively() {
+        assert!(is_headers_file(".headers.yml"));
+        assert!(is_headers_file(".HEADERS.YML"));
+        assert!(is_headers_file(".Headers.Json"));
+        assert!(!is_headers_file("headers.yml"));
+        assert!(!is_headers_file(".headers.json.bak"));
+        assert!(!is_headers_file("api.http"));
+    }
+
+    // -- The GUI's "New header rules" templates ------------------------------
+    //
+    // Verbatim copies of `headersTemplate()` in
+    // `gui/src/editor/fileLanguage.ts`. A freshly created file must be
+    // valid and already inject its header, so a template change that
+    // breaks the schema fails here instead of in the user's editor.
+
+    #[test]
+    fn gui_yaml_template_parses_and_injects() {
+        let ws = TempWorkspace::new("tmpl-yml");
+        ws.write(
+            ".headers.yml",
+            r#"# Directory header rules: apply to every .http in this directory and
+# below (looked up to the filesystem root; nearer directories win).
+# Only one .headers.* file is used per directory (yml > yaml > json > toml).
+# Headers the .http file declares win; `override: true` replaces them.
+
+rules:
+  # - method: [POST, PUT, PATCH]   # optional; string or list
+  #   url: '^https://api\.example\.com/'  # optional; regex on the final URL
+  #   override: false
+  #   headers:
+  #     Authorization: 'Bearer {{token}}'
+  - headers:
+      X-Client: httpc
+"#,
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(out.headers, vec![("X-Client".to_string(), "httpc".to_string())]);
+    }
+
+    #[test]
+    fn gui_json_template_parses_and_injects() {
+        let ws = TempWorkspace::new("tmpl-json");
+        ws.write(
+            ".headers.json",
+            r#"{
+  "rules": [
+    {
+      "headers": {
+        "X-Client": "httpc"
+      }
+    }
+  ]
+}
+"#,
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(out.headers, vec![("X-Client".to_string(), "httpc".to_string())]);
+    }
+
+    #[test]
+    fn gui_toml_template_parses_and_injects() {
+        let ws = TempWorkspace::new("tmpl-toml");
+        ws.write(
+            ".headers.toml",
+            r#"# Directory header rules: apply to every .http in this directory and
+# below (looked up to the filesystem root; nearer directories win).
+# Only one .headers.* file is used per directory (yml > yaml > json > toml).
+# Headers the .http file declares win; `override = true` replaces them.
+
+# [[rules]]
+# method = ["POST", "PUT", "PATCH"]   # optional; string or list
+# url = '^https://api\.example\.com/'  # optional; regex on the final URL
+# override = false
+# [rules.headers]
+# Authorization = 'Bearer {{token}}'
+
+[[rules]]
+[rules.headers]
+X-Client = "httpc"
+"#,
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(out.headers, vec![("X-Client".to_string(), "httpc".to_string())]);
+    }
+
+    // -- End to end through the public run pipeline ---------------------------
+
+    /// Loopback server that echoes every request's headers back as the
+    /// body, one `name: value` per line, so tests can assert what really
+    /// went on the wire. `Drop` sends a `/__stop` sentinel and joins.
+    struct EchoServer {
+        port: u16,
+        handle: Option<std::thread::JoinHandle<()>>,
+    }
+
+    impl EchoServer {
+        fn spawn() -> Self {
+            use std::io::{Read, Write};
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind echo server");
+            let port = listener.local_addr().expect("local addr").port();
+            let handle = std::thread::spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(mut stream) = stream else { break };
+                    let mut buf = [0u8; 8192];
+                    let mut read = Vec::new();
+                    loop {
+                        match stream.read(&mut buf) {
+                            Ok(0) => break,
+                            Ok(n) => {
+                                read.extend_from_slice(&buf[..n]);
+                                // Requests in these tests carry no body.
+                                if read.windows(4).any(|w| w == b"\r\n\r\n") {
+                                    break;
+                                }
+                            }
+                            Err(_) => break,
+                        }
+                    }
+                    let text = String::from_utf8_lossy(&read).into_owned();
+                    let head = text.split("\r\n\r\n").next().unwrap_or("");
+                    if head.starts_with("GET /__stop") {
+                        let _ = stream.write_all(
+                            b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: close\r\n\r\n",
+                        );
+                        break;
+                    }
+                    // Drop the request line; echo the header lines verbatim.
+                    let body = head.lines().skip(1).collect::<Vec<_>>().join("\n");
+                    let response = format!(
+                        "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\n\
+                         Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                        body.len(),
+                        body
+                    );
+                    let _ = stream.write_all(response.as_bytes());
+                }
+            });
+            Self {
+                port,
+                handle: Some(handle),
+            }
+        }
+
+        fn url(&self, path: &str) -> String {
+            format!("http://127.0.0.1:{}{}", self.port, path)
+        }
+    }
+
+    impl Drop for EchoServer {
+        fn drop(&mut self) {
+            use std::io::{Read, Write};
+            if let Ok(mut stream) = std::net::TcpStream::connect(("127.0.0.1", self.port)) {
+                let _ = stream.write_all(b"GET /__stop HTTP/1.1\r\nHost: t\r\n\r\n");
+                let mut buf = [0u8; 256];
+                let _ = stream.read(&mut buf);
+            }
+            if let Some(handle) = self.handle.take() {
+                let _ = handle.join();
+            }
+        }
+    }
+
+    /// Run options that keep loopback traffic off environment proxies.
+    fn local_options() -> crate::RunOptions {
+        crate::RunOptions {
+            exec: crate::exec::ExecOptions {
+                proxy: crate::exec::ProxySetting::Direct,
+                ..Default::default()
+            },
+            ..Default::default()
+        }
+    }
+
+    /// Value of header `name` as echoed by [`EchoServer`] in `body`.
+    fn echoed<'a>(body: &'a str, name: &str) -> Option<&'a str> {
+        body.lines().find_map(|line| {
+            let (key, value) = line.split_once(':')?;
+            key.trim()
+                .eq_ignore_ascii_case(name)
+                .then(|| value.trim())
+        })
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_str_sends_injected_headers() {
+        let ws = TempWorkspace::new("e2e-single");
+        let server = EchoServer::spawn();
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - method: GET\n    url: '/thing'\n    headers:\n      X-From-File: 'yes'\n",
+        );
+        let http = ws.write("api.http", &format!("### a\nGET {}\n", server.url("/thing")));
+        let content = fs::read_to_string(&http).unwrap();
+        let report = crate::run_str(&content, &http, None, None, &local_options()).await;
+        assert!(report.error.is_none(), "{:?}", report.error);
+        let result = report.results.into_iter().next().expect("one result");
+        assert_eq!(
+            header(&result.request, "X-From-File"),
+            Some("yes"),
+            "result carries the injected header"
+        );
+        let body = result.response.body_text();
+        assert_eq!(
+            echoed(&body, "X-From-File"),
+            Some("yes"),
+            "server received the header"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_str_keeps_request_own_header_over_file() {
+        let ws = TempWorkspace::new("e2e-own");
+        let server = EchoServer::spawn();
+        ws.write(".headers.yml", "headers:\n  Authorization: 'Bearer file'\n");
+        let http = ws.write(
+            "api.http",
+            &format!(
+                "### a\nGET {}\nAuthorization: Bearer own\n",
+                server.url("/x")
+            ),
+        );
+        let content = fs::read_to_string(&http).unwrap();
+        let report = crate::run_str(&content, &http, None, None, &local_options()).await;
+        assert!(report.error.is_none(), "{:?}", report.error);
+        let body = report.results[0].response.body_text();
+        assert_eq!(
+            echoed(&body, "Authorization"),
+            Some("Bearer own"),
+            "the request's own header is on the wire"
+        );
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn run_all_applies_rules_per_request() {
+        let ws = TempWorkspace::new("e2e-chain");
+        let server = EchoServer::spawn();
+        ws.write(
+            ".headers.yml",
+            "headers:\n  X-Trace: 'fixed'\nrules:\n  - method: POST\n    headers:\n      X-Post-Only: '1'\n",
+        );
+        let http = ws.write(
+            "main.http",
+            &format!(
+                "### first\nPOST {}\n\n### second\nGET {}\n",
+                server.url("/one"),
+                server.url("/two")
+            ),
+        );
+        let report = crate::run_all(&http, &local_options()).await;
+        assert!(report.error.is_none(), "{:?}", report.error);
+        assert_eq!(report.results.len(), 2);
+        let first = report.results[0].response.body_text();
+        let second = report.results[1].response.body_text();
+        // Unconditional header reaches every request.
+        assert_eq!(echoed(&first, "X-Trace"), Some("fixed"));
+        assert_eq!(echoed(&second, "X-Trace"), Some("fixed"));
+        // The method-scoped rule only matches the POST.
+        assert_eq!(echoed(&first, "X-Post-Only"), Some("1"));
+        assert_eq!(echoed(&second, "X-Post-Only"), None);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn broken_ancestor_file_fails_the_run() {
+        let ws = TempWorkspace::new("e2e-broken");
+        let server = EchoServer::spawn();
+        ws.write(".headers.toml", "rules = 3\n");
+        let http = ws.write("sub/api.http", &format!("### a\nGET {}\n", server.url("/x")));
+        let content = fs::read_to_string(&http).unwrap();
+        let report = crate::run_str(&content, &http, None, None, &local_options()).await;
+        let error = report.error.expect("broken file must fail the run");
+        let text = error.to_string();
+        assert!(text.contains(".headers.toml"), "{text}");
+        assert!(!text.contains('\n'), "single line: {text}");
+    }
+}

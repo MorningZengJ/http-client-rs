@@ -88,7 +88,8 @@ npm run tauri build          # 产物：gui/src-tauri/target/release/
   （▸/▾，折叠仅会话内生效，手风琴式——任一时刻至少展开一区），中间分隔条可拖动调高（双击复位），
   `Alt+3` 切换整个窗口
 - **请求记录栏（Exchange 窗口左侧）**：执行过的接口按**文件分组**持久记录（同文件内
-  方法+URL 唯一，重跑刷新不重复；上限 200 条），行悬停 × 可删（只删记录、不碰
+  有 `###` 名称的请求按名称唯一——改方法或 URL 重跑只刷新该行，未命名请求按
+  方法+URL 唯一，同名重复块共用一行；上限 200 条），行悬停 × 可删（只删记录、不碰
   `.http` 文件）；Request/Response 两面板**只跟随该面板的选中项**——切换
   文件、点请求列表行不再改变它们；与 Exchange 同窗停靠下左，中间竖向分隔条可
   拖动调宽（双击复位、宽度随 `httpc.layout` 持久化），记录存
@@ -288,7 +289,7 @@ export async function onResponse(response, request) { // 可选：收到响应�
   `.http` 所在目录的路径；第二参数为 `### 名称` 或 0 基索引（省略取文件第一个请求）。
   目标文件**从磁盘读取**（编辑器里未保存的改动不可见）；目标文件的拦截器、`>>` 保存与
   `>` 提取**均不执行**（天然无递归、无副作用），`{{变量}}` 用当前运行的上下文解析
-  （`run_all` 中前序请求提取的值可见）；超时/代理/TLS 同样跟随本次运行设置
+  （`run_all` 中前序请求提取的值可见）；超时/代理/TLS 同样跟随本次运行设置。嵌套请求同样会套用目标文件所在目录链上的请求头规则。
 - **重发任意请求**：钩子内可用全局 `await resendRequest(request)` 直接发送脚本构造的
   请求对象（`{ method, url, headers?, body?, name? }`，`method`/`url` 必填）并拿到响应
   （形状与 `onResponse` 入参一致）。不做 `{{变量}}` 替换（钩子入参已替换完毕）；不经过
@@ -360,6 +361,7 @@ Authorization: Bearer {{token}}
 
 - `http-client.env.json` — 共享环境，对下方所有 `.http` 可见
 - `http-client.private.env.json` — 私有环境，默认**仅同目录** `.http` 可引用
+- `.headers.yml` / `.headers.yaml` / `.headers.json` / `.headers.toml` — 目录请求头规则（见下文「目录头文件」）
 
 ```json
 {
@@ -382,6 +384,57 @@ private 文件通过保留键 `expose-to` 显式授权给其他 `.http`（路径
 ```
 
 单个环境自动选用；多个环境必须 `-e/--env` 指定（避免误发）。
+
+## 目录头文件 `.headers.yml|yaml|json|toml`
+
+与目录拦截器类似，但纯声明式：一个文件为路径下的所有 `.http` 统一添加请求头。四种格式共用同一结构，放在 `.http` 文件所在目录或其**任一祖先目录**（向上查找至文件系统根目录，近者优先）。同一目录只使用一个 `.headers.*` 文件，按此顺序判定：`.headers.yml`、`.headers.yaml`、`.headers.json`、`.headers.toml`。
+
+```yaml
+# `.headers.yml` — 本目录及其子目录下所有请求都带上这些头
+headers:
+  X-Client: httpc
+
+# 条件规则（两个筛选都可省略，省略即不限制）：
+rules:
+  - method: [POST, PUT, PATCH]          # 字符串或数组，不区分大小写
+    url: '^https://api\.example\.com/'  # 正则，对最终 URL 做非锚定搜索
+    headers:
+      Authorization: 'Bearer {{token}}'
+```
+
+同一份内容对应的 JSON 与 TOML 写法：
+
+```json
+{
+  "headers": { "X-Client": "httpc" },
+  "rules": [
+    { "method": ["POST", "PUT"], "url": "^https://api\\.example\\.com/",
+      "headers": { "Authorization": "Bearer {{token}}" } }
+  ]
+}
+```
+
+```toml
+[headers]
+X-Client = "httpc"
+
+[[rules]]
+method = ["POST", "PUT"]
+url = '^https://api\.example\.com/'
+
+[rules.headers]
+Authorization = 'Bearer {{token}}'
+```
+
+**优先级**（同一请求头名）：远目录 < 近目录 < 文件内靠前的规则 < 靠后的规则 < `.http` 请求自身。若近目录的文件存在但其中没有命中的规则，不会阻断向上查找——该文件命中的头与祖先目录的头仍会合并。
+
+**冲突**：`.http` 请求自身声明的请求头优先，`.headers.*` 只补充缺失的。规则上写 `override: true` 时改为替换请求中的同名头（仅在该规则真正获胜时生效）。
+
+**值**支持 `{{变量}}`（环境文件、会话值，以及 `{{$uuid}}` 等动态变量），按每个请求实时解析——同一文件内前一个请求提取出的变量，后一个请求注入的头可以直接引用。
+
+文件在每次运行时从磁盘读取：请先保存 `.headers.*` 再运行。桌面端可在工作区树的 **＋ 新建文件** 对话框中创建（请求头规则文件名固定为 `.headers.<ext>`，只选择格式）。该对话框会拦截同目录的重复创建——若已存在，直接给出提示，避免写出一个被静默忽略的第二个文件。
+
+以 `{{` 开头的值必须加引号。请勿把真实令牌写进文件，改为引用 private 环境文件里的 `{{token}}`。
 
 ## CLI
 

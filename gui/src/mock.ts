@@ -211,7 +211,7 @@ export function mockState(): Partial<AppState> {
     };
     const full: RunResult = { ...result, request, response };
     return {
-      id: makeHistoryId(path, request.method, request.url),
+      id: makeHistoryId(path, request),
       path,
       fileName,
       ranAt,

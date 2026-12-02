@@ -5,11 +5,18 @@
 //! loading (recursion-safe), no `>>` saves, no `>` extraction.
 //! Variables come from the caller-provided [`VarMap`], which the
 //! engine reads live from the current run's chain.
+//!
+//! Directory header rules (`.headers.yml|yaml|json|toml`) still apply,
+//! resolved against the target file's own directory chain: they are
+//! pure data with no recursion risk, and skipping them would make a
+//! nested request behave differently from running the same file
+//! directly.
 
 use std::path::{Path, PathBuf};
 
 use crate::error::Result;
 use crate::exec::{ExecOptions, ExecResponse};
+use crate::header_rules;
 use crate::parser;
 use crate::vars::{self, VarMap};
 
@@ -39,9 +46,10 @@ pub(crate) fn resolve_path(base_http: &Path, file_arg: &str) -> PathBuf {
 }
 
 /// Parse the target file from disk, select the request, resolve its
-/// `{{variables}}` against `vars`, and send it. Side-effect free by
-/// construction: everything after `exec::execute` (saves, extraction,
-/// interceptors) lives in `run_one` and is not reached here.
+/// `{{variables}}` against `vars`, apply the target directory's header
+/// rules, and send it. Side-effect free by construction: everything
+/// after `exec::execute` (saves, extraction, interceptors) lives in
+/// `run_one` and is not reached here.
 pub(crate) async fn execute_nested(
     vars: &VarMap,
     exec: &ExecOptions,
@@ -57,6 +65,8 @@ pub(crate) async fn execute_nested(
         Target::Index(index) => file.select(None, Some(index))?.clone(),
     };
     let resolved = vars::substitute_request(&request, vars)?;
+    let headers = header_rules::load(&path)?;
+    let resolved = headers.apply(resolved, vars)?;
     crate::exec::execute(&resolved, exec).await
 }
 

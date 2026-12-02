@@ -28,6 +28,12 @@ fake = { version = "5.1", features = ["random_color"] }
 rquickjs = { version = "0.14", features = ["futures", "parallel", "loader", "macro"] }
 swc_next_type_strip = "0.8"
 url = "2"
+# TOML parsing for directory header rule files (`.headers.toml`); the
+# GUI already pinned this version for `settings.toml`.
+toml = "0.9"
+# YAML parsing for `.headers.yml|yaml` — serde-based, pure Rust,
+# deserialization only (no serialize/emitter needed).
+serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
 
 # Release profile for all binaries (CLI + GUI): small, optimized builds.
 # (Workspace-root profiles apply to every member.)

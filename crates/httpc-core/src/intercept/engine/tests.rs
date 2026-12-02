@@ -1059,6 +1059,110 @@ async fn run_request_sees_live_chain_vars_mid_run_all() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_request_applies_target_directory_header_rules() {
+    let server = RetryServer::spawn();
+    let dir = temp_dir("runheaders");
+    // `/api/data` answers 401 unless the request carries `Bearer t-42`.
+    // The credential lives in a header-rule file next to the TARGET
+    // file, in a subdirectory the caller never looks at.
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    write(
+        &dir.join("sub"),
+        "target.http",
+        &format!("### data\nGET {}\n", server.url("/api/data")),
+    );
+    write(
+        &dir.join("sub"),
+        ".headers.yml",
+        "headers:\n  Authorization: 'Bearer t-42'\n",
+    );
+    write(
+        &dir,
+        "caller.http",
+        &format!("### go\nGET {}\n", server.url("/ping")),
+    );
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest(request) {
+    if (request.name !== "go") return;
+    const r = await runRequest("sub/target.http", "data");
+    request.headers["X-Nested-Status"] = String(r.status);
+}"#,
+    );
+
+    let path = dir.join("caller.http");
+    let report = crate::run_all(&path, &local_options()).await;
+    if let Some(error) = report.error {
+        panic!("run: {error}");
+    }
+    let status = report.results[0]
+        .request
+        .headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("X-Nested-Status"))
+        .map(|(_, value)| value.as_str());
+    assert_eq!(
+        status,
+        Some("200"),
+        "nested request carried the target directory's header"
+    );
+    assert_eq!(
+        server.hits(),
+        vec![
+            "GET /api/data auth=Bearer t-42".to_string(),
+            "GET /ping auth=".to_string(),
+        ],
+        "the injected credential was really sent"
+    );
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 4)]
+async fn run_request_without_header_file_gets_401() {
+    // Control for the test above: same layout, no `.headers.yml` — the
+    // nested request must fail the server's credential check.
+    let server = RetryServer::spawn();
+    let dir = temp_dir("runnoheaders");
+    std::fs::create_dir_all(dir.join("sub")).unwrap();
+    write(
+        &dir.join("sub"),
+        "target.http",
+        &format!("### data\nGET {}\n", server.url("/api/data")),
+    );
+    write(
+        &dir,
+        "caller.http",
+        &format!("### go\nGET {}\n", server.url("/ping")),
+    );
+    write(
+        &dir,
+        "caller.interceptor.js",
+        r#"export async function onRequest(request) {
+    if (request.name !== "go") return;
+    const r = await runRequest("sub/target.http", "data");
+    request.headers["X-Nested-Status"] = String(r.status);
+}"#,
+    );
+
+    let path = dir.join("caller.http");
+    let report = crate::run_all(&path, &local_options()).await;
+    if let Some(error) = report.error {
+        panic!("run: {error}");
+    }
+    let status = report.results[0]
+        .request
+        .headers
+        .iter()
+        .find(|(key, _)| key.eq_ignore_ascii_case("X-Nested-Status"))
+        .map(|(_, value)| value.as_str());
+    assert_eq!(status, Some("401"), "no header file, no credential");
+
+    let _ = std::fs::remove_dir_all(&dir);
+}
+
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn console_lines_buffer_with_file_phase_and_formatting() {
     let dir = temp_dir("console");

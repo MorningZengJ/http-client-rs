@@ -3,7 +3,8 @@ import type { FileKind } from "../store";
 /**
  * File-type icons designed for the tab strip: a shared document outline
  * (folded corner) plus a per-kind mark — ⇄ request/response for .http,
- * </> for interceptors, {} for env/session JSON.
+ * </> for interceptors, header rows for .headers.* rules, {} for
+ * env/session JSON.
  *
  * Stroke-based 16×16 to match the Tabler icons used elsewhere; colors come
  * from the caller's CSS (currentColor) so skins recolor them for free.
@@ -38,6 +39,22 @@ function Mark({ kind }: { kind: FileKind }) {
         <path d="M7.0 8.2 L5.3 10.75 L7.0 13.3" />
         <path d="M10.0 8.2 L11.7 10.75 L10.0 13.3" />
         <path d="M8.9 7.6 L8.1 13.9" />
+      </>
+    );
+  }
+  if (kind === "headers") {
+    // Header rules: two stacked "Name: value" rows with their colons —
+    // a filled rule followed by a dotted one, reading as a list of
+    // headers rather than plain document text.
+    return (
+      <>
+        <path d="M5.4 8.7 H8.0" />
+        <path d="M9.2 8.7 H10.6" />
+        <path d="M5.4 11.0 H7.4" />
+        <path d="M8.6 11.0 H10.6" />
+        <path d="M5.4 13.3 H6.4" />
+        <path d="M7.6 13.3 H8.6" />
+        <path d="M9.8 13.3 H10.6" />
       </>
     );
   }

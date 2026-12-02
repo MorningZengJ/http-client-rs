@@ -508,6 +508,12 @@ const en = {
     description: "Creates in {{dir}}",
     interceptorDescription:
       "Creates in {{dir}}; *.interceptor.js/ts applies to every .http in that directory",
+    headers: "Header rules",
+    titleHeaders: "New Header Rules",
+    headersDescription:
+      "Creates in {{dir}}; .headers.* adds request headers to every .http in that directory and below",
+    headersExists:
+      "{{name}} already exists in this directory; only one .headers.* file per directory is used",
     name: "Name",
   },
   tabs: {
