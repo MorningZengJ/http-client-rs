@@ -1994,14 +1994,19 @@ export const useStore = create<AppState>((set, get) => {
       }
       // History is independent of tabs; load before them so no run can
       // race this read (execute() needs a tab, and tabs open below).
-      // Failure → empty history; never blocks the rest of the restore,
-      // never raises a notification (same policy as corrupt LS).
+      // Failure → empty history; never blocks the rest of the restore.
       // Read-only: saves happen only on mutations (execute/delete).
       try {
         const entries = sanitizeHistory(await api.loadHistory());
         set({ history: entries, selectedHistoryId: entries[0]?.id ?? null });
-      } catch {
+      } catch (error) {
         set({ history: [], selectedHistoryId: null });
+        notify({
+          level: "error",
+          title: i18n.t("history.loadFailedTitle"),
+          detail: String(error),
+          source: i18n.t("source.history"),
+        });
       }
       try {
         const rawRoots = localStorage.getItem(LS_ROOTS);

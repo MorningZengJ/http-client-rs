@@ -225,6 +225,7 @@ const zhCN = {
     format: "格式化",
     file: "文件",
     import: "导入",
+    history: "历史",
   },
   conflict: {
     title: "文件已在磁盘上修改",
@@ -298,6 +299,7 @@ const zhCN = {
     splitter: "拖动调整历史/详情宽度（双击复位）",
     remove: "从历史记录中删除",
     empty: "暂无请求记录。执行请求后会显示在这里。",
+    loadFailedTitle: "无法加载请求历史",
   },
   requestActions: {
     jump: "跳转到文件位置",

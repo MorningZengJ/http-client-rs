@@ -233,6 +233,7 @@ const en = {
     format: "Format",
     file: "File",
     import: "Import",
+    history: "History",
   },
   conflict: {
     title: "File changed on disk",
@@ -310,6 +311,7 @@ const en = {
     splitter: "Drag to resize history/details (double-click to reset)",
     remove: "Remove from history",
     empty: "No request history yet. Run a request and it shows up here.",
+    loadFailedTitle: "Could not load request history",
   },
   requestActions: {
     jump: "Jump to file location",

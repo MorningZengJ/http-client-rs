@@ -208,12 +208,18 @@ fn delete_blocking(
 ))]
 fn undo_blocking(app: &AppHandle) -> Result<Option<UndoOutcome>, String> {
     let state = app.state::<DeleteStacks>();
-    let mut stacks = state
-        .inner
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(op) = stacks.undo.pop() else {
-        return Ok(None);
+    // Take the operation under the lock, but never hold it across the
+    // recycle-bin restore: slow disk/AV work must not block other stack
+    // operations.
+    let op = {
+        let mut stacks = state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(op) = stacks.undo.pop() else {
+            return Ok(None);
+        };
+        op
     };
 
     let mut restored = Vec::new();
@@ -243,39 +249,42 @@ fn undo_blocking(app: &AppHandle) -> Result<Option<UndoOutcome>, String> {
         .cloned()
         .collect();
 
-    if !restored.is_empty() {
-        stacks.redo.push(RedoOp {
-            paths: restored.clone(),
-        });
-        trim(&mut stacks.redo);
-    }
-    if !leftover_items.is_empty() {
-        let leftover_paths: Vec<String> = leftover_items
-            .iter()
-            .map(|(path, _)| path.clone())
-            .collect();
-        let leftover_roots: Vec<String> = op
-            .removed_roots
-            .iter()
-            .filter(|root| {
-                leftover_paths
-                    .iter()
-                    .any(|path| path_within(Path::new(root), Path::new(path)))
-            })
-            .cloned()
-            .collect();
-        // Keep failures on the undo stack so a later Ctrl+Z can retry
-        // once the user resolves the collision.
-        stacks.undo.push(DeleteOp {
-            removed_roots: leftover_roots,
-            items: leftover_items,
-        });
-        trim(&mut stacks.undo);
-    }
-
-    let can_undo = !stacks.undo.is_empty();
-    let can_redo = !stacks.redo.is_empty();
-    drop(stacks);
+    let (can_undo, can_redo) = {
+        let mut stacks = state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !restored.is_empty() {
+            stacks.redo.push(RedoOp {
+                paths: restored.clone(),
+            });
+            trim(&mut stacks.redo);
+        }
+        if !leftover_items.is_empty() {
+            let leftover_paths: Vec<String> = leftover_items
+                .iter()
+                .map(|(path, _)| path.clone())
+                .collect();
+            let leftover_roots: Vec<String> = op
+                .removed_roots
+                .iter()
+                .filter(|root| {
+                    leftover_paths
+                        .iter()
+                        .any(|path| path_within(Path::new(root), Path::new(path)))
+                })
+                .cloned()
+                .collect();
+            // Keep failures on the undo stack so a later Ctrl+Z can retry
+            // once the user resolves the collision.
+            stacks.undo.push(DeleteOp {
+                removed_roots: leftover_roots,
+                items: leftover_items,
+            });
+            trim(&mut stacks.undo);
+        }
+        (!stacks.undo.is_empty(), !stacks.redo.is_empty())
+    };
 
     Ok(Some(UndoOutcome {
         restored,
@@ -295,19 +304,29 @@ fn undo_blocking(app: &AppHandle) -> Result<Option<UndoOutcome>, String> {
 ))]
 fn redo_blocking(app: &AppHandle, roots: Vec<String>) -> Result<Option<RedoOutcome>, String> {
     let state = app.state::<DeleteStacks>();
-    let mut stacks = state
-        .inner
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let Some(op) = stacks.redo.pop() else {
-        return Ok(None);
+    // As in undo: pop under the lock, do the recycle-bin work outside it,
+    // then re-lock only to publish the resulting stacks.
+    let op = {
+        let mut stacks = state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let Some(op) = stacks.redo.pop() else {
+            return Ok(None);
+        };
+        op
     };
 
     let deletion = match run_deletion(&op.paths, &roots) {
         Ok(deletion) => deletion,
         Err(error) => {
             // Keep the redo branch alive for a later retry.
+            let mut stacks = state
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
             stacks.redo.push(op);
+            trim(&mut stacks.redo);
             return Err(error);
         }
     };
@@ -318,20 +337,24 @@ fn redo_blocking(app: &AppHandle, roots: Vec<String>) -> Result<Option<RedoOutco
         items,
     } = deletion;
 
-    if deleted.is_empty() {
-        // Nothing was re-deleted (paths gone / locked): allow a retry.
-        stacks.redo.push(op);
-    } else if !items.is_empty() {
-        stacks.undo.push(DeleteOp {
-            removed_roots: removed_roots.clone(),
-            items,
-        });
-        trim(&mut stacks.undo);
-    }
-
-    let can_undo = !stacks.undo.is_empty();
-    let can_redo = !stacks.redo.is_empty();
-    drop(stacks);
+    let (can_undo, can_redo) = {
+        let mut stacks = state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if deleted.is_empty() {
+            // Nothing was re-deleted (paths gone / locked): allow a retry.
+            stacks.redo.push(op);
+            trim(&mut stacks.redo);
+        } else if !items.is_empty() {
+            stacks.undo.push(DeleteOp {
+                removed_roots: removed_roots.clone(),
+                items,
+            });
+            trim(&mut stacks.undo);
+        }
+        (!stacks.undo.is_empty(), !stacks.redo.is_empty())
+    };
 
     Ok(Some(RedoOutcome {
         deleted,

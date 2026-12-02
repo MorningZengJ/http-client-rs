@@ -14,6 +14,13 @@ use httpc_core::{RunOptions, RunResult, env, parser};
 use crate::output_paths;
 use crate::settings::{AppSettings, SettingsStore};
 
+/// Whole-buffer IPC limits. They keep a runaway file or history from
+/// freezing the webview or exhausting memory; the frontend shows the
+/// explicit error instead of silently truncating.
+const MAX_EDITOR_FILE_BYTES: u64 = 16 * 1024 * 1024;
+const MAX_EXTERNAL_CHECK_BYTES: u64 = 32 * 1024 * 1024;
+const MAX_HISTORY_BYTES: u64 = 64 * 1024 * 1024;
+
 /// Render an error together with its full cause chain (TLS, DNS, IO
 /// roots …) — the GUI banner shows this verbatim, so a bare
 /// `Display` ("error sending request for url") would hide the cause.
@@ -94,7 +101,11 @@ fn summarize(file: &parser::HttpFile) -> Vec<RequestSummary> {
 pub async fn open_file(path: String) -> Result<OpenedFile, String> {
     tokio::task::spawn_blocking(move || {
         let file_path = PathBuf::from(&path);
-        let content = std::fs::read_to_string(&file_path).map_err(to_string)?;
+        let content = httpc_core::fs_io::read_to_string_capped(
+            &file_path,
+            MAX_EDITOR_FILE_BYTES,
+        )
+        .map_err(to_string)?;
 
         let environments: Vec<String> = env::load_environments(&file_path)
             .map(|envs| {
@@ -469,10 +480,15 @@ pub enum SaveOutcome {
 /// is gone (deleted or renamed); other IO errors stay errors.
 #[tauri::command]
 pub async fn read_file(path: String) -> Result<Option<String>, String> {
-    tokio::task::spawn_blocking(move || match std::fs::read_to_string(&path) {
-        Ok(text) => Ok(Some(text)),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
-        Err(error) => Err(to_string(error)),
+    tokio::task::spawn_blocking(move || {
+        match httpc_core::fs_io::read_to_string_capped(
+            Path::new(&path),
+            MAX_EXTERNAL_CHECK_BYTES,
+        ) {
+            Ok(text) => Ok(Some(text)),
+            Err(error) if error.is_not_found() => Ok(None),
+            Err(error) => Err(error.to_string()),
+        }
     })
     .await
     .map_err(|error| error.to_string())?
@@ -506,15 +522,25 @@ fn save_file_blocking(
     content: &str,
     expected_content: Option<&str>,
 ) -> Result<SaveOutcome, String> {
-    let disk_content = match std::fs::read_to_string(path) {
+    if content.len() as u64 > MAX_EDITOR_FILE_BYTES {
+        return Err(format!(
+            "editor buffer is too large ({} bytes; limit {} bytes)",
+            content.len(),
+            MAX_EDITOR_FILE_BYTES
+        ));
+    }
+    let disk_content = match httpc_core::fs_io::read_to_string_capped(
+        Path::new(path),
+        MAX_EXTERNAL_CHECK_BYTES,
+    ) {
         Ok(text) => Some(text),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
-        Err(error) => return Err(to_string(error)),
+        Err(error) if error.is_not_found() => None,
+        Err(error) => return Err(error.to_string()),
     };
     if disk_content.as_deref() != expected_content {
         return Ok(SaveOutcome::Conflict { disk_content });
     }
-    std::fs::write(path, content).map_err(to_string)?;
+    httpc_core::fs_io::write_atomic(Path::new(path), content.as_bytes()).map_err(to_string)?;
     Ok(SaveOutcome::Saved)
 }
 
@@ -535,12 +561,10 @@ pub fn clear_script_cache(app: tauri::AppHandle) -> Result<(), String> {
 pub async fn load_history(app: tauri::AppHandle) -> Result<String, String> {
     tokio::task::spawn_blocking(move || {
         let path = app_config_dir(&app)?.join("history.json");
-        match std::fs::read_to_string(&path) {
+        match httpc_core::fs_io::read_to_string_capped(&path, MAX_HISTORY_BYTES) {
             Ok(text) => Ok(text),
-            Err(err) if err.kind() == std::io::ErrorKind::NotFound => {
-                Ok("[]".to_string())
-            }
-            Err(err) => Err(to_string(err)),
+            Err(error) if error.is_not_found() => Ok("[]".to_string()),
+            Err(error) => Err(error.to_string()),
         }
     })
     .await
@@ -551,12 +575,18 @@ pub async fn load_history(app: tauri::AppHandle) -> Result<String, String> {
 /// leaves the previous `history.json` intact instead of a torn file.
 #[tauri::command]
 pub async fn save_history(app: tauri::AppHandle, contents: String) -> Result<(), String> {
+    if contents.len() as u64 > MAX_HISTORY_BYTES {
+        return Err(format!(
+            "history is too large ({} bytes; limit {} bytes)",
+            contents.len(),
+            MAX_HISTORY_BYTES
+        ));
+    }
     tokio::task::spawn_blocking(move || {
         let dir = app_config_dir(&app)?;
         std::fs::create_dir_all(&dir).map_err(to_string)?;
-        let tmp = dir.join("history.json.tmp");
-        std::fs::write(&tmp, &contents).map_err(to_string)?;
-        std::fs::rename(&tmp, dir.join("history.json")).map_err(to_string)
+        httpc_core::fs_io::write_atomic(&dir.join("history.json"), contents.as_bytes())
+            .map_err(to_string)
     })
     .await
     .map_err(|e| e.to_string())?
@@ -654,8 +684,14 @@ pub fn effective_proxy(settings: tauri::State<'_, SettingsStore>) -> Option<Stri
 
 /// Persist the full settings tree to `settings.toml`.
 #[tauri::command]
-pub fn save_settings(settings: AppSettings, store: tauri::State<'_, SettingsStore>) -> Result<(), String> {
-    store.save(settings)
+pub async fn save_settings(
+    settings: AppSettings,
+    store: tauri::State<'_, SettingsStore>,
+) -> Result<(), String> {
+    let store = store.inner().clone();
+    tokio::task::spawn_blocking(move || store.save_from_frontend(settings))
+        .await
+        .map_err(|error| error.to_string())?
 }
 
 /// Probe `test_url` through the DRAFT settings from the dialog (so a
@@ -674,7 +710,10 @@ pub async fn test_connection(
     }
     let options = draft.exec_options();
     let result = httpc_core::exec::probe_connection(&url, &options).await;
-    store.set_last_test_url(&url)?;
+    let store = store.inner().clone();
+    tokio::task::spawn_blocking(move || store.set_last_test_url(&url))
+        .await
+        .map_err(|error| error.to_string())??;
     Ok(result)
 }
 
@@ -683,6 +722,13 @@ pub async fn test_connection(
 /// (overwriting is `save_file`'s job, after an explicit save).
 #[tauri::command]
 pub async fn create_file(path: String, content: String) -> Result<(), String> {
+    if content.len() as u64 > MAX_EDITOR_FILE_BYTES {
+        return Err(format!(
+            "new file is too large ({} bytes; limit {} bytes)",
+            content.len(),
+            MAX_EDITOR_FILE_BYTES
+        ));
+    }
     tokio::task::spawn_blocking(move || {
         use std::fs::OpenOptions;
         use std::io::Write;
@@ -896,6 +942,50 @@ mod tests {
                 panic!("missing file must not be recreated from a stale snapshot")
             }
         }
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn save_file_writes_atomically_without_temp_files() {
+        let root = temp_workspace("save-atomic");
+        let target = root.join("a.http");
+        let target_text = target.to_string_lossy().into_owned();
+        fs::write(&target, "base\n").unwrap();
+
+        let outcome = save_file(
+            target_text,
+            "next\n".to_string(),
+            Some("base\n".to_string()),
+        )
+        .await
+        .expect("save succeeds");
+        assert!(matches!(outcome, SaveOutcome::Saved));
+        assert_eq!(fs::read_to_string(&target).unwrap(), "next\n");
+        let leftovers: Vec<String> = fs::read_dir(&root)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect();
+        assert!(leftovers.is_empty(), "{leftovers:?}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn save_file_rejects_oversized_buffer() {
+        let root = temp_workspace("save-oversized");
+        let target = root.join("big.http");
+        let target_text = target.to_string_lossy().into_owned();
+        fs::write(&target, "base\n").unwrap();
+
+        let content = "x".repeat(MAX_EDITOR_FILE_BYTES as usize + 1);
+        let error = save_file(target_text, content, Some("base\n".to_string()))
+            .await
+            .expect_err("oversized buffer must be rejected");
+        assert!(error.contains("too large"), "{error}");
+        assert_eq!(fs::read_to_string(&target).unwrap(), "base\n");
 
         let _ = fs::remove_dir_all(&root);
     }

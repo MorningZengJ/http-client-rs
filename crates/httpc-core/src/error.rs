@@ -19,6 +19,15 @@ pub enum HttpcError {
         source: std::io::Error,
     },
 
+    /// A read was refused because the file exceeds the caller's safety
+    /// limit (editor buffers, history, session files, settings).
+    #[error("{path} is too large to read ({len} bytes; limit {max} bytes)")]
+    TooLarge {
+        path: PathBuf,
+        len: u64,
+        max: u64,
+    },
+
     #[error("{path}:{line}: {message}")]
     Parse {
         path: PathBuf,
@@ -82,6 +91,12 @@ pub enum HttpcError {
         path: PathBuf,
         source: serde_json::Error,
     },
+
+    /// Another process kept the session file locked past the bounded
+    /// wait. The caller may retry; an interrupted writer releases the
+    /// advisory lock automatically when its handle closes.
+    #[error("session file is locked by another process: {path}")]
+    SessionLocked { path: PathBuf },
 
     #[error("invalid header at {path}:{line}: {message}")]
     InvalidHeader {

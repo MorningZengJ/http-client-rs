@@ -11,6 +11,7 @@ use std::sync::{Arc, RwLock};
 use crate::env::{self, Environments};
 use crate::error::Result;
 use crate::exec::{self, ExecResponse};
+use crate::fs_io;
 use crate::header_rules;
 use crate::parser::{self, HttpFile, HttpRequest};
 use crate::session::{self, Session};
@@ -153,20 +154,16 @@ async fn run_str_fallible(
         result.logs = interceptors.take_logs();
         result.traces = interceptors.take_traces();
     }
-    if !request.extract.is_empty() {
-        let mut guard = chain.write().unwrap_or_else(|poison| poison.into_inner());
-        let outcome = guard
-            .apply_extracts(&request, &result.response)
-            .and_then(|()| guard.session.save(&file.path));
-        if let Err(error) = outcome {
-            // The response ran; keep its console lines/traces with
-            // the failure instead of dropping them with `result`.
-            return Err(RunFailure {
-                error,
-                pending_logs: result.logs,
-                pending_traces: result.traces,
-            });
-        }
+    if !request.extract.is_empty()
+        && let Err(error) = apply_extracts_and_save(&chain, &file, &request, &result.response)
+    {
+        // The response ran; keep its console lines/traces with
+        // the failure instead of dropping them with `result`.
+        return Err(RunFailure {
+            error,
+            pending_logs: result.logs,
+            pending_traces: result.traces,
+        });
     }
     Ok(result)
 }
@@ -236,18 +233,14 @@ async fn run_all_str_fallible(
             result.logs = interceptors.take_logs();
             result.traces = interceptors.take_traces();
         }
-        if !request.extract.is_empty() {
-            let mut guard = chain.write().unwrap_or_else(|poison| poison.into_inner());
-            let outcome = guard
-                .apply_extracts(request, &result.response)
-                .and_then(|()| guard.session.save(&file.path));
-            if let Err(error) = outcome {
-                return Err(RunFailure {
-                    error,
-                    pending_logs: result.logs,
-                    pending_traces: result.traces,
-                });
-            }
+        if !request.extract.is_empty()
+            && let Err(error) = apply_extracts_and_save(&chain, &file, request, &result.response)
+        {
+            return Err(RunFailure {
+                error,
+                pending_logs: result.logs,
+                pending_traces: result.traces,
+            });
         }
         report.results.push(result);
     }
@@ -334,7 +327,11 @@ impl ChainState {
         vars
     }
 
-    fn apply_extracts(&mut self, request: &HttpRequest, response: &ExecResponse) -> Result<()> {
+    fn extract_updates(
+        &self,
+        request: &HttpRequest,
+        response: &ExecResponse,
+    ) -> Result<VarMap> {
         let mut updates = VarMap::new();
         for rule in &request.extract {
             let value = evaluate_source(&rule.source, response).map_err(|reason| {
@@ -346,9 +343,33 @@ impl ChainState {
             })?;
             updates.insert(rule.name.clone(), value);
         }
-        self.session.update(&self.session_key(), &updates);
-        Ok(())
+        Ok(updates)
     }
+}
+
+/// Extract `> name = source` values, merge them into the on-disk session
+/// under its lock, and publish the merged view to the running chain.
+fn apply_extracts_and_save(
+    chain: &RwLock<ChainState>,
+    file: &HttpFile,
+    request: &HttpRequest,
+    response: &ExecResponse,
+) -> Result<()> {
+    let (updates, session_key) = {
+        let guard = chain
+            .read()
+            .unwrap_or_else(|poison| poison.into_inner());
+        (
+            guard.extract_updates(request, response)?,
+            guard.session_key(),
+        )
+    };
+    let session = Session::update_and_save(&file.path, &session_key, &updates)?;
+    chain
+        .write()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .session = session;
+    Ok(())
 }
 
 /// Live variable view handed to the interceptor engine. Invoked on
@@ -458,7 +479,7 @@ fn save_targets(request: &HttpRequest, http_path: &Path, response: &ExecResponse
                 source,
             })?;
         }
-        std::fs::write(&path, &response.body).map_err(|source| HttpcError::IoWrite {
+        fs_io::write_atomic(&path, &response.body).map_err(|source| HttpcError::IoWrite {
             path: path.clone(),
             source,
         })?;
@@ -500,7 +521,7 @@ fn auto_save_body(
     let stamp = chrono::Local::now().format("%Y-%m-%dT%H%M%S");
     let ext = extension_for(response.header("Content-Type"));
     let path = base.join(format!("{stamp}.{}.{}", response.status, ext));
-    std::fs::write(&path, &response.body).map_err(|source| HttpcError::IoWrite {
+    fs_io::write_atomic(&path, &response.body).map_err(|source| HttpcError::IoWrite {
         path: path.clone(),
         source,
     })?;
@@ -907,8 +928,10 @@ mod tests {
             }],
         };
         let response = response_with(r#"{"data":{"token":"t-123"}}"#, &[]);
-        chain.apply_extracts(&request, &response).unwrap();
-        chain.session.save(&http_path).unwrap();
+        let updates = chain.extract_updates(&request, &response).unwrap();
+        let session =
+            Session::update_and_save(&http_path, &chain.session_key(), &updates).unwrap();
+        chain.session = session;
 
         let reloaded = Session::load(&http_path).unwrap();
         assert_eq!(

@@ -10,7 +10,7 @@
 
 use std::collections::BTreeMap;
 use std::path::PathBuf;
-use std::sync::RwLock;
+use std::sync::{Arc, Mutex, RwLock};
 
 use httpc_core::exec::{ExecOptions, ProxySetting};
 use serde::{Deserialize, Serialize};
@@ -365,30 +365,47 @@ impl AppSettings {
 
 /// In-memory settings cache backed by `settings.toml`.
 ///
-/// Every mutation goes through [`SettingsStore::save`] so the file and
-/// the lock never diverge; reads are lock-only (completions fire per
-/// keystroke and must not touch the disk).
+/// Every mutation goes through [`SettingsStore::save_from_frontend`] or
+/// [`SettingsStore::set_last_test_url`] so the file and the lock never
+/// diverge; reads are lock-only (completions fire per keystroke and must
+/// not touch the disk). The inner state is shared by clones so commands
+/// can move the store onto a blocking thread.
+#[derive(Clone)]
 pub struct SettingsStore {
+    inner: Arc<SettingsInner>,
+}
+
+struct SettingsInner {
     path: PathBuf,
     settings: RwLock<AppSettings>,
+    /// Serializes disk writes. Reads never take this lock.
+    write_lock: Mutex<()>,
 }
+
+/// A settings file larger than this is treated as corrupt and heals to
+/// defaults instead of stalling startup.
+const MAX_SETTINGS_BYTES: u64 = 1024 * 1024;
 
 impl SettingsStore {
     /// Load `path`, falling back to defaults when missing or corrupt
     /// (a corrupt file is only replaced on the next explicit save).
     pub fn open(path: PathBuf) -> Self {
-        let settings = std::fs::read_to_string(&path)
+        let settings = httpc_core::fs_io::read_to_string_capped(&path, MAX_SETTINGS_BYTES)
             .ok()
             .and_then(|text| toml::from_str::<AppSettings>(&text).ok())
             .unwrap_or_default();
         Self {
-            path,
-            settings: RwLock::new(settings),
+            inner: Arc::new(SettingsInner {
+                path,
+                settings: RwLock::new(settings),
+                write_lock: Mutex::new(()),
+            }),
         }
     }
 
     pub fn get(&self) -> AppSettings {
-        self.settings
+        self.inner
+            .settings
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
             .clone()
@@ -397,47 +414,78 @@ impl SettingsStore {
     /// Borrowed view of the current settings (no clone). Hot paths —
     /// completions fire per keystroke — read through this.
     pub fn get_ref(&self) -> std::sync::RwLockReadGuard<'_, AppSettings> {
-        self.settings
+        self.inner
+            .settings
             .read()
             .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Atomically write `snapshot` to `settings.toml`: temp file + rename,
-    /// so a crash mid-write leaves the previous file intact (mirrors the
-    /// `save_history` pattern in `commands.rs`).
-    fn persist(&self, snapshot: &AppSettings) -> Result<(), String> {
-        let text = toml::to_string_pretty(snapshot).map_err(|err| err.to_string())?;
-        if let Some(parent) = self.path.parent() {
-            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
-        }
-        let tmp = self.path.with_extension("tmp");
-        std::fs::write(&tmp, &text).map_err(|err| err.to_string())?;
-        std::fs::rename(&tmp, &self.path).map_err(|err| err.to_string())
+    fn write_guard(&self) -> std::sync::MutexGuard<'_, ()> {
+        self.inner
+            .write_lock
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
     }
 
-    /// Persist `settings` to disk, then publish it to readers.
-    pub fn save(&self, settings: AppSettings) -> Result<(), String> {
+    fn current_last_test_url(&self) -> Option<String> {
+        self.inner
+            .settings
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .proxy
+            .last_test_url
+            .clone()
+    }
+
+    /// Atomically write `snapshot` to `settings.toml`: temp file + rename,
+    /// so a crash mid-write leaves the previous file intact.
+    fn persist(&self, snapshot: &AppSettings) -> Result<(), String> {
+        let text = toml::to_string_pretty(snapshot).map_err(|err| err.to_string())?;
+        if let Some(parent) = self.inner.path.parent() {
+            std::fs::create_dir_all(parent).map_err(|err| err.to_string())?;
+        }
+        httpc_core::fs_io::write_atomic(&self.inner.path, text.as_bytes())
+            .map_err(|err| err.to_string())
+    }
+
+    /// Persist `settings` under the writer lock, then publish it.
+    ///
+    /// The caller is responsible for taking [`Self::write_guard`] first.
+    fn persist_and_publish(&self, settings: AppSettings) -> Result<(), String> {
         self.persist(&settings)?;
         *self
+            .inner
             .settings
             .write()
             .unwrap_or_else(|poisoned| poisoned.into_inner()) = settings;
         Ok(())
     }
 
+    /// Save a settings snapshot arriving from the frontend.
+    ///
+    /// `last_test_url` is backend-owned: a connection test may have
+    /// finished while the settings draft was open, and saving the draft
+    /// must not roll that value back.
+    pub fn save_from_frontend(&self, mut settings: AppSettings) -> Result<(), String> {
+        let _write = self.write_guard();
+        settings.proxy.last_test_url = self.current_last_test_url();
+        self.persist_and_publish(settings)
+    }
+
     /// Remember the connection-test URL without touching other (maybe
     /// unsaved) settings — used by `test_connection`.
     pub fn set_last_test_url(&self, url: &str) -> Result<(), String> {
-        let mut guard = self
+        let _write = self.write_guard();
+        let mut snapshot = self
+            .inner
             .settings
-            .write()
-            .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.proxy.last_test_url = Some(url.to_string());
-        let snapshot = guard.clone();
-        drop(guard);
-        // Save file first: a failed write must not publish a value the
-        // disk doesn't have (next launch would lose the echo).
-        self.persist(&snapshot)
+            .read()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+            .clone();
+        snapshot.proxy.last_test_url = Some(url.to_string());
+        // Publish only after the write succeeds: a failed save must not
+        // expose a value the disk does not have.
+        self.persist_and_publish(snapshot)
     }
 }
 
@@ -482,6 +530,10 @@ mod tests {
         let store = SettingsStore::open(path.clone());
         assert_eq!(store.get(), AppSettings::default());
 
+        // The probe URL is backend-owned; seed it before saving a full
+        // snapshot so the roundtrip represents the real command path.
+        store.set_last_test_url("https://example.com/ping").unwrap();
+
         // Save, reload, compare.
         let settings = AppSettings {
             font_size: 15,
@@ -507,7 +559,7 @@ mod tests {
             },
             ..AppSettings::default()
         };
-        store.save(settings.clone()).unwrap();
+        store.save_from_frontend(settings.clone()).unwrap();
         let reloaded = SettingsStore::open(path.clone()).get();
         assert_eq!(reloaded, settings);
 
@@ -563,7 +615,7 @@ mod tests {
 
         // last_test_url persists independently.
         store
-            .save(AppSettings::default())
+            .save_from_frontend(AppSettings::default())
             .unwrap();
         store.set_last_test_url("https://x.test/").unwrap();
         let echoed = SettingsStore::open(path).get();
@@ -602,7 +654,7 @@ mod tests {
             .insert("future_command".into(), vec!["ctrl+k".into()]);
 
         let store = SettingsStore::open(path.clone());
-        store.save(settings.clone()).unwrap();
+        store.save_from_frontend(settings.clone()).unwrap();
 
         let text = std::fs::read_to_string(&path).unwrap();
         assert!(
@@ -728,5 +780,86 @@ mod tests {
         // Empty manual host falls back to system rather than failing.
         settings.proxy.manual.host = " ".into();
         assert_eq!(settings.exec_options().proxy, ProxySetting::System);
+    }
+
+    fn temp_settings_dir(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-settings-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn frontend_save_preserves_backend_owned_test_url() {
+        let dir = temp_settings_dir("frontend-url");
+        let path = dir.join("settings.toml");
+        let store = SettingsStore::open(path.clone());
+        store.set_last_test_url("http://probe").unwrap();
+
+        // The draft still carries the pre-test URL (None here).
+        let draft = AppSettings {
+            font_size: 17,
+            ..AppSettings::default()
+        };
+        store.save_from_frontend(draft).unwrap();
+
+        assert_eq!(
+            store.get().proxy.last_test_url.as_deref(),
+            Some("http://probe")
+        );
+        let reloaded = SettingsStore::open(path).get();
+        assert_eq!(reloaded.proxy.last_test_url.as_deref(), Some("http://probe"));
+        assert_eq!(reloaded.font_size, 17);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn concurrent_save_and_test_url_keep_both_values() {
+        let dir = temp_settings_dir("concurrent");
+        let path = dir.join("settings.toml");
+        let store = SettingsStore::open(path.clone());
+
+        std::thread::scope(|scope| {
+            scope.spawn(|| {
+                for _ in 0..50 {
+                    let settings = AppSettings {
+                        font_size: 18,
+                        ..AppSettings::default()
+                    };
+                    store.save_from_frontend(settings).unwrap();
+                }
+            });
+            scope.spawn(|| {
+                for index in 0..50 {
+                    store
+                        .set_last_test_url(&format!("http://probe/{index}"))
+                        .unwrap();
+                }
+            });
+        });
+
+        let settings = store.get();
+        assert_eq!(settings.font_size, 18);
+        assert_eq!(
+            settings.proxy.last_test_url.as_deref(),
+            Some("http://probe/49")
+        );
+
+        // The on-disk file agrees with the in-memory snapshot.
+        let reloaded = SettingsStore::open(path).get();
+        assert_eq!(reloaded.font_size, 18);
+        assert_eq!(
+            reloaded.proxy.last_test_url.as_deref(),
+            Some("http://probe/49")
+        );
+
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }

@@ -1,0 +1,263 @@
+//! Atomic file writes and size-capped reads shared by core and the GUI.
+//!
+//! Writes go to a uniquely named temporary file in the destination
+//! directory and are renamed over the target, so a crash can never leave
+//! a torn file behind. Reads refuse oversized inputs before allocating
+//! their contents, keeping editor/history/session paths bounded.
+
+use std::fs::OpenOptions;
+use std::io::{Read, Write};
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
+
+use crate::error::HttpcError;
+
+static TEMP_COUNTER: AtomicU64 = AtomicU64::new(0);
+
+/// Replace `path` with `contents` atomically.
+///
+/// The temporary file lives in the same directory as the target (so the
+/// rename never crosses a filesystem), uses `create_new` (so it cannot
+/// silently follow an existing symlink), and is removed on failure.
+pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "httpc".to_string());
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_name = format!(".{file_name}.tmp-{}-{counter}", std::process::id());
+    let temp = match parent {
+        Some(parent) => parent.join(temp_name),
+        None => PathBuf::from(temp_name),
+    };
+
+    let result: std::io::Result<()> = (|| {
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)?;
+        file.write_all(contents)?;
+        file.sync_all()?;
+        drop(file);
+        std::fs::rename(&temp, path)?;
+        // Best-effort directory sync on POSIX so the rename itself
+        // survives power loss; Windows has no equivalent directory file.
+        #[cfg(unix)]
+        if let Some(parent) = parent
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    })();
+
+    if result.is_err() {
+        let _ = std::fs::remove_file(&temp);
+    }
+    result
+}
+
+/// Why a capped read failed.
+#[derive(Debug, thiserror::Error)]
+pub enum ReadError {
+    #[error("failed to read {path}")]
+    Io {
+        path: PathBuf,
+        source: std::io::Error,
+    },
+    #[error("{path} is too large to read ({len} bytes; limit {max} bytes)")]
+    TooLarge { path: PathBuf, len: u64, max: u64 },
+    #[error("{path} is not valid UTF-8")]
+    InvalidUtf8 { path: PathBuf },
+}
+
+impl ReadError {
+    /// True when the file does not exist (callers often treat this as an
+    /// empty/default value rather than an error).
+    pub fn is_not_found(&self) -> bool {
+        matches!(self, Self::Io { source, .. } if source.kind() == std::io::ErrorKind::NotFound)
+    }
+}
+
+impl From<ReadError> for HttpcError {
+    fn from(error: ReadError) -> Self {
+        match error {
+            ReadError::Io { path, source } => HttpcError::Io { path, source },
+            ReadError::TooLarge { path, len, max } => HttpcError::TooLarge { path, len, max },
+            ReadError::InvalidUtf8 { path } => HttpcError::Io {
+                path,
+                source: std::io::Error::new(
+                    std::io::ErrorKind::InvalidData,
+                    "file is not valid UTF-8",
+                ),
+            },
+        }
+    }
+}
+
+/// Read at most `max` bytes. The metadata length is checked before
+/// allocating, and the read itself is capped too (a file may grow after
+/// the metadata check).
+pub fn read_bytes_capped(path: &Path, max: u64) -> Result<Vec<u8>, ReadError> {
+    let file = std::fs::File::open(path).map_err(|source| ReadError::Io {
+        path: path.to_path_buf(),
+        source,
+    })?;
+    let len = file
+        .metadata()
+        .map_err(|source| ReadError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?
+        .len();
+    if len > max {
+        return Err(ReadError::TooLarge {
+            path: path.to_path_buf(),
+            len,
+            max,
+        });
+    }
+
+    let mut bytes = Vec::with_capacity(len.min(64 * 1024) as usize);
+    file.take(max.saturating_add(1))
+        .read_to_end(&mut bytes)
+        .map_err(|source| ReadError::Io {
+            path: path.to_path_buf(),
+            source,
+        })?;
+    if bytes.len() as u64 > max {
+        return Err(ReadError::TooLarge {
+            path: path.to_path_buf(),
+            len: bytes.len() as u64,
+            max,
+        });
+    }
+    Ok(bytes)
+}
+
+/// UTF-8 variant of [`read_bytes_capped`].
+pub fn read_to_string_capped(path: &Path, max: u64) -> Result<String, ReadError> {
+    let bytes = read_bytes_capped(path, max)?;
+    String::from_utf8(bytes).map_err(|_| ReadError::InvalidUtf8 {
+        path: path.to_path_buf(),
+    })
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use std::time::{SystemTime, UNIX_EPOCH};
+
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new() -> Self {
+            let dir = std::env::temp_dir().join(format!(
+                "httpc-fs-io-test-{}-{}",
+                std::process::id(),
+                SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap()
+                    .as_nanos()
+            ));
+            fs::create_dir_all(&dir).unwrap();
+            Self(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    fn temp_files(dir: &Path) -> Vec<String> {
+        fs::read_dir(dir)
+            .unwrap()
+            .flatten()
+            .map(|entry| entry.file_name().to_string_lossy().into_owned())
+            .filter(|name| name.contains(".tmp-"))
+            .collect()
+    }
+
+    #[test]
+    fn write_atomic_replaces_existing_and_leaves_no_temp_file() {
+        let dir = TempDir::new();
+        let path = dir.0.join("a.txt");
+        fs::write(&path, b"old").unwrap();
+
+        write_atomic(&path, b"new").unwrap();
+
+        assert_eq!(fs::read(&path).unwrap(), b"new");
+        assert!(temp_files(&dir.0).is_empty(), "{:?}", temp_files(&dir.0));
+    }
+
+    #[test]
+    fn write_atomic_creates_a_missing_file() {
+        let dir = TempDir::new();
+        let path = dir.0.join("new.txt");
+
+        write_atomic(&path, "中文".as_bytes()).unwrap();
+
+        assert_eq!(fs::read_to_string(&path).unwrap(), "中文");
+    }
+
+    #[test]
+    fn write_atomic_reports_a_missing_parent_without_leaving_a_temp_file() {
+        let dir = TempDir::new();
+        let path = dir.0.join("missing").join("a.txt");
+
+        assert!(write_atomic(&path, b"x").is_err());
+        assert!(temp_files(&dir.0).is_empty());
+    }
+
+    #[test]
+    fn capped_read_rejects_oversized_files() {
+        let dir = TempDir::new();
+        let path = dir.0.join("large.txt");
+        fs::write(&path, b"0123456789").unwrap();
+
+        match read_bytes_capped(&path, 5) {
+            Err(ReadError::TooLarge { len, max, .. }) => {
+                assert_eq!(len, 10);
+                assert_eq!(max, 5);
+            }
+            other => panic!("expected TooLarge, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn capped_read_reports_invalid_utf8() {
+        let dir = TempDir::new();
+        let path = dir.0.join("bad.txt");
+        fs::write(&path, [0xff, 0xfe]).unwrap();
+
+        assert!(matches!(
+            read_to_string_capped(&path, 10),
+            Err(ReadError::InvalidUtf8 { .. })
+        ));
+    }
+
+    #[test]
+    fn capped_read_roundtrips_text() {
+        let dir = TempDir::new();
+        let path = dir.0.join("ok.txt");
+        fs::write(&path, "hello 中文").unwrap();
+
+        assert_eq!(read_to_string_capped(&path, 100).unwrap(), "hello 中文");
+    }
+
+    #[test]
+    fn missing_file_is_identifiable_and_maps_to_io_error() {
+        let dir = TempDir::new();
+        let path = dir.0.join("missing.txt");
+
+        let error = read_to_string_capped(&path, 100).unwrap_err();
+        assert!(error.is_not_found());
+        assert!(matches!(HttpcError::from(error), HttpcError::Io { .. }));
+    }
+}
