@@ -18,10 +18,60 @@ import type {
   WorkspaceNode,
 } from "./types";
 
+/** Structured error from a Tauri command (mirrors Rust `IpcError`). */
+export class ApiError extends Error {
+  readonly code: string;
+  readonly path?: string;
+
+  constructor(code: string, message: string, path?: string) {
+    super(message);
+    this.name = "ApiError";
+    this.code = code;
+    this.path = path;
+  }
+
+  /** Keep `String(error)` identical to the old string errors (no
+   *  "ApiError: " prefix in banners). */
+  override toString(): string {
+    return this.message;
+  }
+}
+
+/** Invoke a command and normalize structured `IpcError` objects and
+ *  legacy string errors into [`ApiError`]. */
+async function call<T>(
+  command: string,
+  args?: Record<string, unknown>,
+): Promise<T> {
+  try {
+    return await invoke<T>(command, args);
+  } catch (error) {
+    if (error && typeof error === "object" && "message" in error) {
+      const value = error as {
+        code?: unknown;
+        message?: unknown;
+        path?: unknown;
+      };
+      if (typeof value.message === "string") {
+        throw new ApiError(
+          typeof value.code === "string" ? value.code : "unknown",
+          value.message,
+          typeof value.path === "string" ? value.path : undefined,
+        );
+      }
+    }
+    // Watcher/trash commands still reject with plain strings.
+    if (typeof error === "string") {
+      throw new ApiError("unknown", error);
+    }
+    throw error;
+  }
+}
+
 /** Typed wrappers around the Tauri commands. */
 export const api = {
   openFile(path: string): Promise<OpenedFile> {
-    return invoke<OpenedFile>("open_file", { path });
+    return call<OpenedFile>("open_file", { path });
   },
 
   /** Native open-file picker; the selected file is granted to the
@@ -30,7 +80,7 @@ export const api = {
     filters: { name: string; extensions: string[] }[],
     title?: string | null,
   ): Promise<string | null> {
-    return invoke<string | null>("pick_file", {
+    return call<string | null>("pick_file", {
       filters,
       title: title ?? null,
     });
@@ -38,33 +88,33 @@ export const api = {
 
   /** Native folder picker for writable settings (response output). */
   pickDirectory(title?: string | null): Promise<string | null> {
-    return invoke<string | null>("pick_directory", { title: title ?? null });
+    return call<string | null>("pick_directory", { title: title ?? null });
   },
 
   /** Native folder picker that also persists a workspace root. Returns
    *  the full root list, or null when the dialog was cancelled. */
   pickWorkspaceRoot(title?: string | null): Promise<string[] | null> {
-    return invoke<string[] | null>("pick_workspace_root", {
+    return call<string[] | null>("pick_workspace_root", {
       title: title ?? null,
     });
   },
 
   removeWorkspaceRoot(path: string): Promise<string[]> {
-    return invoke<string[]>("remove_workspace_root", { path });
+    return call<string[]>("remove_workspace_root", { path });
   },
 
   /** One-time adoption of roots kept in localStorage by older builds. */
   migrateWorkspaceRoots(roots: string[]): Promise<string[]> {
-    return invoke<string[]>("migrate_workspace_roots", { roots });
+    return call<string[]>("migrate_workspace_roots", { roots });
   },
 
   listRequests(path: string, content: string): Promise<RequestSummary[]> {
-    return invoke<RequestSummary[]>("list_requests", { path, content });
+    return call<RequestSummary[]>("list_requests", { path, content });
   },
 
   /** Requests of a `.http` file read from disk (runRequest completions). */
   requestsInFile(path: string): Promise<RequestSummary[]> {
-    return invoke<RequestSummary[]>("requests_in_file", { path });
+    return call<RequestSummary[]>("requests_in_file", { path });
   },
 
   diagnostics(
@@ -72,7 +122,7 @@ export const api = {
     content: string,
     environment: string | null,
   ): Promise<Diagnostic[]> {
-    return invoke<Diagnostic[]>("diagnostics", { path, content, environment });
+    return call<Diagnostic[]>("diagnostics", { path, content, environment });
   },
 
   completions(
@@ -82,7 +132,7 @@ export const api = {
     column: number,
     environment: string | null,
   ): Promise<CompletionItem[]> {
-    return invoke<CompletionItem[]>("completions", {
+    return call<CompletionItem[]>("completions", {
       path,
       content,
       line,
@@ -101,7 +151,7 @@ export const api = {
     vars?: string[];
     roots: string[];
   }): Promise<RunOutcome> {
-    return invoke<RunOutcome>("run", {
+    return call<RunOutcome>("run", {
       request: {
         path: options.path,
         content: options.content,
@@ -125,7 +175,7 @@ export const api = {
     environment: string | null,
     roots: string[],
   ): Promise<ResolvedRequest> {
-    return invoke<ResolvedRequest>("resolve_request", {
+    return call<ResolvedRequest>("resolve_request", {
       path,
       content,
       line,
@@ -148,7 +198,7 @@ export const api = {
      *  inside them, same as a normal run. */
     roots: string[];
   }): Promise<ScriptPreviewReport> {
-    return invoke<ScriptPreviewReport>("run_script", {
+    return call<ScriptPreviewReport>("run_script", {
       request: {
         script_path: options.scriptPath,
         http_path: options.httpPath ?? null,
@@ -167,7 +217,7 @@ export const api = {
     content: string,
     roots: string[],
   ): Promise<Record<string, string>> {
-    return invoke<Record<string, string>>("index_response_refs", {
+    return call<Record<string, string>>("index_response_refs", {
       path,
       content,
       roots,
@@ -179,7 +229,7 @@ export const api = {
     content: string,
     expectedContent: string | null,
   ): Promise<SaveOutcome> {
-    return invoke<SaveOutcome>("save_file", {
+    return call<SaveOutcome>("save_file", {
       path,
       content,
       expectedContent,
@@ -188,78 +238,78 @@ export const api = {
 
   /** Read a text file for change detection; `null` = the file is gone. */
   readFile(path: string): Promise<string | null> {
-    return invoke<string | null>("read_file", { path });
+    return call<string | null>("read_file", { path });
   },
 
   /** Create a new file; rejects when the path already exists. */
   createFile(path: string, content: string): Promise<void> {
-    return invoke<void>("create_file", { path, content });
+    return call<void>("create_file", { path, content });
   },
 
   /** Skipped directory names come from the backend settings store. */
   scanWorkspace(folders: string[]): Promise<WorkspaceNode[]> {
-    return invoke<WorkspaceNode[]>("scan_workspace", { folders });
+    return call<WorkspaceNode[]>("scan_workspace", { folders });
   },
 
   /** Every directory under the mounted folders (empty folders included),
    *  for directory-scoped settings such as response output. */
   listWorkspaceDirs(folders: string[]): Promise<WorkspaceNode[]> {
-    return invoke<WorkspaceNode[]>("list_workspace_dirs", { folders });
+    return call<WorkspaceNode[]>("list_workspace_dirs", { folders });
   },
 
   /** Rebuild the backend recursive watcher for these roots. */
   watchWorkspace(folders: string[]): Promise<WatchReport> {
-    return invoke<WatchReport>("watch_workspace", { folders });
+    return call<WatchReport>("watch_workspace", { folders });
   },
 
   /** Move paths (files or whole folders) to the system Recycle Bin. */
   deletePaths(paths: string[], roots: string[]): Promise<DeleteOutcome> {
-    return invoke<DeleteOutcome>("delete_paths", { paths, roots });
+    return call<DeleteOutcome>("delete_paths", { paths, roots });
   },
 
   /** Restore the most recent workspace deletion (session stack). */
   undoDelete(): Promise<UndoOutcome | null> {
-    return invoke<UndoOutcome | null>("undo_delete");
+    return call<UndoOutcome | null>("undo_delete");
   },
 
   /** Re-delete the most recently undone workspace deletion. */
   redoDelete(roots: string[]): Promise<RedoOutcome | null> {
-    return invoke<RedoOutcome | null>("redo_delete", { roots });
+    return call<RedoOutcome | null>("redo_delete", { roots });
   },
 
   /** Current `settings.toml` snapshot. */
   getSettings(): Promise<AppSettings> {
-    return invoke<AppSettings>("get_settings");
+    return call<AppSettings>("get_settings");
   },
 
   /** OS locale (BCP-47) for the `auto` UI language; null if unavailable. */
   systemLocale(): Promise<string | null> {
-    return invoke<string | null>("system_locale");
+    return call<string | null>("system_locale");
   },
 
   /** Proxy URL the saved settings resolve to (status bar), if any. */
   effectiveProxy(): Promise<string | null> {
-    return invoke<string | null>("effective_proxy");
+    return call<string | null>("effective_proxy");
   },
 
   /** Persist the whole settings tree. */
   saveSettings(settings: AppSettings): Promise<void> {
-    return invoke<void>("save_settings", { settings });
+    return call<void>("save_settings", { settings });
   },
 
   /** Wipe the interceptor script cache (online modules + stripped TS). */
   clearScriptCache(): Promise<void> {
-    return invoke<void>("clear_script_cache");
+    return call<void>("clear_script_cache");
   },
 
   /** Raw `<config>/history.json` contents, or `"[]"` when missing. */
   loadHistory(): Promise<string> {
-    return invoke<string>("load_history");
+    return call<string>("load_history");
   },
 
   /** Overwrite `<config>/history.json` (frontend owns the schema). */
   saveHistory(contents: string): Promise<void> {
-    return invoke<void>("save_history", { contents });
+    return call<void>("save_history", { contents });
   },
 
   /**
@@ -267,7 +317,7 @@ export const api = {
    * the backend also persists the URL for the next echo.
    */
   testConnection(testUrl: string, draft: AppSettings): Promise<ProbeResult> {
-    return invoke<ProbeResult>("test_connection", { testUrl, draft });
+    return call<ProbeResult>("test_connection", { testUrl, draft });
   },
 
   /** Definition of `{{name}}` for the buffer at `path` (Ctrl+click jump). */
@@ -277,7 +327,7 @@ export const api = {
     name: string,
     environment: string | null,
   ): Promise<VariableDefinition | null> {
-    return invoke<VariableDefinition | null>("jump_variable", {
+    return call<VariableDefinition | null>("jump_variable", {
       path,
       content,
       name,
@@ -295,7 +345,7 @@ export const api = {
     roots: string[],
     responseRef = false,
   ): Promise<string | null> {
-    return invoke<string | null>("jump_file_reference", {
+    return call<string | null>("jump_file_reference", {
       path,
       reference,
       environment,

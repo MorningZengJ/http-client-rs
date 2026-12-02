@@ -41,6 +41,9 @@ function mapKind(kind: CompletionKind): monaco.languages.CompletionItemKind {
 }
 
 let completionRegistered = false;
+/** Monotonic request id: a response older than the latest request is
+ *  dropped so fast typing cannot paint stale suggestions. */
+let completionRequest = 0;
 
 /**
  * Completion provider that delegates to the Rust `completions` command,
@@ -53,6 +56,7 @@ export function registerCompletionProvider(): void {
   monaco.languages.registerCompletionItemProvider(LANGUAGE_ID, {
     triggerCharacters: ["{", " ", ":", "=", "(", "."],
     async provideCompletionItems(model, position) {
+      const request = ++completionRequest;
       const tab = activeTab(useStore.getState());
       // .http completions only apply to request buffers; JSON tabs use
       // Monaco's built-in JSON language service.
@@ -70,6 +74,9 @@ export function registerCompletionProvider(): void {
       } catch {
         return { suggestions: [] };
       }
+      // A newer keystroke already asked for completions; its result is
+      // the one Monaco should show.
+      if (request !== completionRequest) return { suggestions: [] };
 
       // Replace the partially typed token, but never the opening `{{`.
       const lineContent = model.getLineContent(position.lineNumber);
