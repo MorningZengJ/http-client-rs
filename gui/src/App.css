@@ -3007,7 +3007,10 @@ span.out-rule-chevron:hover {
   flex-direction: column;
 }
 
+/* position: relative hosts the Alt+Enter intention menu's caret anchor
+   (an absolutely positioned zero-size div placed at the caret). */
 .ws-tab-content .monaco-root {
+  position: relative;
   flex: 1 1 0;
   min-height: 0;
 }

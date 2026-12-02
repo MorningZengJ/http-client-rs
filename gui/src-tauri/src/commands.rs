@@ -21,6 +21,17 @@ fn to_string<E: std::error::Error + 'static>(error: E) -> String {
     httpc_core::display_chain(&error)
 }
 
+/// [`to_string`] for an environment-resolution failure shown in the
+/// GUI. Only `AmbiguousEnvironment` is reworded: its `Display` names
+/// the CLI's `--env` flag, which does not exist in the desktop app —
+/// there the environment is picked from the "Run with" selector.
+fn context_warning(error: httpc_core::HttpcError) -> String {
+    if let httpc_core::HttpcError::AmbiguousEnvironment(names) = &error {
+        return format!("multiple environments available ({names}); select one in Run with");
+    }
+    to_string(error)
+}
+
 /// `<app_cache_dir>/httpc-script-cache` — disk cache for interceptor
 /// online modules and stripped TS output (shared by `run` and
 /// `clear_script_cache` so both always target the same directory).
@@ -279,6 +290,89 @@ pub async fn run(
         pending_logs,
         pending_traces,
     })
+}
+
+/// Payload returned by [`resolve_request`]: the request whose request
+/// line is exactly `line`, resolved the way a real run would resolve it
+/// (environment file vars + session values + directory header rules), or
+/// kept raw with `{{placeholders}}` verbatim when substitution could not
+/// complete.
+#[derive(Debug, serde::Serialize)]
+pub struct ResolvedRequest {
+    /// `None` is defensive — the frontend only opens the intention menu
+    /// when the cursor sits on a known request line.
+    pub request: Option<parser::HttpRequest>,
+    /// `false` when variable substitution failed: `request` is the raw
+    /// parsed request. An undefined variable mid-edit is expected, not
+    /// an error — IDEA copies the placeholders verbatim.
+    pub resolved: bool,
+    /// Non-fatal degradation (unreadable/ambiguous environment, header
+    /// rule failure): the copy still proceeds; the frontend surfaces a
+    /// warning after it succeeds.
+    pub warning: Option<String>,
+}
+
+/// Resolve the request whose request line is exactly `line` (1-based)
+/// for the Alt+Enter intention menu's "convert to cURL" action.
+///
+/// The editor buffer is parsed in-memory (unsaved edits visible);
+/// environment files, session values and directory header rules load
+/// from disk — the same sources `diagnostics` reads. Resolution order
+/// mirrors the run path in `httpc_core::chain`: substitute variables,
+/// then apply header rules against the resolved method/URL. Interceptor
+/// hooks are skipped — no network call happens here.
+#[tauri::command]
+pub async fn resolve_request(
+    path: String,
+    content: String,
+    line: usize,
+    environment: Option<String>,
+) -> Result<ResolvedRequest, String> {
+    tokio::task::spawn_blocking(move || {
+        let file_path = PathBuf::from(&path);
+        // The one failure with nothing to copy: the buffer does not
+        // parse (the menu may have been built from the last good
+        // request list before the edit that broke it).
+        let file = parser::parse_str(&content, &file_path).map_err(to_string)?;
+        let raw = file
+            .requests
+            .iter()
+            .find(|request| request.line == line)
+            .ok_or_else(|| format!("no request on line {line}"))?
+            .clone();
+
+        // A broken environment file must not block the copy: degrade to
+        // no variables (placeholders survive) plus a warning.
+        let (vars, mut warning) =
+            match httpc_core::context_vars(&file_path, environment.as_deref()) {
+                Ok((_, vars)) => (vars, None),
+                Err(error) => (httpc_core::vars::VarMap::new(), Some(context_warning(error))),
+            };
+
+        // Same order as the run path: substitution first, then header
+        // rules matched against the final method/URL.
+        let (mut request, resolved) =
+            match httpc_core::vars::substitute_request(&raw, &vars) {
+                Ok(substituted) => (substituted, true),
+                // Undefined variable / invalid dynamic value: keep the
+                // raw request with its placeholders, silently.
+                Err(_) => (raw, false),
+            };
+        match httpc_core::header_rules::load(&file_path) {
+            Ok(rules) => match rules.apply(request.clone(), &vars) {
+                Ok(applied) => request = applied,
+                Err(error) => warning = warning.or(Some(to_string(error))),
+            },
+            Err(error) => warning = warning.or(Some(to_string(error))),
+        }
+        Ok(ResolvedRequest {
+            request: Some(request),
+            resolved,
+            warning,
+        })
+    })
+    .await
+    .map_err(|e| e.to_string())?
 }
 
 /// Payload for [`run_script`].
@@ -824,6 +918,391 @@ mod tests {
                 .expect("missing is not an error"),
             None
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_substitutes_environment_variables() {
+        let root = temp_workspace("resolve-env");
+        fs::write(
+            root.join(env::SHARED_ENV_FILE),
+            r#"{"dev": {"host": "example.com", "token": "t1"}}"#,
+        )
+        .unwrap();
+        let content =
+            "### a\nGET https://{{host}}/api\nX-Token: {{token}}\n\n{\"k\":\"{{token}}\"}\n";
+        let http = root.join("req.http");
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            2, // request line (`### a` is line 1)
+            Some("dev".to_string()),
+        )
+        .await
+        .expect("resolve succeeds");
+        let request = outcome.request.expect("request present");
+        assert!(outcome.resolved);
+        assert_eq!(request.url, "https://example.com/api");
+        assert_eq!(
+            request.headers,
+            vec![("X-Token".to_string(), "t1".to_string())]
+        );
+        assert_eq!(request.body.as_deref(), Some("{\"k\":\"t1\"}"));
+        assert!(outcome.warning.is_none());
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_keeps_placeholders_for_undefined_variables() {
+        let root = temp_workspace("resolve-undefined");
+        let http = root.join("req.http");
+        let content = "GET https://{{host}}/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            None,
+        )
+        .await
+        .expect("resolve succeeds");
+        let request = outcome.request.expect("request present");
+        assert!(!outcome.resolved, "substitution failed → raw request");
+        assert_eq!(request.url, "https://{{host}}/api");
+        assert!(
+            outcome.warning.is_none(),
+            "an undefined variable mid-edit is expected, not a warning"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_applies_directory_header_rules() {
+        let root = temp_workspace("resolve-rules");
+        fs::write(
+            root.join(".headers.json"),
+            r#"{"headers": {"X-From-Rules": "fill"}, "rules": [{"url": "api", "override": true, "headers": {"X-Override": "yes"}}]}"#,
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "### a\nGET http://localhost/api\nX-Override: mine\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            2,
+            None,
+        )
+        .await
+        .expect("resolve succeeds");
+        let request = outcome.request.expect("request present");
+        assert!(outcome.resolved);
+        // Top-level headers fill gaps the request leaves open.
+        assert!(request
+            .headers
+            .iter()
+            .any(|(name, value)| name == "X-From-Rules" && value == "fill"));
+        // `override: true` replaces the request's own same-named header.
+        let overridden: Vec<&str> = request
+            .headers
+            .iter()
+            .filter(|(name, _)| name == "X-Override")
+            .map(|(_, value)| value.as_str())
+            .collect();
+        assert_eq!(overridden, vec!["yes"]);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_matches_only_the_request_line() {
+        let root = temp_workspace("resolve-line");
+        let http = root.join("req.http");
+        // 1 `### a` · 2 request · 3 blank · 4 body · 5 blank ·
+        // 6 `### b` · 7 request
+        let content = "### a\nGET http://one/\n\nbody line\n\n### b\nGET http://two/\n";
+        fs::write(&http, content).unwrap();
+        let path = http.to_string_lossy().into_owned();
+
+        let second = resolve_request(path.clone(), content.to_string(), 7, None)
+            .await
+            .expect("request 2's line resolves to request 2");
+        assert_eq!(second.request.expect("present").url, "http://two/");
+
+        let body_err = resolve_request(path.clone(), content.to_string(), 4, None)
+            .await
+            .expect_err("a body line is not a request line — no walk-back");
+        assert!(body_err.contains("no request on line 4"), "{body_err}");
+
+        let separator_err = resolve_request(path, content.to_string(), 6, None)
+            .await
+            .expect_err("a separator line is not a request line");
+        assert!(separator_err.contains("no request on line 6"), "{separator_err}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_reports_unparsable_buffer() {
+        let root = temp_workspace("resolve-parse");
+        let http = root.join("req.http");
+        fs::write(&http, "GET http://ok/\n").unwrap();
+        let path = http.to_string_lossy().into_owned();
+
+        // A buffer without any request has nothing to resolve.
+        let empty =
+            resolve_request(path.clone(), "# just a comment\n".to_string(), 1, None)
+                .await
+                .expect_err("no request → nothing to copy");
+        assert!(!empty.is_empty(), "{empty}");
+
+        // Mid-edit: a header line still missing its colon fails the parse
+        // even though the request line itself is intact. The frontend keeps
+        // the last good request list, so the menu can still be open here.
+        let broken =
+            resolve_request(path, "GET http://ok/\nX-Token\n".to_string(), 1, None)
+                .await
+                .expect_err("malformed header → nothing to copy");
+        assert!(
+            broken.contains("X-Token"),
+            "names the offending line: {broken}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_degrades_when_environment_is_ambiguous() {
+        let root = temp_workspace("resolve-ambiguous");
+        fs::write(
+            root.join(env::SHARED_ENV_FILE),
+            r#"{"dev": {"host": "dev.example.com"}, "prod": {"host": "prod.example.com"}}"#,
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "GET https://{{host}}/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            None,
+        )
+        .await
+        .expect("the copy still proceeds");
+        assert!(!outcome.resolved, "no environment → placeholders kept");
+        assert!(outcome.request.expect("present").url.contains("{{host}}"));
+        let warning = outcome.warning.expect("ambiguity is surfaced as a warning");
+        assert!(
+            warning.contains("dev") && warning.contains("prod"),
+            "names the environments: {warning}"
+        );
+        // The core error's Display names the CLI flag `--env`; the GUI
+        // has no such flag, so the warning must point at the selector.
+        assert!(
+            !warning.contains("--env"),
+            "GUI warning must not mention the CLI flag: {warning}"
+        );
+        assert!(
+            warning.contains("Run with"),
+            "points at the environment selector: {warning}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_warns_on_malformed_header_rules() {
+        let root = temp_workspace("resolve-bad-rules");
+        fs::write(root.join(".headers.json"), "{not json").unwrap();
+        let http = root.join("req.http");
+        let content = "GET http://localhost/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            None,
+        )
+        .await
+        .expect("the copy still proceeds");
+        let request = outcome.request.expect("request present");
+        assert_eq!(request.url, "http://localhost/api");
+        assert!(outcome.resolved);
+        let warning = outcome.warning.expect("rule load failure is surfaced");
+        assert!(
+            warning.contains("invalid headers file") && warning.contains(".headers.json"),
+            "names the offending file: {warning}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_warns_when_a_rule_header_cannot_be_substituted() {
+        let root = temp_workspace("resolve-rule-vars");
+        fs::write(
+            root.join(".headers.json"),
+            r#"{"headers": {"X-Rule": "{{missing}}"}}"#,
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "GET http://localhost/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            None,
+        )
+        .await
+        .expect("the copy still proceeds");
+        let request = outcome.request.expect("request present");
+        // The rule failed to apply, so the request keeps its own headers.
+        assert!(request.headers.is_empty());
+        assert!(outcome.resolved);
+        let warning = outcome.warning.expect("rule apply failure is surfaced");
+        assert!(
+            warning.contains("undefined variable") && warning.contains("missing"),
+            "names the undefined variable: {warning}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_warns_on_unknown_environment() {
+        let root = temp_workspace("resolve-unknown-env");
+        fs::write(
+            root.join(env::SHARED_ENV_FILE),
+            r#"{"dev": {"host": "example.com"}}"#,
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "GET https://{{host}}/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            Some("nope".to_string()),
+        )
+        .await
+        .expect("the copy still proceeds");
+        let request = outcome.request.expect("request present");
+        assert!(!outcome.resolved, "no variables → placeholders kept");
+        assert!(request.url.contains("{{host}}"));
+        let warning = outcome.warning.expect("unknown environment is surfaced");
+        assert!(
+            warning.contains("environment not found") && warning.contains("nope"),
+            "names the missing environment: {warning}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_warns_on_corrupt_environment_file() {
+        let root = temp_workspace("resolve-corrupt-env");
+        fs::write(root.join(env::SHARED_ENV_FILE), "{broken").unwrap();
+        let http = root.join("req.http");
+        let content = "GET https://{{host}}/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            None,
+        )
+        .await
+        .expect("the copy still proceeds");
+        let request = outcome.request.expect("request present");
+        assert!(!outcome.resolved, "no variables → placeholders kept");
+        assert!(request.url.contains("{{host}}"));
+        let warning = outcome.warning.expect("env parse failure is surfaced");
+        assert!(
+            warning.contains("invalid environment file"),
+            "names the failure: {warning}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_keeps_the_environment_warning_when_rules_also_fail() {
+        let root = temp_workspace("resolve-warning-order");
+        fs::write(
+            root.join(env::SHARED_ENV_FILE),
+            r#"{"dev": {"host": "dev.example.com"}, "prod": {"host": "prod.example.com"}}"#,
+        )
+        .unwrap();
+        fs::write(root.join(".headers.json"), "{not json").unwrap();
+        let http = root.join("req.http");
+        let content = "GET https://{{host}}/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            None,
+        )
+        .await
+        .expect("the copy still proceeds");
+        let warning = outcome.warning.expect("the env failure is surfaced first");
+        assert!(
+            warning.contains("Run with"),
+            "the environment warning wins: {warning}"
+        );
+        assert!(
+            !warning.contains("invalid headers file"),
+            "the later rule warning must not replace it: {warning}"
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn resolve_request_prefers_session_values_over_environment() {
+        let root = temp_workspace("resolve-session");
+        fs::write(
+            root.join(env::SHARED_ENV_FILE),
+            r#"{"dev": {"host": "env.example.com"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(httpc_core::session::SESSION_FILE),
+            r#"{"dev": {"host": "session.example.com"}}"#,
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "GET https://{{host}}/api\n";
+        fs::write(&http, content).unwrap();
+
+        let outcome = resolve_request(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            1,
+            Some("dev".to_string()),
+        )
+        .await
+        .expect("resolve succeeds");
+        let request = outcome.request.expect("request present");
+        assert!(outcome.resolved);
+        assert!(outcome.warning.is_none());
+        assert_eq!(request.url, "https://session.example.com/api");
 
         let _ = fs::remove_dir_all(&root);
     }

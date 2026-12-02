@@ -148,6 +148,14 @@ export const COMMANDS = [
     defaultBindings: ["alt+/"],
   },
   {
+    id: "request_intention",
+    scope: "editor",
+    group: "editor",
+    labelKey: "settings.shortcuts.commands.request_intention.label",
+    descKey: "settings.shortcuts.commands.request_intention.desc",
+    defaultBindings: ["alt+enter"],
+  },
+  {
     id: "editor_find",
     scope: "editor",
     group: "editing",

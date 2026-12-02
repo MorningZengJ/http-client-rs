@@ -315,6 +315,14 @@ const en = {
     jump: "Jump to file location",
     copyCurl: "Copy cURL",
     copyUrl: "Copy URL",
+    run: "Run request",
+    runWithEnv: "Run with '{{env}}' environment",
+    switchEnvironment: "Switch environment",
+    noEnv: "<no environment>",
+    copyCurlFull: "Convert to cURL and copy to clipboard",
+    copyCurlWarning: "Copied cURL with warnings",
+    copyCurlFailed: "Could not resolve request",
+    copyCurlNoRequest: "No request on this line",
   },
   requestPanel: {
     viewsAria: "Request views",
@@ -892,6 +900,10 @@ const en = {
         trigger_suggest: {
           label: "Trigger code completion",
           desc: "Open the completion popup",
+        },
+        request_intention: {
+          label: "Show request intention menu",
+          desc: "Open the menu for the request on the cursor line (run, switch environment, copy as cURL)",
         },
         editor_find: {
           label: "Find",

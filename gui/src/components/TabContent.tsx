@@ -11,6 +11,7 @@ import { useStore } from "../store";
 import { api } from "../api";
 import { EditorToolbar } from "./EditorToolbar";
 import { ErrorBoundary } from "./ErrorBoundary";
+import { RequestIntentionMenu, type IntentionAnchor } from "./RequestIntentionMenu";
 import { SettingsView } from "./settings/SettingsView";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
 import { registerRunRequestCompletions } from "../editor/interceptorHints";
@@ -32,6 +33,7 @@ import {
   tokenAt,
   tokensInLine,
 } from "../editor/jump";
+import { requestAtLine } from "../editor/requestAtLine";
 import { monacoActionFor } from "../keymap/commands";
 import { matchCommand, resolveKeymap } from "../keymap/keymap";
 import { installMonacoShadowRules } from "../keymap/monaco";
@@ -125,6 +127,10 @@ function EditorTabContent({ path }: { path: string }) {
   const decorationsRef = useRef<Map<string, string[]>>(new Map());
   // Same story for the Ctrl+click link decorations.
   const linkDecorationsRef = useRef<Map<string, string[]>>(new Map());
+  // Open intention popup (Alt+Enter): the request under the caret plus
+  // its pixel position inside .monaco-root; null = closed.
+  const [intentMenu, setIntentMenu] = useState<IntentionAnchor | null>(null);
+  const monacoRootRef = useRef<HTMLDivElement | null>(null);
 
   /** Fresh read of this tab's store record. Handlers registered once on
    *  mount must not close over the render-time record — content and
@@ -279,6 +285,34 @@ function EditorTabContent({ path }: { path: string }) {
     }
     useStore.getState().selectRequest(position);
     void useStore.getState().runSelected();
+  };
+
+  // Alt+Enter on a request line opens the intention menu (run / switch
+  // environment / copy as cURL). STRICT line match: the cursor must be
+  // on the request's own line — no walk-back, so editing a header or
+  // body line never pops a menu about the request above it. The caret's
+  // visible position is relative to the editor container (Monaco adds
+  // no page offsets), so it is translated into .monaco-root space where
+  // the popup's anchor is absolutely positioned.
+  const openIntentMenu = () => {
+    const editor = editorRef.current;
+    const current = tabOfPath();
+    if (!editor || !current || current.kind !== "http") return;
+    const position = editor.getPosition();
+    if (!position) return;
+    const request = requestAtLine(current.requests, position.lineNumber);
+    if (!request) return;
+    const visible = editor.getScrolledVisiblePosition(position);
+    const rootRect = monacoRootRef.current?.getBoundingClientRect();
+    if (!visible || !rootRect) return;
+    const containerRect =
+      editor.getContainerDomNode().getBoundingClientRect();
+    setIntentMenu({
+      requestIndex: request.index,
+      line: request.line,
+      top: visible.top + containerRect.top - rootRect.top,
+      left: visible.left + containerRect.left - rootRect.left,
+    });
   };
 
   /**
@@ -507,6 +541,13 @@ function EditorTabContent({ path }: { path: string }) {
     runAtCursorRef.current = runAtCursor;
   });
 
+  // Same one-registration pattern: the keydown handler reads the latest
+  // trigger through this ref.
+  const openIntentMenuRef = useRef(openIntentMenu);
+  useEffect(() => {
+    openIntentMenuRef.current = openIntentMenu;
+  });
+
   const onMount: OnMount = (editor) => {
     editorRef.current = editor;
     registerHttpLanguage();
@@ -586,6 +627,9 @@ function EditorTabContent({ path }: { path: string }) {
         case "trigger_suggest":
           editor.trigger("httpc", "editor.action.triggerSuggest", {});
           break;
+        case "request_intention":
+          openIntentMenuRef.current();
+          break;
         default: {
           const actionId = monacoActionFor(command);
           if (!actionId) break;
@@ -618,6 +662,12 @@ function EditorTabContent({ path }: { path: string }) {
     };
     editor.onDidChangeCursorPosition(captureView);
     editor.onDidScrollChange(captureView);
+
+    // The intention popup anchors to the caret: a cursor move, a scroll
+    // or a model swap (tab switch) all invalidate the anchor and close it.
+    editor.onDidChangeCursorPosition(() => setIntentMenu(null));
+    editor.onDidScrollChange(() => setIntentMenu(null));
+    editor.onDidChangeModel(() => setIntentMenu(null));
 
     editor.focus();
     applyDecorations();
@@ -701,6 +751,43 @@ function EditorTabContent({ path }: { path: string }) {
     const editor = editorRef.current;
     if (editor) applyDiagnostics(editor, diagnostics);
   }, [diagnostics]);
+
+  // The buffer changed under an open popup: the request list (and the
+  // line numbers) may shift, so the anchor is stale.
+  useEffect(() => {
+    setIntentMenu(null);
+  }, [storeTab?.content, storeTab?.path]);
+
+  // While the popup is open it owns focus (Mantine's trapFocus), so the
+  // editor dispatcher never sees further keystrokes. Escape closes and
+  // restores editor focus; Alt+Enter recomputes the anchor in place
+  // (the caret cannot have moved while focus is in the menu). Both are
+  // handled at capture so they also run before Mantine's own handlers —
+  // notably its keydown clickOutside rule, which would otherwise close
+  // the popup before the re-trigger can land.
+  useEffect(() => {
+    if (!intentMenu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        setIntentMenu(null);
+        editorRef.current?.focus();
+      } else if (
+        event.key === "Enter" &&
+        event.altKey &&
+        !event.ctrlKey &&
+        !event.metaKey &&
+        !event.shiftKey
+      ) {
+        event.preventDefault();
+        event.stopPropagation();
+        openIntentMenuRef.current();
+      }
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [intentMenu]);
 
   useEffect(() => {
     applyDecorations();
@@ -810,7 +897,7 @@ function EditorTabContent({ path }: { path: string }) {
   return (
     <>
       <EditorToolbar tab={storeTab} />
-      <div className="monaco-root">
+      <div className="monaco-root" ref={monacoRootRef}>
         <Editor
           // JSON tabs (env / session files) get Monaco's official JSON
           // language service: syntax validation + completions for free.
@@ -851,6 +938,13 @@ function EditorTabContent({ path }: { path: string }) {
           }}
           loading={<div className="editor-empty">{t("editor.loading")}</div>}
         />
+        {storeTab.kind === "http" && (
+          <RequestIntentionMenu
+            anchor={intentMenu}
+            tab={storeTab}
+            onClose={() => setIntentMenu(null)}
+          />
+        )}
       </div>
     </>
   );

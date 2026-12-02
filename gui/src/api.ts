@@ -8,6 +8,7 @@ import type {
   ProbeResult,
   RedoOutcome,
   RequestSummary,
+  ResolvedRequest,
   RunOutcome,
   SaveOutcome,
   ScriptPreviewReport,
@@ -77,6 +78,23 @@ export const api = {
         vars: options.vars ?? [],
         roots: options.roots,
       },
+    });
+  },
+
+  /** Resolve the request whose request line is exactly `line` (1-based)
+   *  the way a run would (env vars + session + directory header rules),
+   *  for the Alt+Enter intention menu's cURL copy. */
+  resolveRequest(
+    path: string,
+    content: string,
+    line: number,
+    environment: string | null,
+  ): Promise<ResolvedRequest> {
+    return invoke<ResolvedRequest>("resolve_request", {
+      path,
+      content,
+      line,
+      environment,
     });
   },
 

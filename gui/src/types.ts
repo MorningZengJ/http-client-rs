@@ -101,6 +101,15 @@ export interface HttpRequest {
   extract: ExtractRule[];
 }
 
+/** Payload of `resolve_request` (mirrors Rust `ResolvedRequest`). */
+export interface ResolvedRequest {
+  request: HttpRequest | null;
+  /** false = substitution failed; `request` keeps `{{placeholders}}`. */
+  resolved: boolean;
+  /** Env file / header-rules load failure — the copy proceeded anyway. */
+  warning: string | null;
+}
+
 /** One `console.*` line emitted by an interceptor script. */
 export interface ScriptLog {
   level: string;

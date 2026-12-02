@@ -303,6 +303,14 @@ const zhCN = {
     jump: "跳转到文件位置",
     copyCurl: "复制 cURL",
     copyUrl: "复制 URL",
+    run: "运行请求",
+    runWithEnv: "使用“{{env}}”环境运行",
+    switchEnvironment: "切换环境",
+    noEnv: "<无环境>",
+    copyCurlFull: "转换为 cURL 并复制到剪贴板",
+    copyCurlWarning: "已复制 cURL（部分降级）",
+    copyCurlFailed: "无法解析请求",
+    copyCurlNoRequest: "此行没有请求",
   },
   requestPanel: {
     viewsAria: "请求视图",
@@ -862,6 +870,10 @@ const zhCN = {
         trigger_suggest: {
           label: "触发代码提示",
           desc: "打开补全弹窗",
+        },
+        request_intention: {
+          label: "显示请求意图菜单",
+          desc: "打开光标所在请求行的操作菜单（运行、切换环境、复制 cURL）",
         },
         editor_find: {
           label: "查找",

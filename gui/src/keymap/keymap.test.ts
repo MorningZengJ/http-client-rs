@@ -249,6 +249,31 @@ describe("matchCommand", () => {
     ).toBeNull();
   });
 
+  it("binds Alt+Enter to the request intention menu", () => {
+    expect(
+      matchCommand(keyEvent({ key: "Enter", altKey: true }), "editor", keymap),
+    ).toBe("request_intention");
+    // Plain Enter must keep typing newlines, and the sibling Enter
+    // chords must stay with their own commands.
+    expect(
+      matchCommand(keyEvent({ key: "Enter" }), "editor", keymap),
+    ).toBeNull();
+    expect(
+      matchCommand(
+        keyEvent({ key: "Enter", altKey: true, ctrlKey: true }),
+        "editor",
+        keymap,
+      ),
+    ).toBe("run_all");
+  });
+
+  it("reports a request_intention binding that collides with run_request", () => {
+    const rebound = { ...keymap, request_intention: ["ctrl+enter"] };
+    const conflicts = keymapConflicts(rebound);
+    expect(conflicts).toHaveLength(1);
+    expect(conflicts[0].commandIds).toEqual(["run_request", "request_intention"]);
+  });
+
   it("does not match a command from another scope", () => {
     expect(
       matchCommand(keyEvent({ key: "s", ctrlKey: true }), "editor", keymap),
