@@ -14,7 +14,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 
-use crate::path_util::{path_key, path_within};
+use httpc_core::paths::{path_key, path_within};
 
 const STACK_CAP: usize = 50;
 const RESTORE_SUPPORTED: bool = cfg!(any(

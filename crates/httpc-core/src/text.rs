@@ -56,6 +56,36 @@ pub(crate) fn json_scalar_to_string(value: &Value) -> String {
     }
 }
 
+/// UTF-16 code-unit length of `text` — the unit Monaco/VS Code use for
+/// 0-based columns (`😀` counts as two).
+pub(crate) fn utf16_len(text: &str) -> usize {
+    text.encode_utf16().count()
+}
+
+/// UTF-16 code units before byte `offset`; offsets inside a char are
+/// clamped down to its start so callers never panic on a bad boundary.
+pub(crate) fn utf16_column(text: &str, offset: usize) -> usize {
+    let end = offset.min(text.len());
+    let end = (0..=end)
+        .rev()
+        .find(|&index| text.is_char_boundary(index))
+        .unwrap_or(0);
+    utf16_len(&text[..end])
+}
+
+/// Byte offset of the char boundary at/after `utf16_col` units. A column
+/// that lands inside a surrogate pair includes the whole character.
+pub(crate) fn utf16_prefix_end(text: &str, utf16_col: usize) -> usize {
+    let mut units = 0usize;
+    for (index, ch) in text.char_indices() {
+        if units >= utf16_col {
+            return index;
+        }
+        units += ch.len_utf16();
+    }
+    text.len()
+}
+
 /// Strip a leading UTF-8 BOM (Windows editors add one); otherwise the
 /// input unchanged.
 pub(crate) fn strip_bom(content: &str) -> &str {
@@ -87,5 +117,22 @@ mod tests {
             r#"{"a":1}"#
         );
     }
-}
 
+    #[test]
+    fn utf16_helpers_count_surrogate_pairs() {
+        assert_eq!(utf16_len("abc"), 3);
+        assert_eq!(utf16_len("中文"), 2);
+        assert_eq!(utf16_len("😀"), 2);
+        assert_eq!(utf16_column("😀ab", 4), 2);
+        assert_eq!(utf16_column("中文ab", 6), 2);
+        assert_eq!(utf16_prefix_end("😀ab", 0), 0);
+        assert_eq!(
+            utf16_prefix_end("😀ab", 1),
+            4,
+            "inside the pair includes it"
+        );
+        assert_eq!(utf16_prefix_end("😀ab", 2), 4);
+        assert_eq!(utf16_prefix_end("😀ab", 3), 5);
+        assert_eq!(utf16_prefix_end("😀ab", 99), 6);
+    }
+}

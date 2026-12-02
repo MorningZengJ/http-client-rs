@@ -1,6 +1,5 @@
 mod commands;
 mod output_paths;
-mod path_util;
 mod settings;
 mod trash_ops;
 mod watcher;

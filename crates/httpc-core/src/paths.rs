@@ -1,9 +1,12 @@
-//! Path-key helpers shared by the workspace watcher and trash operations.
+//! Path normalization and comparison helpers shared by core and the GUI.
 //!
-//! These do NOT touch the filesystem: they normalize path strings for
-//! comparisons (separators, Windows verbatim prefixes, case) and answer
-//! component-boundary containment questions. The scanner and the OS
-//! remain the source of truth for what actually exists.
+//! Most helpers are pure and do not touch the filesystem: they normalize
+//! path strings for comparisons (separators, Windows verbatim prefixes,
+//! case) and answer component-boundary containment questions. The scanner
+//! and the OS remain the source of truth for what actually exists.
+//!
+//! [`absolute_for_compare`] is the exception: it canonicalizes when the
+//! path exists, so symlink- and `..`-based comparisons agree.
 
 use std::path::{Component, Path, PathBuf};
 
@@ -13,7 +16,7 @@ use std::path::{Component, Path, PathBuf};
 /// - strips the Windows verbatim prefix (`\\?\`, `\\?\UNC\`);
 /// - drops trailing separators (keeping `/` for the POSIX/Windows root);
 /// - lowercases drive-letter and UNC paths (Windows semantics).
-pub(crate) fn path_key(path: &Path) -> String {
+pub fn path_key(path: &Path) -> String {
     let mut text = path.to_string_lossy().replace('\\', "/");
     if let Some(rest) = text.strip_prefix("//?/UNC/") {
         text = format!("//{rest}");
@@ -35,7 +38,7 @@ pub(crate) fn path_key(path: &Path) -> String {
 
 /// `child` is `parent` or lives below it — component-aware, so
 /// `C:/ab` is not inside `C:/a`.
-pub(crate) fn path_within(child: &Path, parent: &Path) -> bool {
+pub fn path_within(child: &Path, parent: &Path) -> bool {
     let child = path_key(child);
     let parent = path_key(parent);
     if child == parent {
@@ -56,7 +59,7 @@ pub(crate) fn path_within(child: &Path, parent: &Path) -> bool {
 /// or drive prefix, and leading `..` in a relative path is preserved.
 /// Symlinks are intentionally not resolved (output directories may not
 /// exist yet).
-pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
+pub fn normalize_lexical(path: &Path) -> PathBuf {
     let mut out = PathBuf::new();
     let mut at_root = false;
     let mut depth = 0usize;
@@ -90,7 +93,7 @@ pub(crate) fn normalize_lexical(path: &Path) -> PathBuf {
 
 /// Path of `path` relative to `root`, preserving the original component
 /// spelling/case (used for ignored-dir name matching).
-pub(crate) fn strip_root(path: &Path, root: &Path) -> Option<PathBuf> {
+pub fn strip_root(path: &Path, root: &Path) -> Option<PathBuf> {
     let path_components: Vec<Component<'_>> = path.components().collect();
     let root_components: Vec<Component<'_>> = root.components().collect();
     if path_components.len() < root_components.len() {
@@ -136,6 +139,92 @@ pub(crate) fn strip_root(path: &Path, root: &Path) -> Option<PathBuf> {
     Some(relative)
 }
 
+/// Resolve a path for comparison: canonicalize when possible (including
+/// canonicalizing the parent when the leaf does not exist yet), otherwise
+/// make it absolute and normalize `.` / `..` lexically.
+pub(crate) fn absolute_for_compare(path: &Path) -> PathBuf {
+    if let Ok(canonical) = std::fs::canonicalize(path) {
+        return canonical;
+    }
+    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
+        && let Ok(canonical_parent) = std::fs::canonicalize(parent)
+    {
+        return canonical_parent.join(name);
+    }
+    match std::path::absolute(path) {
+        Ok(absolute) => normalize_lexical(&absolute),
+        Err(_) => {
+            let base = std::env::current_dir().unwrap_or_default();
+            normalize_lexical(&base.join(path))
+        }
+    }
+}
+
+/// Whether two paths denote the same file for comparison purposes.
+///
+/// Uses [`path_key`], so separators are normalized and case is folded
+/// only for Windows-style paths. On POSIX systems the comparison stays
+/// case-sensitive, matching the filesystem.
+pub(crate) fn paths_equal(a: &Path, b: &Path) -> bool {
+    path_key(a) == path_key(b)
+}
+
+/// Directories to inspect for one `.http` file: its own directory first,
+/// then each ancestor up to the filesystem root (nearer first).
+pub(crate) fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
+    let mut dirs: Vec<PathBuf> = Vec::new();
+    let mut current = Some(file_dir.to_path_buf());
+    while let Some(dir) = current {
+        dirs.push(dir.clone());
+        match dir.parent() {
+            Some(parent) if parent != dir => current = Some(parent.to_path_buf()),
+            _ => break,
+        }
+    }
+    dirs
+}
+
+/// Absolute `.http` location plus the directory chain used for
+/// directory-scoped discovery (environment files, private `expose-to`,
+/// header rules).
+///
+/// The directory walk is derived from the **absolute** path, never from
+/// a possibly-relative input: a relative `api/list.http` must still see
+/// environment files above the current working directory.
+pub(crate) struct DiscoveryBase {
+    /// Absolute (and canonicalized when possible) path used for
+    /// `expose-to` comparisons.
+    pub(crate) http_abs: PathBuf,
+    /// Absolute directory containing the `.http` file.
+    pub(crate) file_dir: PathBuf,
+    /// `file_dir` and every ancestor, nearest first.
+    pub(crate) dirs: Vec<PathBuf>,
+}
+
+pub(crate) fn discovery_base(http_path: &Path) -> DiscoveryBase {
+    // Lexically absolute first: this preserves the user-visible path
+    // (symlinks included) for the directory walk.
+    let lexical_abs = match std::path::absolute(http_path) {
+        Ok(absolute) => normalize_lexical(&absolute),
+        Err(_) => {
+            let base = std::env::current_dir().unwrap_or_default();
+            normalize_lexical(&base.join(http_path))
+        }
+    };
+    let http_abs = absolute_for_compare(&lexical_abs);
+    let file_dir = lexical_abs
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .unwrap_or_else(|| Path::new("."))
+        .to_path_buf();
+    let dirs = ancestor_dirs(&file_dir);
+    DiscoveryBase {
+        http_abs,
+        file_dir,
+        dirs,
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -176,6 +265,19 @@ mod tests {
             Path::new("C:\\ws")
         ));
         assert_eq!(path_key(Path::new("c:\\WS")), "c:/ws");
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn key_is_case_sensitive_on_posix() {
+        assert!(!path_within(
+            Path::new("/tmp/WS/a.http"),
+            Path::new("/tmp/ws")
+        ));
+        assert_ne!(
+            path_key(Path::new("/tmp/WS")),
+            path_key(Path::new("/tmp/ws"))
+        );
     }
 
     #[test]
@@ -243,5 +345,40 @@ mod tests {
             normalize_lexical(Path::new("C:\\..\\ws")),
             PathBuf::from("C:\\ws")
         );
+    }
+
+    #[test]
+    fn relative_input_discovers_ancestors_above_the_cwd() {
+        // The old `http_path.parent()` walk stopped at the current
+        // directory (or even at an empty path). The absolute base must
+        // reach every ancestor regardless of how the input is spelled.
+        let base = discovery_base(Path::new("api/list.http"));
+        let cwd = std::env::current_dir().unwrap();
+        assert!(base.file_dir.is_absolute(), "{:?}", base.file_dir);
+        assert_eq!(
+            base.file_dir,
+            normalize_lexical(&cwd.join("api")),
+            "file_dir is absolute"
+        );
+        assert!(
+            base.dirs.iter().any(|dir| paths_equal(dir, &cwd)),
+            "ancestor chain includes the CWD: {:?}",
+            base.dirs
+        );
+        if cwd.parent().is_some() {
+            assert!(
+                base.dirs.len() > 2,
+                "ancestor chain continues above the CWD: {:?}",
+                base.dirs
+            );
+        }
+    }
+
+    #[test]
+    fn paths_equal_folds_case_only_for_windows_style_paths() {
+        assert!(paths_equal(Path::new("C:/ws/a"), Path::new("c:\\WS\\a")));
+        if cfg!(unix) {
+            assert!(!paths_equal(Path::new("/tmp/A"), Path::new("/tmp/a")));
+        }
     }
 }

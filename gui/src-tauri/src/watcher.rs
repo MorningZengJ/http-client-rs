@@ -25,7 +25,9 @@ use notify_debouncer_full::{
 use serde::Serialize;
 use tauri::{AppHandle, Emitter, Manager};
 
-use crate::path_util::{path_key, strip_root};
+use httpc_core::paths::{path_key, strip_root};
+use httpc_core::workspace::is_ignored_dir_name;
+
 use crate::settings::SettingsStore;
 
 /// Event the frontend listens to; payload is `()` (the frontend does a
@@ -340,7 +342,7 @@ pub(crate) fn collect_file_change_paths(
 }
 
 fn is_ignored_dir(name: &str, ignored_dirs: &[String]) -> bool {
-    name.starts_with('.') || ignored_dirs.iter().any(|ignored| ignored == name)
+    is_ignored_dir_name(name, ignored_dirs)
 }
 
 #[cfg(test)]

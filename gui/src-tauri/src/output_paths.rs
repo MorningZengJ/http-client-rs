@@ -4,12 +4,12 @@
 //! absolute paths are used as-is; relative paths resolve against the
 //! workspace root that matched (directory rules) or that contains the
 //! `.http` file (default output). Matching is component-aware and
-//! case-insensitive on Windows — see [`crate::path_util`].
+//! case-insensitive on Windows — see [`httpc_core::paths`].
 
 use std::collections::HashSet;
 use std::path::{Component, Path, PathBuf};
 
-use crate::path_util::{normalize_lexical, path_key, path_within};
+use httpc_core::paths::{normalize_lexical, path_key, path_within};
 use crate::settings::{OutputRule, ResponseOutputSettings};
 
 /// Trim a config value and drop one surrounding quote pair (Windows

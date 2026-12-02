@@ -121,8 +121,8 @@ fn undefined_variable_diagnostics(content: &str, vars: &VarMap) -> Vec<Diagnosti
                 format!("invalid dynamic variable {{{{{name}}}}}: {message}")
             }
         };
-        let (start_line, start_column) = offset_to_position(&line_starts, whole.start());
-        let (end_line, end_column) = offset_to_position(&line_starts, whole.end());
+        let (start_line, start_column) = offset_to_position(&line_starts, content, whole.start());
+        let (end_line, end_column) = offset_to_position(&line_starts, content, whole.end());
         out.push(Diagnostic {
             line: start_line,
             column: start_column,
@@ -375,34 +375,33 @@ fn line_start_offsets(content: &str) -> Vec<usize> {
     starts
 }
 
-fn offset_to_position(line_starts: &[usize], offset: usize) -> (usize, usize) {
+fn offset_to_position(line_starts: &[usize], content: &str, offset: usize) -> (usize, usize) {
+    let offset = offset.min(content.len());
     let line = match line_starts.binary_search(&offset) {
         Ok(exact) => exact,
-        Err(insert) => insert - 1,
+        Err(insert) => insert.saturating_sub(1),
     };
-    (line, offset - line_starts[line])
+    let line_start = line_starts[line];
+    (
+        line,
+        crate::text::utf16_column(&content[line_start..], offset - line_start),
+    )
 }
 
-/// Column of the last character on `line` (0-based, end-exclusive), or 0.
+/// Column of the last character on `line` (0-based, end-exclusive, UTF-16
+/// code units), or 0.
 fn line_end_column(content: &str, line: usize) -> usize {
     content
         .lines()
         .nth(line)
-        .map(|text| text.chars().count())
+        .map(crate::text::utf16_len)
         .unwrap_or(0)
 }
 
-/// Cut `text` at a safe char boundary at/after byte `column`-like index.
-/// `column` here is a character index (Monaco columns are UTF-16 code
-/// units; for the BMP-heavy `.http` use case chars≈UTF-16, and we clamp
-/// rather than panic on astral chars).
+/// Cut `text` before UTF-16 column `column` (Monaco-style), clamping to a
+/// char boundary so astral characters never panic.
 fn safe_prefix(text: &str, column: usize) -> &str {
-    for (chars, (idx, _)) in text.char_indices().enumerate() {
-        if chars >= column {
-            return &text[..idx];
-        }
-    }
-    text
+    &text[..crate::text::utf16_prefix_end(text, column)]
 }
 
 #[cfg(test)]
@@ -447,6 +446,50 @@ mod tests {
         assert_eq!(marker.column, 7, "{{ starts after 'X-Api: '");
         assert_eq!(marker.end_column, 7 + "{{missing}}".len());
         assert!(marker.message.contains("{{missing}}"));
+    }
+
+    #[test]
+    fn diagnostic_columns_are_utf16_after_non_ascii() {
+        // Byte columns would report 22 (中文 is 3 bytes each); Monaco
+        // expects UTF-16 code units.
+        let content = "GET http://a/中文?x={{missing}}\n";
+        let out = diag(content, &VarMap::new());
+        assert_eq!(out.len(), 1);
+        assert_eq!(out[0].line, 0);
+        assert_eq!(out[0].column, 18);
+        assert_eq!(out[0].end_column, 18 + "{{missing}}".len());
+
+        // Astral characters occupy two UTF-16 code units (four UTF-8 bytes).
+        let content = "GET http://a/😀?x={{missing}}\n";
+        let out = diag(content, &VarMap::new());
+        assert_eq!(out[0].column, 18);
+    }
+
+    #[test]
+    fn completion_prefix_counts_utf16_units() {
+        let content = "GET http://a/\nX-T: 😀{{ho";
+        // 5 units for "X-T: ", 2 for the emoji, 2 for "{{", 2 for "ho".
+        let out = comp(content, 1, 11, &vars(&[("host", "http://h")]));
+        assert!(out.iter().any(|c| c.label == "host"), "{out:?}");
+    }
+
+    #[test]
+    fn safe_prefix_clamps_inside_surrogate_pairs() {
+        assert_eq!(safe_prefix("😀ab", 2), "😀");
+        assert_eq!(safe_prefix("😀ab", 3), "😀a");
+    }
+
+    #[test]
+    fn offset_to_position_reports_utf16_columns() {
+        let content = "😀x\n中文y";
+        let starts = line_start_offsets(content);
+        assert_eq!(offset_to_position(&starts, content, 4), (0, 2));
+        assert_eq!(
+            offset_to_position(&starts, content, content.len()),
+            (1, 3)
+        );
+        assert_eq!(line_end_column(content, 0), 3);
+        assert_eq!(line_end_column(content, 1), 3);
     }
 
     #[test]

@@ -59,6 +59,13 @@ pub fn scan_workspace(folders: &[PathBuf], ignored_dirs: &[String]) -> Vec<ScanN
     trees
 }
 
+/// Shared directory-ignore policy: hidden directories (leading `.`) and
+/// names configured in Settings → Workspace are skipped. The watcher uses
+/// the same predicate so its event filtering cannot drift from the scan.
+pub fn is_ignored_dir_name(name: &str, ignored_dirs: &[String]) -> bool {
+    name.starts_with('.') || ignored_dirs.iter().any(|ignored| ignored == name)
+}
+
 fn scan_dir(
     dir: &Path,
     depth: usize,
@@ -80,7 +87,7 @@ fn scan_dir(
             continue;
         };
         if file_type.is_dir() {
-            if name.starts_with('.') || ignored_dirs.contains(&name) {
+            if is_ignored_dir_name(&name, ignored_dirs) {
                 continue;
             }
             if let Some(sub) = scan_dir(&path, depth + 1, budget, external_budget, ignored_dirs) {
@@ -183,7 +190,7 @@ fn list_subdirs(
             continue;
         }
         let name = entry.file_name().to_string_lossy().into_owned();
-        if name.starts_with('.') || ignored_dirs.contains(&name) {
+        if is_ignored_dir_name(&name, ignored_dirs) {
             continue;
         }
         *budget -= 1;

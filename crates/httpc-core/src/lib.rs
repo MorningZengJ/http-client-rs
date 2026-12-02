@@ -32,6 +32,7 @@ pub mod header_rules;
 pub mod intercept;
 pub mod navigate;
 pub mod parser;
+pub mod paths;
 pub mod session;
 mod text;
 pub mod vars;

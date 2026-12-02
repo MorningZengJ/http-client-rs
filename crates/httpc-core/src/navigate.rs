@@ -58,7 +58,7 @@ pub fn variable_definition(
         return Some(Definition {
             file: http_path.to_path_buf(),
             line: idx,
-            column: line[..name_col].encode_utf16().count(),
+            column: crate::text::utf16_len(&line[..name_col]),
         });
     }
 
@@ -121,7 +121,7 @@ fn find_session_key(text: &str, env_block: &str, name: &str) -> Option<(usize, u
     }
     let line = text[..offset].matches('\n').count();
     let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
-    Some((line, text[line_start..offset].encode_utf16().count()))
+    Some((line, crate::text::utf16_len(&text[line_start..offset])))
 }
 
 /// Names of every jumpable `{{…}}` placeholder in `content` (for the

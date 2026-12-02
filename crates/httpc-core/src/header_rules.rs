@@ -22,9 +22,9 @@ use regex::Regex;
 use serde::Deserialize as DeserializeDerive;
 use serde::de::{self, Deserializer, MapAccess, Visitor};
 
-use crate::env::ancestor_dirs;
 use crate::error::{HttpcError, Result};
 use crate::parser::HttpRequest;
+use crate::paths::discovery_base;
 use crate::text::strip_bom;
 use crate::vars::{self, VarMap};
 
@@ -306,34 +306,56 @@ use reqwest::header::{HeaderName as HeaderNameCheck, HeaderValue as HeaderValueC
 /// (its directory plus every ancestor, nearest wins). No files → empty
 /// rules; every request passes through unchanged.
 pub fn load(http_path: &Path) -> Result<HeaderRules> {
-    // Walk from the absolute path: a relative input would otherwise be
-    // bounded by the CWD (`api/list.http` never sees ancestors above it).
-    let http_abs = std::path::absolute(http_path).unwrap_or_else(|_| http_path.to_path_buf());
-    let file_dir = http_abs
-        .parent()
-        .filter(|parent| !parent.as_os_str().is_empty())
-        .unwrap_or_else(|| Path::new("."));
-    let mut dirs = ancestor_dirs(file_dir);
+    let base = discovery_base(http_path);
+    let mut dirs = base.dirs;
     // Nearest → farthest, so nearer directories append later and win.
     dirs.reverse();
 
     let mut rules = HeaderRules::default();
     for dir in dirs {
-        for name in HEADERS_FILES {
-            let path = dir.join(name);
-            if !path.is_file() {
-                continue;
-            }
-            let text = std::fs::read_to_string(&path).map_err(|source| HttpcError::Io {
-                path: path.clone(),
-                source,
-            })?;
-            let raw = parse_file(&path, strip_bom(&text))?;
-            rules.push_file(path, raw)?;
-            break; // one file per directory
-        }
+        let Some(name) = headers_file_name(&dir) else {
+            continue;
+        };
+        let path = dir.join(name);
+        let text = std::fs::read_to_string(&path).map_err(|source| HttpcError::Io {
+            path: path.clone(),
+            source,
+        })?;
+        let raw = parse_file(&path, strip_bom(&text))?;
+        rules.push_file(path, raw)?;
     }
     Ok(rules)
+}
+
+/// Header-rule file present in `dir`, honoring the documented
+/// `yml > yaml > json > toml` priority. Within one priority an exact-case
+/// name wins over a case-variant.
+fn headers_file_name(dir: &Path) -> Option<String> {
+    let entries = std::fs::read_dir(dir).ok()?;
+    pick_headers_file(entries.flatten().filter_map(|entry| {
+        // `is_file()` follows symlinks, matching the pre-existing
+        // `path.is_file()` lookup behavior.
+        entry
+            .path()
+            .is_file()
+            .then(|| entry.file_name().to_string_lossy().into_owned())
+    }))
+}
+
+fn pick_headers_file(entries: impl Iterator<Item = String>) -> Option<String> {
+    let entries: Vec<String> = entries.collect();
+    for known in HEADERS_FILES {
+        if let Some(exact) = entries.iter().find(|name| name.as_str() == known) {
+            return Some(exact.clone());
+        }
+        if let Some(variant) = entries
+            .iter()
+            .find(|name| name.eq_ignore_ascii_case(known))
+        {
+            return Some(variant.clone());
+        }
+    }
+    None
 }
 
 impl HeaderRules {
@@ -1135,6 +1157,51 @@ mod tests {
         assert!(!is_headers_file("headers.yml"));
         assert!(!is_headers_file(".headers.json.bak"));
         assert!(!is_headers_file("api.http"));
+    }
+
+    #[test]
+    fn pick_headers_file_honors_priority_and_exact_case() {
+        fn names(list: &[&str]) -> std::vec::IntoIter<String> {
+            list.iter()
+                .map(|name| (*name).to_string())
+                .collect::<Vec<_>>()
+                .into_iter()
+        }
+        assert_eq!(
+            pick_headers_file(names(&[".headers.json", ".headers.yml"])),
+            Some(".headers.yml".to_string())
+        );
+        assert_eq!(
+            pick_headers_file(names(&[".HEADERS.YML"])),
+            Some(".HEADERS.YML".to_string())
+        );
+        // Priority wins across formats; exact case only breaks ties
+        // within one priority.
+        assert_eq!(
+            pick_headers_file(names(&[".HEADERS.YML", ".headers.json"])),
+            Some(".HEADERS.YML".to_string())
+        );
+        assert_eq!(
+            pick_headers_file(names(&[".HEADERS.YML", ".headers.yml"])),
+            Some(".headers.yml".to_string())
+        );
+        assert_eq!(pick_headers_file(names(&["api.http"])), None);
+    }
+
+    #[test]
+    fn load_reads_the_actual_case_variant_name() {
+        let ws = TempWorkspace::new("upper-headers");
+        ws.write(
+            ".HEADERS.YML",
+            "rules:\n  - headers:\n      X-Client: httpc\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        assert_eq!(
+            out.headers,
+            vec![("X-Client".to_string(), "httpc".to_string())]
+        );
     }
 
     // -- The GUI's "New header rules" templates ------------------------------

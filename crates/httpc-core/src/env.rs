@@ -21,14 +21,15 @@
 //! allowed private → CLI `--var` overrides (applied by the caller).
 
 use std::collections::BTreeMap;
-use std::path::{Component, Path, PathBuf};
+use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
 use serde::de::Error as _;
 use serde_json::Value;
 
 use crate::error::{HttpcError, Result};
-use crate::text::{json_block_end, json_scalar_to_string};
+use crate::paths::{absolute_for_compare, discovery_base, paths_equal};
+use crate::text::{json_block_end, json_scalar_to_string, utf16_len};
 use crate::vars::VarMap;
 
 /// Shared environment file name (IDEA compatible).
@@ -54,20 +55,18 @@ impl Environments {
 
 /// Load environments for the `.http` file at `http_path`.
 pub fn load_environments(http_path: &Path) -> Result<Environments> {
-    let file_dir = http_path.parent().unwrap_or_else(|| Path::new("."));
-
-    // Directories to inspect: from the file's directory up to the
-    // filesystem root. Nearer files win on conflicts; each level only
-    // costs a couple of existence checks.
-    let dirs = ancestor_dirs(file_dir);
-
-    let http_abs = absolute_for_compare(http_path);
+    // Absolute base: a relative `api/list.http` must still see environment
+    // files above the current working directory.
+    let base = discovery_base(http_path);
+    let file_dir = base.file_dir;
+    let dirs = base.dirs;
+    let http_abs = base.http_abs;
     let mut shared: BTreeMap<String, VarMap> = BTreeMap::new();
     let mut private: BTreeMap<String, VarMap> = BTreeMap::new();
 
     // Walk farthest → nearest so nearer files win on key conflicts.
     for dir in dirs.iter().rev() {
-        let is_file_dir = dir == file_dir;
+        let is_file_dir = dir == &file_dir;
 
         let shared_path = dir.join(SHARED_ENV_FILE);
         if shared_path.is_file() {
@@ -101,23 +100,6 @@ pub fn load_environments(http_path: &Path) -> Result<Environments> {
     Ok(Environments { environments })
 }
 
-/// Directories to inspect for one `.http` file: its own directory first,
-/// then each ancestor up to the filesystem root (nearer first).
-/// `pub(crate)` for the directory header-rule lookup in
-/// [`crate::header_rules`].
-pub(crate) fn ancestor_dirs(file_dir: &Path) -> Vec<PathBuf> {
-    let mut dirs: Vec<PathBuf> = Vec::new();
-    let mut current = Some(file_dir.to_path_buf());
-    while let Some(dir) = current {
-        dirs.push(dir.clone());
-        match dir.parent() {
-            Some(parent) if parent != dir => current = Some(parent.to_path_buf()),
-            _ => break,
-        }
-    }
-    dirs
-}
-
 /// Where a variable is defined: the winning environment file (same
 /// precedence as [`load_environments`]) plus the 0-based line/column of
 /// its JSON key. `None` when no visible file defines `name`.
@@ -139,9 +121,10 @@ pub fn find_variable_source(
     name: &str,
     environment: Option<&str>,
 ) -> Option<VariableSource> {
-    let file_dir = http_path.parent().unwrap_or_else(|| Path::new("."));
-    let dirs = ancestor_dirs(file_dir);
-    let http_abs = absolute_for_compare(http_path);
+    let base = discovery_base(http_path);
+    let dirs = base.dirs;
+    let file_dir = base.file_dir;
+    let http_abs = base.http_abs;
 
     // Pass 1: private files, nearest first (private beats all shared).
     for dir in &dirs {
@@ -155,7 +138,7 @@ pub fn find_variable_source(
         let Ok(json) = serde_json::from_str::<Value>(&text) else {
             continue;
         };
-        if dir.as_path() != file_dir && !expose_allows(&json, dir, &http_abs) {
+        if dir.as_path() != file_dir.as_path() && !expose_allows(&json, dir, &http_abs) {
             continue;
         }
         if json_defines(&json, name, environment) {
@@ -245,7 +228,7 @@ fn locate_key(text: &str, name: &str, environment: Option<&str>) -> Option<(usiz
         if text[after..region_end].trim_start().starts_with(':') {
             let line = text[..offset].matches('\n').count();
             let line_start = text[..offset].rfind('\n').map_or(0, |i| i + 1);
-            let column = text[line_start..offset].encode_utf16().count();
+            let column = utf16_len(&text[line_start..offset]);
             return Some((line, column));
         }
         search = after;
@@ -360,53 +343,6 @@ fn expose_allows(json: &Value, base_dir: &Path, http_abs: &Path) -> bool {
                 paths_equal(&absolute_for_compare(&target), http_abs)
             })
         })
-}
-
-/// Resolve a path for comparison: canonicalize when possible (including
-/// canonicalizing the parent when the leaf does not exist yet), otherwise
-/// make absolute and normalize `.` / `..` lexically.
-fn absolute_for_compare(path: &Path) -> PathBuf {
-    if let Ok(canonical) = std::fs::canonicalize(path) {
-        return canonical;
-    }
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-        && let Ok(canonical_parent) = std::fs::canonicalize(parent)
-    {
-        return canonical_parent.join(name);
-    }
-    let absolute = if path.is_absolute() {
-        path.to_path_buf()
-    } else {
-        std::env::current_dir()
-            .unwrap_or_default()
-            .join(path)
-    };
-    lexical_normalize(&absolute)
-}
-
-fn lexical_normalize(path: &Path) -> PathBuf {
-    let mut out = PathBuf::new();
-    for component in path.components() {
-        match component {
-            Component::CurDir => {}
-            Component::ParentDir => {
-                out.pop();
-            }
-            other => out.push(other.as_os_str()),
-        }
-    }
-    out
-}
-
-fn paths_equal(a: &Path, b: &Path) -> bool {
-    if a == b {
-        return true;
-    }
-    // Safety net for paths that could not be canonicalized (e.g. the
-    // expose-to target does not exist): compare case-insensitively, which
-    // is correct on Windows and harmless elsewhere for exact matches.
-    a.to_string_lossy()
-        .eq_ignore_ascii_case(&b.to_string_lossy())
 }
 
 #[cfg(test)]
