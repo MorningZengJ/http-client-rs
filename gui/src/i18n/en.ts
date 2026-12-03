@@ -31,6 +31,22 @@ const en = {
     errorBoundaryTitle: "Settings UI crashed: {{error}}",
     errorBoundaryHint: "Restart the app or report this issue",
   },
+  titleBar: {
+    menu: "Main menu",
+    workspaceAria: "Workspace: {{name}}",
+    openFile: "Open File…",
+    openFolder: "Open Folder…",
+    rescan: "Rescan Workspace",
+    checkUpdates: "Check for Updates",
+    about: "About {{name}}",
+    exit: "Exit",
+    minimize: "Minimize",
+    maximize: "Maximize",
+    restore: "Restore",
+    closeWindow: "Close Window",
+    untitled: "No folder open",
+    moreRoots: "+{{count}}",
+  },
   layout: {
     edges: {
       left: "left",

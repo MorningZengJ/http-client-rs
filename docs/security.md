@@ -89,11 +89,17 @@ Blocked attempts are logged. External links must use
 ## Renderer capabilities
 
 `gui/src-tauri/capabilities/default.json` grants the main window only
-`core:default`, `core:window:allow-destroy`, `opener:default`,
-`dialog:default`, `clipboard-manager:allow-write-text`, `updater:default`
-and `process:allow-restart`. Application commands are not covered by
-capabilities, so a compromised renderer can call them directly — which is
-why every command validates its own inputs.
+`core:default`, `core:window:allow-destroy`, `core:window:allow-minimize`,
+`core:window:allow-toggle-maximize`, `core:window:allow-close`,
+`core:window:allow-start-dragging`, `opener:default`, `dialog:default`,
+`clipboard-manager:allow-write-text`, `updater:default`
+and `process:allow-restart`. The window-control permissions back the custom
+title bar: minimize/maximize/close are user-initiated actions, and
+start-dragging is required by its `data-tauri-drag-region` area. Close is
+still intercepted by the renderer's `onCloseRequested` handler, which flushes
+dirty buffers before destroying the window. Application commands are not
+covered by capabilities, so a compromised renderer can call them directly —
+which is why every command validates its own inputs.
 
 ## IPC path policy
 

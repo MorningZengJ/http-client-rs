@@ -12,6 +12,7 @@ import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { ScriptConsole } from "./components/ScriptConsole";
 import { StatusBar } from "./components/StatusBar";
+import { TitleBar } from "./components/TitleBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateDialog } from "./components/UpdateDialog";
 import { BoundaryFallback, ErrorBoundary } from "./components/ErrorBoundary";
@@ -460,6 +461,7 @@ function App() {
 
   return (
     <div className="app">
+      <TitleBar />
       <div className="app-body" style={appStyle}>
         <div className="main-row">
           {leftAssigned && (

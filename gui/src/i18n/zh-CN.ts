@@ -33,6 +33,22 @@ const zhCN = {
     errorBoundaryTitle: "设置界面出错：{{error}}",
     errorBoundaryHint: "重启应用或反馈此问题",
   },
+  titleBar: {
+    menu: "主菜单",
+    workspaceAria: "工作区：{{name}}",
+    openFile: "打开文件…",
+    openFolder: "打开文件夹…",
+    rescan: "重新扫描工作区",
+    checkUpdates: "检查更新",
+    about: "关于 {{name}}",
+    exit: "退出",
+    minimize: "最小化",
+    maximize: "最大化",
+    restore: "还原",
+    closeWindow: "关闭窗口",
+    untitled: "未打开文件夹",
+    moreRoots: "+{{count}}",
+  },
   layout: {
     edges: {
       left: "左",
