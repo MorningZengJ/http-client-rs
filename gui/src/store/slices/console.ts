@@ -2,7 +2,7 @@ import type { StateCreator } from "zustand";
 
 import { appendConsoleEntry, type ScriptConsoleEntry } from "../../consolePayload";
 import { useLayout } from "../../layout";
-import type { AppState } from "../../store";
+import type { AppState } from "../types";
 
 export interface ConsoleSlice {
   scriptConsole: ScriptConsoleEntry[];

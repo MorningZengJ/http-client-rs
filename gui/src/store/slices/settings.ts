@@ -5,7 +5,7 @@ import { api } from "../../api";
 import i18n from "../../i18n";
 import { notify } from "../../notifications";
 import { applySkin } from "../../skins";
-import type { AppState } from "../../store";
+import type { AppState } from "../types";
 import type { AppSettings, SkinKind } from "../../types";
 import { workspaceBridge } from "../../workspaceBridge";
 import { SETTINGS_TAB_ID } from "../../workspaceModel";

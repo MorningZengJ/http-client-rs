@@ -38,15 +38,28 @@ import {
 } from "./saveDecision";
 import { guardRun } from "./runGuard";
 import { locateHistoryRequest, sanitizeHistory, upsertHistory } from "./history";
-import {
-  consoleRunsFromResults,
-  hasConsoleOutput,
-  type ScriptConsoleEntry,
-} from "./consolePayload";
+import { consoleRunsFromResults, hasConsoleOutput } from "./consolePayload";
 import { notify } from "./notifications";
 import { createConsoleSlice } from "./store/slices/console";
 import { createHistorySlice, persistHistory } from "./store/slices/history";
 import { createSettingsSlice } from "./store/slices/settings";
+import {
+  clearRecentlyDeleted,
+  isAutoSaveBlocked,
+  isRecentlyDeleted,
+  markRecentlyDeleted,
+  runtime,
+} from "./store/runtime";
+import type { AppState, FileConflict, MergeApplyResult, NewFileKind, OpenTab } from "./store/types";
+export type {
+  AppState,
+  FileConflict,
+  FileKind,
+  MergeApplyResult,
+  NewFileKind,
+  OpenTab,
+  ScriptConsoleState,
+} from "./store/types";
 import { basename, isPathWithin, normalizePath, parentDir, samePath } from "./path";
 import { describeRunError } from "./scriptDebug";
 import { collectResponseRefs, insertResponseRefs, responseRefSignature } from "./responseRefs";
@@ -54,18 +67,7 @@ import { applySkin } from "./skins";
 import { workspaceBridge } from "./workspaceBridge";
 import { mergeImportEnvironment } from "./import/envFile";
 import { pathsTouchedBy } from "./workspaceSelection";
-import type {
-  AppSettings,
-  DeleteOutcome,
-  Diagnostic,
-  HistoryEntry,
-  RedoOutcome,
-  RequestSummary,
-  RunResult,
-  SkinKind,
-  UndoOutcome,
-  WorkspaceNode,
-} from "./types";
+import type { AppSettings, DeleteOutcome, RequestSummary } from "./types";
 
 const LS_ROOTS = "httpc.workspaceRoots";
 const LS_TABS = "httpc.openTabs";
@@ -100,358 +102,9 @@ function rememberActiveEnv(path: string, env: string | null): void {
   }
 }
 
-/** What kind of editor a tab gets: `.http` requests, env JSON, interceptor scripts, or any other opened file. */
-export type { FileKind } from "./editor/fileLanguage";
-/** New File dialog kinds (everything except arbitrary external files). */
-export type NewFileKind = Exclude<FileKind, "file">;
-
-/** One open editor tab with its own buffer and derived state. */
-export interface OpenTab {
-  /** Absolute path; also Monaco's model URI key. */
-  path: string;
-  /** Basename, shown on the tab. */
-  fileName: string;
-  kind: FileKind;
-  content: string;
-  dirty: boolean;
-  /**
-   * Content that was last common to the buffer and disk. The 3-way merge
-   * base when the disk changes under a dirty buffer.
-   */
-  mergeBase: string;
-  /**
-   * Content last observed on disk. Updated on open, every inspected
-   * external change, and every successful save; `null` means the file is
-   * known to be missing. Used to suppress echoes of our own writes.
-   */
-  lastDiskContent: string | null;
-  requests: RequestSummary[];
-  selectedIndex: number | null;
-  environments: string[];
-  activeEnv: string | null;
-  diagnostics: Diagnostic[];
-  results: RunResult[];
-}
-
-/** A file that changed on disk while its tab had unsaved edits. */
-export interface FileConflict {
-  path: string;
-  fileName: string;
-  /** Observed disk content; `null` when the file was deleted. */
-  diskContent: string | null;
-  /** Buffer snapshot when the conflict was detected. */
-  bufferContent: string;
-  /** 3-way merge base snapshot. */
-  baseContent: string;
-  /** Clean diff3 result, available when the change merges automatically. */
-  merged: string | null;
-  /** True when the file is too large to merge (or has no disk content). */
-  mergeUnavailable: boolean;
-}
-
-/** Outcome of one save attempt; callers treat "saved"/"clean" as success. */
-export type { SaveResult };
-
-/** Payload shown in the script console tool window: a standalone
- *  preview run, the buffered output of a failed `.http` run, or the
- *  per-request output of a successful one. */
-export type ScriptConsoleState = ScriptConsoleEntry;
-
-export interface AppState {
-  /** Open tabs in MRU-agnostic creation order. */
-  tabs: OpenTab[];
-  /** Path of the visible tab; `null` when no tab is open. */
-  activePath: string | null;
-  /**
-   * The latest "select this file in the workspace tree" request (IDEA's
-   * always-select-opened-file behavior). `seq` makes repeated requests
-   * for the same path distinct.
-   */
-  treeSelectRequest: { path: string; seq: number } | null;
-  /** Ask the workspace tree to collapse its selection to `path`. */
-  selectInTree: (path: string) => void;
-  running: boolean;
-  /**
-   * Cursor target to apply once `path` becomes the active tab — set by
-   * Ctrl+click jumps that open another file; cleared by the editor
-   * once applied.
-   */
-  pendingReveal: { path: string; line: number; column: number } | null;
-  /**
-   * Script-console entries, newest last — one per run (preview, failed
-   * or successful `.http` batch) that produced output. Entries persist
-   * for the app's lifetime and are only removed by the console's clear
-   * button (`clearScriptConsole`); a hidden window lights the stripe
-   * dot until `markScriptConsoleRead` fires.
-   */
-  scriptConsole: ScriptConsoleEntry[];
-  /**
-   * A run landed console output while the console tool window was
-   * hidden. Cleared by `markScriptConsoleRead` when the panel renders;
-   * drives the stripe dot badge.
-   */
-  scriptConsoleUnread: boolean;
-  /**
-   * `<>` groups to fold once the editor has applied `content` — set by
-   * execute() after an auto-insert, consumed (and cleared) by the
-   * editor tab content.
-   * `seq` disambiguates repeated requests for the same lines.
-   */
-  pendingFold: {
-    path: string;
-    lines: number[];
-    seq: number;
-    content: string;
-  } | null;
-  /**
-   * Editor cursor (Ln/Col) for the status bar — fed by Monaco events
-   * in the editor tab content; stale once no tab is open (the bar hides the
-   * segment then, so it is never displayed).
-   */
-  cursor: { line: number; column: number };
-  /**
-   * Formats the active buffer, registered by the active editor tab for
-   * the status bar's 格式化 button; `null` while no pane is mounted.
-   */
-  formatter: (() => void) | null;
-  setCursor: (line: number, column: number) => void;
-  registerFormatter: (formatter: (() => void) | null) => void;
-  /**
-   * Saves the Settings draft, registered by `SettingsView` while the
-   * settings tab is mounted. Global Ctrl+S consults this when
-   * `settingsActive` is true, so the shortcut honours the page's
-   * dirty/conflict validation instead of saving the file underneath.
-   */
-  settingsSave: (() => Promise<void>) | null;
-  registerSettingsSave: (save: (() => Promise<void>) | null) => void;
-
-  /** Mounted workspace folders (absolute paths). */
-  workspaceRoots: string[];
-  /** Scanned tree for `workspaceRoots`. */
-  workspace: WorkspaceNode[];
-  /**
-   * `<>` filename → absolute path in the configured output directories,
-   * for the active `.http` tab. Cleared on a tab switch and rebuilt when
-   * the active tab, its `<>` lines, the workspace roots, or the output
-   * settings change. In-memory only.
-   */
-  responseRefIndex: Record<string, string>;
-  /** Rebuild `responseRefIndex` for the active `.http` tab. */
-  refreshResponseRefIndex: () => Promise<void>;
-
-  /**
-   * Loaded from `settings.toml` at startup; `null` until the first
-   * load resolves (readers use fallbacks meanwhile). Saving happens
-   * through the settings dialog, never from here.
-   */
-  settings: AppSettings | null;
-  /**
-   * The Settings workspace tab exists in the tab strip. It is a
-   * singleton pseudo-tab: never a file, never saved, never restored
-   * into the session.
-   */
-  settingsOpen: boolean;
-  /** The Settings view is the visible surface (a file tab may also be
-   *  active underneath; switching back restores it untouched). */
-  settingsActive: boolean;
-  /**
-   * Category shown by the Settings view. Lives here (not in the view)
-   * so switching tabs or reopening keeps the last location, and
-   * `openSettings(category)` can route from other pages.
-   */
-  settingsCategory: string;
-  /** The settings draft has unsaved edits (set by SettingsView). */
-  settingsDirty: boolean;
-  /**
-   * Simulated offline (status bar toggle), session-only: runs fail
-   * fast until switched back; never persisted, restarts online.
-   */
-  offline: boolean;
-  /**
-   * Request-history rows, newest first — global, not per-tab. The
-   * Request/Response panels follow `selectedHistoryId`, never the
-   * active tab, so file/Requests-list navigation cannot disturb them.
-   */
-  history: HistoryEntry[];
-  /** Id of the entry the panels display; null = empty state. */
-  selectedHistoryId: string | null;
-  /**
-   * Files that changed on disk while their buffer had unsaved edits.
-   * The dialog shows the head; resolving it reveals the next one.
-   */
-  conflicts: FileConflict[];
-  /** Watcher `file-changed`: inspect only tabs under these paths. */
-  handleFileChanges: (paths: string[]) => void;
-  /** Focus fallback: inspect every open tab against disk. */
-  checkExternalTabs: () => void;
-  /** Save every dirty tab (window blur / before a run). */
-  saveAllDirty: () => Promise<boolean>;
-  /** Flush before closing the window; `false` keeps it open. */
-  flushBeforeClose: () => Promise<boolean>;
-  /** Take the disk version, discarding the buffer. */
-  resolveConflictReload: (path: string) => Promise<void>;
-  /** Keep the buffer; the next save may overwrite the observed disk version. */
-  resolveConflictKeep: (path: string) => void;
-  /** Close the tab without saving. */
-  resolveConflictClose: (path: string) => void;
-  /** Apply a (smart or manual) merge result and write it to disk. */
-  applyMergedContent: (path: string, merged: string) => Promise<MergeApplyResult>;
-  setSettings: (settings: AppSettings) => void;
-  /** Persist + apply a skin immediately (appearance page, click-to-commit). */
-  commitSkin: (skin: SkinKind) => Promise<void>;
-  /** Open (or focus) the Settings tab, optionally routed to a category. */
-  openSettings: (category?: string) => void;
-  /** Close the Settings tab and drop its draft. */
-  closeSettings: () => void;
-  /** Show the Settings view again (it is open but a file is active). */
-  activateSettings: () => void;
-  /** Close the Settings tab, confirming first when the draft is dirty. */
-  requestCloseSettings: () => Promise<void>;
-  /** Switch the Settings category (persists across tab switches). */
-  setSettingsCategory: (category: string) => void;
-  setSettingsDirty: (dirty: boolean) => void;
-  /**
-   * Reconcile the global UI state with the workspace model after a
-   * layout change. The model is the source of truth for the active
-   * file and for the Settings tab; this only writes store fields (it
-   * never calls back into the bridge, so no update loop can form).
-   */
-  syncFromModel: (next: {
-    activePath: string | null;
-    settingsOpen: boolean;
-    settingsActive: boolean;
-  }) => void;
-  /** Flip the simulated offline flag that gates `runSelected`/`runAll`. */
-  toggleOffline: () => void;
-
-  restoreSession: () => Promise<void>;
-  /** Open `path` in a tab, or focus its tab when already open. */
-  openPath: (path: string) => Promise<void>;
-  activateTab: (path: string) => void;
-  /** Close a tab, prompting to save when it has unsaved changes. */
-  closeTab: (path: string) => Promise<void>;
-  /** Create `dir/fileName` and open it. The name may contain `/` (or
-   *  `\`) to create intermediate directories; the canonical extension
-   *  is appended to the final segment when missing. Returns an error
-   *  message for inline display, or null on success. */
-  createNewFile: (kind: NewFileKind, dir: string, fileName: string) => Promise<string | null>;
-  /** Create a `.http` file from imported text, refresh the tree and open
-   *  it. Returns an error message for inline display, or null on success. */
-  createHttpFileWithContent: (
-    dir: string,
-    fileName: string,
-    content: string,
-  ) => Promise<string | null>;
-  /** Merge imported variable values into `dir/http-client.env.json`
-   *  (opt-in from the import dialog). Returns an error message or null. */
-  writeImportEnvironment: (
-    dir: string,
-    envName: string,
-    variables: Record<string, string>,
-  ) => Promise<string | null>;
-  /** Run-with's "New environment file…": create the default
-   *  `http-client.env.json` in `dir` and open it — no name prompt.
-   *  When the file already exists, just open it. */
-  newEnvironmentFile: (dir: string) => Promise<void>;
-  /** System file picker for opening a `.http`/`.rest` file directly. */
-  openFilePicker: () => Promise<void>;
-  addFolder: () => Promise<void>;
-  removeFolder: (path: string) => Promise<void>;
-  rescanWorkspace: () => Promise<void>;
-  /** Debounced silent rescan used by the watcher/focus fallback. */
-  scheduleWorkspaceRefresh: () => void;
-  /** Move the given files/folders to the system Recycle Bin. */
-  deleteWorkspacePaths: (paths: string[]) => Promise<DeleteOutcome>;
-  /** Restore the last workspace deletion; null when nothing to undo. */
-  undoWorkspaceDelete: () => Promise<UndoOutcome | null>;
-  /** Re-delete the most recently undone workspace deletion. */
-  redoWorkspaceDelete: () => Promise<RedoOutcome | null>;
-  setContent: (content: string) => void;
-  /** Write a tab's buffer by path (per-tab editor content). */
-  setContentAt: (path: string, content: string) => void;
-  selectRequest: (index: number) => void;
-  /** Show one history entry in the Request/Response panels. */
-  selectHistory: (id: string) => void;
-  /** Drop a history row (never touches the source .http file). */
-  deleteHistory: (id: string) => void;
-  /** Set a file's active environment; defaults to the globally active
-   *  tab (split panes pass their own file explicitly). */
-  setActiveEnv: (env: string | null, path?: string) => void;
-  runSelected: () => Promise<void>;
-  runAll: () => Promise<void>;
-  /** Append a payload to the script console (revealing the window). */
-  openScriptConsole: (state: ScriptConsoleState) => void;
-  /** Append a payload to the script console without revealing the
-   *  window; marks it unread when hidden (stripe dot badge). */
-  setScriptConsole: (state: ScriptConsoleState) => void;
-  /** Drop every console entry (the console's clear button). */
-  clearScriptConsole: () => void;
-  /** Clear the console unread flag once the panel is on screen. */
-  markScriptConsoleRead: () => void;
-  /** Run the active interceptor tab's script standalone. */
-  runScript: () => Promise<void>;
-  /** Re-run a history entry from its source file (re-parsed, current env). */
-  rerunHistory: (id: string) => Promise<void>;
-  save: () => Promise<void>;
-  setPendingReveal: (target: AppState["pendingReveal"]) => void;
-  /** Clear `pendingFold` if `seq` still owns it (newer runs win). */
-  clearPendingFold: (seq: number) => void;
-  /** Fold `<>` groups after a format replaced the buffer. */
-  requestFold: (path: string, lines: number[], content: string) => void;
-}
-
-export type MergeApplyResult = "applied" | "buffer-changed" | "disk-changed" | "failed" | "missing";
-
 /** Selector: the visible tab, or `null`. */
 export function activeTab(state: AppState): OpenTab | null {
   return state.tabs.find((tab) => tab.path === state.activePath) ?? null;
-}
-
-/** Debounce handle for the analyze refresh (list + diagnostics). */
-let refreshTimer: ReturnType<typeof setTimeout> | null = null;
-/** Tabs whose buffer changed since the last flush. */
-const pendingRefresh = new Set<string>();
-/** Paths with an `openPath` call in flight (double-click guard). */
-const openingPaths = new Set<string>();
-/** Tabs with unsaved edits waiting for the optional idle save. */
-const pendingIdleSave = new Set<string>();
-let idleSaveTimer: ReturnType<typeof setTimeout> | null = null;
-
-/** Single-flight guard for workspace scans: overlapping scans collapse. */
-let scanSeq = 0;
-let scanBusy = false;
-let scanQueued: { silent: boolean } | null = null;
-/** Debounce handle for watcher/focus-driven silent rescans. */
-let workspaceRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-/** Serialized watcher rebuilds (last roots win, in call order). */
-let watchChain: Promise<void> = Promise.resolve();
-let watchWarned = false;
-/** Saves currently in flight, per path (deletion/checks await them). */
-const inFlightSaves = new Map<string, Promise<SaveResult>>();
-/** Paths whose save must not run while a deletion is in flight. */
-let autoSaveBlocked: string[] = [];
-/** Paths with a save suspended by a UI prompt (e.g. close-tab dialog). */
-const suspendedSavePaths = new Set<string>();
-/** Paths being rewritten from disk or by a merge (blocks races with saves). */
-const diskBusyPaths = new Set<string>();
-/** External checks currently running, per path (events coalesce). */
-const externalChecksBusy = new Set<string>();
-/** Paths that changed again while a check was running. */
-const externalRecheck = new Set<string>();
-/** Deleted paths already reported (avoid notification spam). */
-const missingNotified = new Set<string>();
-/** Coalesces env-file events into one environment-list refresh. */
-let envRefreshTimer: ReturnType<typeof setTimeout> | null = null;
-/** Single-flight guard for `flushBeforeClose`. */
-let closingFlush: Promise<boolean> | null = null;
-/** Deleted paths that an in-flight `openPath` must not resurrect. */
-const recentlyDeleted = new Map<string, number>();
-/** Paths restored by the last undo (redo dirty-tab guard). */
-let lastUndoRestored: string[] = [];
-const RECENTLY_DELETED_MS = 10_000;
-
-function isAutoSaveBlocked(path: string): boolean {
-  return autoSaveBlocked.some((blocked) => isPathWithin(path, blocked));
 }
 
 function hasPendingConflict(path: string): boolean {
@@ -462,27 +115,9 @@ function isSaveBlocked(path: string): boolean {
   return (
     isAutoSaveBlocked(path) ||
     hasPendingConflict(path) ||
-    suspendedSavePaths.has(normalizePath(path)) ||
-    diskBusyPaths.has(normalizePath(path))
+    runtime.suspendedSavePaths.has(normalizePath(path)) ||
+    runtime.diskBusyPaths.has(normalizePath(path))
   );
-}
-
-function markRecentlyDeleted(paths: string[]): void {
-  const until = Date.now() + RECENTLY_DELETED_MS;
-  for (const path of paths) recentlyDeleted.set(normalizePath(path), until);
-}
-
-function clearRecentlyDeleted(paths: string[]): void {
-  for (const path of paths) recentlyDeleted.delete(normalizePath(path));
-}
-
-function isRecentlyDeleted(path: string): boolean {
-  const key = normalizePath(path);
-  const until = recentlyDeleted.get(key);
-  if (until === undefined) return false;
-  if (Date.now() <= until) return true;
-  recentlyDeleted.delete(key);
-  return false;
 }
 
 function joinPath(dir: string, name: string): string {
@@ -691,12 +326,12 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
   /** Queue a debounced re-analysis of `path` (request list + diagnostics). */
   function scheduleRefresh(path: string | null): void {
     if (!path) return;
-    pendingRefresh.add(path);
-    if (refreshTimer) return;
-    refreshTimer = setTimeout(() => {
-      refreshTimer = null;
-      const paths = [...pendingRefresh];
-      pendingRefresh.clear();
+    runtime.pendingRefresh.add(path);
+    if (runtime.refreshTimer) return;
+    runtime.refreshTimer = setTimeout(() => {
+      runtime.refreshTimer = null;
+      const paths = [...runtime.pendingRefresh];
+      runtime.pendingRefresh.clear();
       for (const p of paths) void refreshNow(p);
     }, 250);
   }
@@ -707,27 +342,27 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
   function scheduleIdleSave(path: string): void {
     const idleSecs = get().settings?.auto_save_idle_secs ?? 0;
     if (idleSecs <= 0 || isSaveBlocked(path)) return;
-    pendingIdleSave.add(path);
+    runtime.pendingIdleSave.add(path);
     // Every edit restarts the idle window (IDEA's "if idle for N sec").
-    if (idleSaveTimer) clearTimeout(idleSaveTimer);
-    idleSaveTimer = setTimeout(() => {
-      idleSaveTimer = null;
-      const paths = [...pendingIdleSave];
-      pendingIdleSave.clear();
+    if (runtime.idleSaveTimer) clearTimeout(runtime.idleSaveTimer);
+    runtime.idleSaveTimer = setTimeout(() => {
+      runtime.idleSaveTimer = null;
+      const paths = [...runtime.pendingIdleSave];
+      runtime.pendingIdleSave.clear();
       for (const p of paths) void saveTab(p);
     }, idleSecs * 1000);
   }
 
   /** Drop any pending idle save for `path` (explicit save or close). */
   function cancelIdleSave(path: string): void {
-    pendingIdleSave.delete(path);
+    runtime.pendingIdleSave.delete(path);
   }
 
   /** Coalesce env-file watcher events into one environment refresh. */
   function scheduleEnvRefresh(): void {
-    if (envRefreshTimer) return;
-    envRefreshTimer = setTimeout(() => {
-      envRefreshTimer = null;
+    if (runtime.envRefreshTimer) return;
+    runtime.envRefreshTimer = setTimeout(() => {
+      runtime.envRefreshTimer = null;
       void refreshHttpEnvironments();
     }, 250);
   }
@@ -792,11 +427,11 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
    *  are serialized so a focus-loss flush cannot race an explicit Ctrl+S
    *  past the version check. */
   function saveTab(path: string): Promise<SaveResult> {
-    const previous = inFlightSaves.get(path);
+    const previous = runtime.inFlightSaves.get(path);
     const run = (previous ?? Promise.resolve<SaveResult>("clean")).then(() => saveTabInner(path));
-    inFlightSaves.set(path, run);
+    runtime.inFlightSaves.set(path, run);
     void run.finally(() => {
-      if (inFlightSaves.get(path) === run) inFlightSaves.delete(path);
+      if (runtime.inFlightSaves.get(path) === run) runtime.inFlightSaves.delete(path);
     });
     return run;
   }
@@ -835,7 +470,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
 
   /** Wait for any write already running under `prefixes`. */
   async function awaitAffectedSaves(prefixes: string[]): Promise<void> {
-    const pending = [...inFlightSaves.entries()]
+    const pending = [...runtime.inFlightSaves.entries()]
       .filter(([path]) => pathsTouchedBy([path], prefixes).length > 0)
       .map(([, promise]) => promise);
     if (pending.length > 0) await Promise.allSettled(pending);
@@ -1113,19 +748,19 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
    * whose root snapshot or sequence is stale are discarded.
    */
   async function rescan(options: { silent?: boolean } = {}): Promise<void> {
-    if (scanBusy) {
-      scanQueued = {
-        silent: (scanQueued?.silent ?? true) && (options.silent ?? false),
+    if (runtime.scanBusy) {
+      runtime.scanQueued = {
+        silent: (runtime.scanQueued?.silent ?? true) && (options.silent ?? false),
       };
       return;
     }
-    scanBusy = true;
+    runtime.scanBusy = true;
     let next: { silent: boolean } | null = { silent: options.silent ?? false };
     try {
       while (next) {
         const { silent } = next;
         next = null;
-        const seq = ++scanSeq;
+        const seq = ++runtime.scanSeq;
         const roots = get().workspaceRoots;
         if (roots.length === 0) {
           set({ workspace: [] });
@@ -1133,11 +768,11 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
           try {
             bumpDebug("scans");
             const workspace = await api.scanWorkspace(roots);
-            if (seq === scanSeq && get().workspaceRoots === roots) {
+            if (seq === runtime.scanSeq && get().workspaceRoots === roots) {
               set({ workspace });
             }
           } catch (error) {
-            if (seq === scanSeq) {
+            if (seq === runtime.scanSeq) {
               if (silent) {
                 console.warn("workspace scan failed", error);
               } else {
@@ -1151,19 +786,19 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
             }
           }
         }
-        if (scanQueued) {
-          next = scanQueued;
-          scanQueued = null;
+        if (runtime.scanQueued) {
+          next = runtime.scanQueued;
+          runtime.scanQueued = null;
         }
       }
     } finally {
-      scanBusy = false;
+      runtime.scanBusy = false;
     }
   }
 
   function warnWatcherFailure(failures: { path: string; error: string }[]): void {
-    if (watchWarned) return;
-    watchWarned = true;
+    if (runtime.watchWarned) return;
+    runtime.watchWarned = true;
     const first = failures[0];
     notify({
       level: "warning",
@@ -1182,7 +817,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
   function syncWorkspaceWatcher(): void {
     if (!isTauri()) return;
     const roots = [...get().workspaceRoots];
-    watchChain = watchChain
+    runtime.watchChain = runtime.watchChain
       .then(() => api.watchWorkspace(roots))
       .then((report) => {
         if (report.failed.length > 0) warnWatcherFailure(report.failed);
@@ -1206,9 +841,9 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
 
   /** Coalesce watcher/focus events into one silent rescan. */
   function scheduleWorkspaceRefresh(): void {
-    if (workspaceRefreshTimer) return;
-    workspaceRefreshTimer = setTimeout(() => {
-      workspaceRefreshTimer = null;
+    if (runtime.workspaceRefreshTimer) return;
+    runtime.workspaceRefreshTimer = setTimeout(() => {
+      runtime.workspaceRefreshTimer = null;
       void rescan({ silent: true });
     }, 200);
   }
@@ -1227,9 +862,9 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     for (const tab of oldTabs) {
       if (!affected(tab.path)) continue;
       cancelIdleSave(tab.path);
-      pendingIdleSave.delete(tab.path);
-      pendingRefresh.delete(tab.path);
-      missingNotified.delete(normalizePath(tab.path));
+      runtime.pendingIdleSave.delete(tab.path);
+      runtime.pendingRefresh.delete(tab.path);
+      runtime.missingNotified.delete(normalizePath(tab.path));
       rememberActiveEnv(tab.path, null);
     }
 
@@ -1359,8 +994,8 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     }
     patchTab(path, { lastDiskContent: null });
     const key = normalizePath(path);
-    if (missingNotified.has(key)) return;
-    missingNotified.add(key);
+    if (runtime.missingNotified.has(key)) return;
+    runtime.missingNotified.add(key);
     notify({
       level: "warning",
       title: i18n.t("store.fileDeletedTitle"),
@@ -1379,11 +1014,11 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     // Block blur/idle saves while the buffer and metadata are replaced;
     // otherwise a concurrent save could see a half-applied state.
     const key = normalizePath(path);
-    diskBusyPaths.add(key);
+    runtime.diskBusyPaths.add(key);
     try {
       await applyDiskContentInner(path, disk);
     } finally {
-      diskBusyPaths.delete(key);
+      runtime.diskBusyPaths.delete(key);
     }
   }
 
@@ -1435,7 +1070,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       diagnostics: [],
       selectedIndex,
     });
-    missingNotified.delete(normalizePath(path));
+    runtime.missingNotified.delete(normalizePath(path));
     scheduleRefresh(path);
     if (current.kind === "env") await refreshHttpEnvironments();
   }
@@ -1448,7 +1083,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     if (isSaveBlocked(path)) return;
     // A save may be writing this path; its promise updates the snapshot
     // before resolving, so waiting avoids reading a stale/partial file.
-    const pending = inFlightSaves.get(path);
+    const pending = runtime.inFlightSaves.get(path);
     if (pending) await pending.catch(() => undefined);
     if (!tabByPath(path)) return;
     if (isSaveBlocked(path)) return;
@@ -1464,7 +1099,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     const current = tabByPath(path);
     if (!current) return;
     if (isSaveBlocked(path)) return;
-    if (disk !== null) missingNotified.delete(normalizePath(path));
+    if (disk !== null) runtime.missingNotified.delete(normalizePath(path));
 
     switch (classifyExternalChange(current, disk)) {
       case "ignore":
@@ -1490,18 +1125,18 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
 
   /** Path-level single-flight: events during a check trigger one rerun. */
   async function checkExternalTab(path: string): Promise<void> {
-    if (externalChecksBusy.has(path)) {
-      externalRecheck.add(path);
+    if (runtime.externalChecksBusy.has(path)) {
+      runtime.externalRecheck.add(path);
       return;
     }
-    externalChecksBusy.add(path);
+    runtime.externalChecksBusy.add(path);
     try {
       do {
-        externalRecheck.delete(path);
+        runtime.externalRecheck.delete(path);
         await checkExternalTabOnce(path);
-      } while (externalRecheck.has(path));
+      } while (runtime.externalRecheck.has(path));
     } finally {
-      externalChecksBusy.delete(path);
+      runtime.externalChecksBusy.delete(path);
     }
   }
 
@@ -1524,7 +1159,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
 
   /** Flush before the window closes. Any conflict/failure keeps it open. */
   async function flushBeforeClose(): Promise<boolean> {
-    if (closingFlush) return closingFlush;
+    if (runtime.closingFlush) return runtime.closingFlush;
     const run = (async () => {
       for (let attempt = 0; attempt < 3; attempt++) {
         if (!get().tabs.some((tab) => tab.dirty)) break;
@@ -1532,11 +1167,11 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       }
       return get().conflicts.length === 0 && !get().tabs.some((tab) => tab.dirty);
     })();
-    closingFlush = run;
+    runtime.closingFlush = run;
     try {
       return await run;
     } finally {
-      if (closingFlush === run) closingFlush = null;
+      if (runtime.closingFlush === run) runtime.closingFlush = null;
     }
   }
 
@@ -1547,8 +1182,8 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     if (closedIndex < 0) return;
     const tab = oldTabs[closedIndex]!;
     cancelIdleSave(tab.path);
-    pendingIdleSave.delete(tab.path);
-    pendingRefresh.delete(tab.path);
+    runtime.pendingIdleSave.delete(tab.path);
+    runtime.pendingRefresh.delete(tab.path);
     rememberActiveEnv(tab.path, null);
     const remaining = oldTabs.filter((_, index) => index !== closedIndex);
     let activePath = get().activePath;
@@ -1624,11 +1259,11 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     }
     // Block blur/idle saves and disk checks while the merge is written.
     const key = normalizePath(path);
-    diskBusyPaths.add(key);
+    runtime.diskBusyPaths.add(key);
     try {
       return await writeMerged(path, merged, conflict);
     } finally {
-      diskBusyPaths.delete(key);
+      runtime.diskBusyPaths.delete(key);
     }
   }
 
@@ -1657,7 +1292,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       if (current) {
         patchTab(path, mergedTabPatch(merged));
       }
-      missingNotified.delete(normalizePath(path));
+      runtime.missingNotified.delete(normalizePath(path));
       removeConflict(path);
       void checkExternalTab(path);
       return "applied";
@@ -1883,8 +1518,8 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       // Double-click (or two rapid activations) can re-enter before the
       // first `openFile` resolves; without this guard both calls pass
       // the existence check above and append the same file twice.
-      if (openingPaths.has(path)) return;
-      openingPaths.add(path);
+      if (runtime.openingPaths.has(path)) return;
+      runtime.openingPaths.add(path);
       try {
         const opened = await api.openFile(path);
         // The file was moved to the Recycle Bin while the read was in
@@ -1925,7 +1560,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
           // Settings stays in the strip but gives up the surface.
           settingsActive: false,
         });
-        missingNotified.delete(normalizePath(opened.path));
+        runtime.missingNotified.delete(normalizePath(opened.path));
         persistTabs();
         // The file joins the focused editor window (the workspace
         // selects the new tab).
@@ -1939,7 +1574,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
           source: i18n.t("source.open"),
         });
       } finally {
-        openingPaths.delete(path);
+        runtime.openingPaths.delete(path);
       }
     },
 
@@ -1963,7 +1598,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       // background save could land mid-dialog and make "Discard" lie.
       cancelIdleSave(path);
       const key = normalizePath(path);
-      suspendedSavePaths.add(key);
+      runtime.suspendedSavePaths.add(key);
       try {
         if (tab.dirty) {
           const choice = await message(i18n.t("store.closeTabMessage", { file: tab.fileName }), {
@@ -1986,7 +1621,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
           }
         }
       } finally {
-        suspendedSavePaths.delete(key);
+        runtime.suspendedSavePaths.delete(key);
       }
       removeTab(path);
     },
@@ -2149,10 +1784,10 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       }
       const roots = [...get().workspaceRoots];
       const touchedTabs = affectedTabs(get().tabs, paths);
-      const previousBlocked = autoSaveBlocked;
+      const previousBlocked = runtime.autoSaveBlocked;
       // Bar both scheduled and already-running autosaves until the
       // trash operation finishes: save_file creates missing files.
-      autoSaveBlocked = [...previousBlocked, ...paths];
+      runtime.autoSaveBlocked = [...previousBlocked, ...paths];
       // Close the in-flight `openPath` window before the IPC round-trip;
       // failed paths are released again below.
       markRecentlyDeleted(paths);
@@ -2168,7 +1803,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
           if (remainingRoots.length !== get().workspaceRoots.length) {
             applyRoots(remainingRoots);
           }
-          lastUndoRestored = [];
+          runtime.lastUndoRestored = [];
           await rescan({ silent: true });
           notifyDeletion(outcome);
         } else if (outcome.failed.length > 0) {
@@ -2187,7 +1822,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
         clearRecentlyDeleted(paths);
         throw error;
       } finally {
-        autoSaveBlocked = previousBlocked;
+        runtime.autoSaveBlocked = previousBlocked;
         for (const path of restoreSaveTargets(get().tabs, paths, isAutoSaveBlocked)) {
           scheduleIdleSave(path);
         }
@@ -2202,7 +1837,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
         if (outcome.restored_roots.length > 0) {
           applyRoots(restoreRoots(get().workspaceRoots, outcome.restored_roots));
         }
-        lastUndoRestored = outcome.restored;
+        runtime.lastUndoRestored = outcome.restored;
         await rescan({ silent: true });
         const count = outcome.restored.length;
         if (count > 0) {
@@ -2239,7 +1874,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     },
 
     async redoWorkspaceDelete() {
-      const prefixes = [...lastUndoRestored];
+      const prefixes = [...runtime.lastUndoRestored];
       const dirtyPaths = dirtyTabsUnder(get().tabs, prefixes);
       if (dirtyPaths.length > 0) {
         // Re-tashing now would silently drop edits made after the undo.
@@ -2253,8 +1888,8 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
         });
         return null;
       }
-      const previousBlocked = autoSaveBlocked;
-      autoSaveBlocked = [...previousBlocked, ...prefixes];
+      const previousBlocked = runtime.autoSaveBlocked;
+      runtime.autoSaveBlocked = [...previousBlocked, ...prefixes];
       markRecentlyDeleted(prefixes);
       for (const path of affectedTabs(get().tabs, prefixes)) cancelIdleSave(path);
       try {
@@ -2272,7 +1907,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
           if (remainingRoots.length !== get().workspaceRoots.length) {
             applyRoots(remainingRoots);
           }
-          lastUndoRestored = [];
+          runtime.lastUndoRestored = [];
           await rescan({ silent: true });
           notifyDeletion(outcome);
         } else if (outcome.failed.length > 0) {
@@ -2297,7 +1932,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
         });
         return null;
       } finally {
-        autoSaveBlocked = previousBlocked;
+        runtime.autoSaveBlocked = previousBlocked;
         for (const path of restoreSaveTargets(get().tabs, prefixes, isAutoSaveBlocked)) {
           scheduleIdleSave(path);
         }

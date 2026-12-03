@@ -1,7 +1,7 @@
 import type { StateCreator } from "zustand";
 
 import { api } from "../../api";
-import type { AppState } from "../../store";
+import type { AppState } from "../types";
 import type { HistoryEntry } from "../../types";
 
 let saveChain: Promise<void> = Promise.resolve();
