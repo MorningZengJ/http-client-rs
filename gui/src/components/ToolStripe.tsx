@@ -1,3 +1,4 @@
+import { memo } from "react";
 import { EDGE_LABELS, EDGE_ZONES, TOOLS, useLayout, type EdgeId, type ZoneId } from "../layout";
 import { useUnreadCount } from "../notifications";
 import { consumeDragSuppress, startToolMove } from "../layoutDrag";
@@ -20,7 +21,7 @@ interface Props {
  * Hidden tools stay listed (dimmed); click toggles show/hide; press-and-
  * drag re-docks (the paired click after a real drag is suppressed).
  */
-export function ToolStripe({ edge }: Props) {
+export const ToolStripe = memo(function ToolStripe({ edge }: Props) {
   const { t } = useTranslation();
   const zones = useLayout((s) => s.zones);
   const visible = useLayout((s) => s.visible);
@@ -88,4 +89,4 @@ export function ToolStripe({ edge }: Props) {
       <div className="stripe-group">{second}</div>
     </div>
   );
-}
+});

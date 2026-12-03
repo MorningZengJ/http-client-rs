@@ -3,7 +3,7 @@ import { isTauri } from "@tauri-apps/api/core";
 import { api } from "./api";
 import { bumpDebug } from "./debug";
 import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
-import { applyHttpTheme } from "./editor/httpThemeRuntime";
+import { applyThemeSafely } from "./editor/themeBridge";
 import {
   HEADERS_EXTENSIONS,
   headersExtensionOf,
@@ -36,7 +36,14 @@ export type {
   OpenTab,
   ScriptConsoleState,
 } from "./store/types";
-export { activeTab } from "./store/selectors";
+export {
+  activeContent,
+  activeTab,
+  activeTabMeta,
+  tabMeta,
+  tabMetaAt,
+  type TabMeta,
+} from "./store/selectors";
 import { basename, normalizePath, samePath } from "./path";
 import { responseRefSignature } from "./responseRefs";
 import { applySkin } from "./skins";
@@ -564,8 +571,9 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       try {
         const settings = await api.getSettings();
         set({ settings });
-        // Apply persisted editor colors before any editor mounts.
-        applyHttpTheme(settings.editor_colors);
+        // Apply persisted editor colors before any editor mounts (queued
+        // by the theme bridge until the lazy editor chunk loads).
+        applyThemeSafely(settings.editor_colors);
         // settings.toml is the source of truth over localStorage.
         applySkin(settings.skin);
         const osLocale =

@@ -2,7 +2,8 @@ import { Tooltip } from "@mantine/core";
 import { IconSettings, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { TabNode, TabRenderProps } from "react-resizable-panels";
-import { useStore } from "../store";
+import { useShallow } from "zustand/react/shallow";
+import { tabMetaAt, useStore } from "../store";
 import { displayName, type TabData } from "../workspaceModel";
 import { FileKindIcon } from "./FileKindIcon";
 
@@ -16,11 +17,7 @@ export function WorkspaceTab({ tab, ...props }: { tab: TabNode<TabData> } & TabR
   const { t } = useTranslation();
   const closeTab = useStore((s) => s.closeTab);
   const requestCloseSettings = useStore((s) => s.requestCloseSettings);
-  const storeTab = useStore((s) =>
-    tab.data.kind === "file"
-      ? (s.tabs.find((candidate) => candidate.path === tab.id) ?? null)
-      : null,
-  );
+  const storeTab = useStore(useShallow((s) => tabMetaAt(s.tabs, tab.id)));
   const isSettings = tab.data.kind === "settings";
   const isSelected = props["aria-selected"] === true || props["aria-selected"] === "true";
 

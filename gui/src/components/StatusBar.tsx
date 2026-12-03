@@ -1,6 +1,7 @@
-import { useEffect, useState } from "react";
+import { memo, useEffect, useMemo, useState } from "react";
 import { Select } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import {
   IconChevronDown,
   IconCircleCheck,
@@ -13,7 +14,7 @@ import {
   IconWifi,
   IconWifiOff,
 } from "@tabler/icons-react";
-import { activeTab, useStore } from "../store";
+import { activeContent, activeTabMeta, useStore } from "../store";
 import { api } from "../api";
 import { displayLanguageForPath } from "../editor/fileLanguage";
 import { formatBinding } from "../editor/shortcuts";
@@ -35,10 +36,17 @@ function prettyProxy(url: string): string {
  * network state (click toggles simulated offline, which fails runs
  * fast) · settings gear.
  */
-export function StatusBar() {
+export const StatusBar = memo(function StatusBar() {
   const { t } = useTranslation();
-  const tab = useStore(activeTab);
+  const tab = useStore(useShallow(activeTabMeta));
+  const content = useStore(activeContent);
   const running = useStore((s) => s.running);
+  // UTF-8 byte size of the buffer — re-encoded only when the buffer
+  // itself changes, not on every cursor move or unrelated tab update.
+  const bufferSize = useMemo(
+    () => (content === null ? null : formatBytes(new TextEncoder().encode(content).length)),
+    [content],
+  );
   // Error lamp = an error banner is still shown or queued; closing all
   // error banners returns to Ready. Unread state lives on the stripe
   // badge, so opening the log does not clear this lamp.
@@ -181,7 +189,7 @@ export function StatusBar() {
               })}
             </span>
             <span>UTF-8</span>
-            <span>{formatBytes(new TextEncoder().encode(tab.content).length)}</span>
+            <span>{bufferSize ?? ""}</span>
           </span>
           <button
             type="button"
@@ -266,4 +274,4 @@ export function StatusBar() {
       </button>
     </footer>
   );
-}
+});

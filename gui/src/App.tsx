@@ -1,4 +1,4 @@
-import { Fragment, useEffect, type CSSProperties, type ReactElement } from "react";
+import { Fragment, memo, useEffect, type CSSProperties, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -47,6 +47,15 @@ const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   notifications: () => <NotificationsPanel />,
   console: () => <ScriptConsole />,
 };
+
+/**
+ * One tool panel as a memoized component: resizing a splitter re-renders
+ * `App` on every pointer move, but a panel whose tool id did not change
+ * must not re-render with it.
+ */
+const ToolPanel = memo(function ToolPanel({ id }: { id: ToolId }) {
+  return PANEL_BY_TOOL[id]();
+});
 
 /** Visible tools on a zone, in stack order. */
 function visibleIn(
@@ -390,10 +399,6 @@ function App() {
     // bottom drag) would fix this zone to N px and leave a blank gap next
     // to the merged Exchange window.
     const bothVisible = EDGE_ZONES[edge].every((z) => visibleIn(zones, visible, z).length > 0);
-    const Panel = (id: ToolId) => {
-      const Render = PANEL_BY_TOOL[id];
-      return <Render />;
-    };
     return (
       <div
         className="tool-zone"
@@ -417,7 +422,7 @@ function App() {
               {/* A crashing panel must not take down the editor or the
                   other tool windows; hiding/showing remounts it. */}
               <ErrorBoundary key={id} fallback={(error) => <BoundaryFallback error={error} />}>
-                {Panel(id)}
+                <ToolPanel id={id} />
               </ErrorBoundary>
             </ToolWindow>
           </Fragment>

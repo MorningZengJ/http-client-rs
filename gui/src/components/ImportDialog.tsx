@@ -16,6 +16,7 @@ import {
 import { IconFolderOpen } from "@tabler/icons-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
+import { useShallow } from "zustand/react/shallow";
 import {
   appendHttpText,
   detectEol,
@@ -30,7 +31,7 @@ import {
 } from "../import";
 import { notify } from "../notifications";
 import { parentDir } from "../path";
-import { activeTab, useStore } from "../store";
+import { activeTab, activeTabMeta, useStore } from "../store";
 import { api } from "../api";
 
 const SOURCES = [
@@ -68,7 +69,7 @@ function fileNameOf(path: string): string {
  */
 export function ImportDialog({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { t } = useTranslation();
-  const tab = useStore(activeTab);
+  const tab = useStore(useShallow(activeTabMeta));
   const settings = useStore((s) => s.settings);
   const createHttpFileWithContent = useStore((s) => s.createHttpFileWithContent);
   const writeImportEnvironment = useStore((s) => s.writeImportEnvironment);
@@ -242,7 +243,11 @@ export function ImportDialog({ opened, onClose }: { opened: boolean; onClose: ()
     (!needsNewFile || targetName.trim() !== "");
 
   const importNow = async () => {
-    if (!chooseResult || !tab || tab.kind !== "http") return;
+    // Snapshot the live tab here: the buffer is not subscribed (it would
+    // re-render the dialog on every keystroke), but appending must use
+    // the content as of the click.
+    const target = activeTab(useStore.getState());
+    if (!chooseResult || !target || target.kind !== "http") return;
     if (preview.trim() === "") {
       setActionError(t("import.previewRequired"));
       return;
@@ -254,13 +259,13 @@ export function ImportDialog({ opened, onClose }: { opened: boolean; onClose: ()
     const content = `${preview.trimEnd()}\n`;
     const values = chooseResult.variables.filter((variable) => variable.value !== "");
     const envVars = Object.fromEntries(values.map((variable) => [variable.name, variable.value]));
-    const envDir = single || targetMode === "append" ? parentDir(tab.path) : targetDir;
+    const envDir = single || targetMode === "append" ? parentDir(target.path) : targetDir;
     const name = envName.trim() || "imported";
     setBusy(true);
     setActionError(null);
 
     if (single || targetMode === "append") {
-      const next = appendHttpText(tab.content, content, position, detectEol(tab.content));
+      const next = appendHttpText(target.content, content, position, detectEol(target.content));
       setContent(next);
       await save();
     } else {

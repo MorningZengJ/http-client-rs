@@ -1,4 +1,4 @@
-import { useEffect, useLayoutEffect, useRef, useState } from "react";
+import { memo, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
 import type { TabNode } from "react-resizable-panels";
@@ -45,10 +45,10 @@ registerHttpLanguage();
  * keeps its buffer, cursor and undo history); the Settings tab renders
  * the Settings view.
  */
-export function TabContent({ tab }: { tab: TabNode<TabData> }) {
+export const TabContent = memo(function TabContent({ tab }: { tab: TabNode<TabData> }) {
   if (tab.data.kind === "settings") return <SettingsTabContent />;
   return <EditorTabContent path={tab.id} />;
-}
+});
 
 /** The Settings surface as a normal tab's content. */
 function SettingsTabContent() {
@@ -103,6 +103,40 @@ function EditorTabContent({ path }: { path: string }) {
   // its pixel position inside .monaco-root; null = closed.
   const [intentMenu, setIntentMenu] = useState<IntentionAnchor | null>(null);
   const monacoRootRef = useRef<HTMLDivElement | null>(null);
+
+  // Stable Monaco props: `@monaco-editor/react` re-applies `options` and
+  // re-subscribes `onChange` whenever their identity changes, so a fresh
+  // object/closure per render would run `updateOptions` on every
+  // keystroke.
+  const editorOptions = useMemo<monaco.editor.IStandaloneEditorConstructionOptions>(
+    () => ({
+      fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
+      fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
+      lineHeight: 21,
+      minimap: { enabled: false },
+      glyphMargin: true,
+      automaticLayout: true,
+      scrollBeyondLastLine: false,
+      renderWhitespace: "none",
+      tabSize: 2,
+      // `<>` response-ref groups fold by default (Imports kind);
+      // spelled out although it is also Monaco's default.
+      foldingImportsByDefault: true,
+      wordWrap: settings?.word_wrap === false ? "off" : "on",
+      smoothScrolling: true,
+      padding: { top: 12, bottom: 12 },
+      scrollbar: {
+        verticalScrollbarSize: 10,
+        horizontalScrollbarSize: 10,
+      },
+    }),
+    [settings?.font_family, settings?.font_size, settings?.word_wrap],
+  );
+
+  const handleChange = useCallback(
+    (value: string | undefined) => setContentAt(path, value ?? ""),
+    [path, setContentAt],
+  );
 
   /** Fresh read of this tab's store record. Handlers registered once on
    *  mount must not close over the render-time record — content and
@@ -844,29 +878,9 @@ function EditorTabContent({ path }: { path: string }) {
           // after a tab move). openPath() disposes stale models explicitly
           // when a closed file is reopened.
           keepCurrentModel
-          onChange={(value) => setContentAt(path, value ?? "")}
+          onChange={handleChange}
           onMount={onMount}
-          options={{
-            fontFamily: settings?.font_family ?? DEFAULT_FONT_FAMILY,
-            fontSize: settings?.font_size ?? DEFAULT_FONT_SIZE,
-            lineHeight: 21,
-            minimap: { enabled: false },
-            glyphMargin: true,
-            automaticLayout: true,
-            scrollBeyondLastLine: false,
-            renderWhitespace: "none",
-            tabSize: 2,
-            // `<>` response-ref groups fold by default (Imports kind);
-            // spelled out although it is also Monaco's default.
-            foldingImportsByDefault: true,
-            wordWrap: settings?.word_wrap === false ? "off" : "on",
-            smoothScrolling: true,
-            padding: { top: 12, bottom: 12 },
-            scrollbar: {
-              verticalScrollbarSize: 10,
-              horizontalScrollbarSize: 10,
-            },
-          }}
+          options={editorOptions}
           loading={<div className="editor-empty">{t("editor.loading")}</div>}
         />
         {storeTab.kind === "http" && (

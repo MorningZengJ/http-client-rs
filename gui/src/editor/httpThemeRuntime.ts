@@ -1,5 +1,6 @@
 import { monaco } from "./setup";
 import { HTTP_THEME_ID, buildHttpTheme, resolveEditorColors } from "./httpTheme";
+import { registerThemeApplier } from "./themeBridge";
 import type { EditorColorScheme } from "../types";
 
 let themeDefined = false;
@@ -27,3 +28,7 @@ export function applyHttpTheme(colors?: Partial<EditorColorScheme> | null): void
   defineHttpTheme(colors);
   monaco.editor.setTheme(HTTP_THEME_ID);
 }
+
+// Settings changes reach the theme through the store's safe applier;
+// register the real implementation once the editor runtime exists.
+registerThemeApplier(applyHttpTheme);

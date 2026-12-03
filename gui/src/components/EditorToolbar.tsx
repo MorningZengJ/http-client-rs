@@ -3,7 +3,8 @@ import { Button, CheckIcon, Select } from "@mantine/core";
 import { IconBraces, IconFileImport, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
-import { activeTab, useStore, type OpenTab } from "../store";
+import { useShallow } from "zustand/react/shallow";
+import { activeTabMeta, tabMeta, useStore, type OpenTab } from "../store";
 import { parentDir } from "../path";
 import { ImportDialog } from "./ImportDialog";
 
@@ -25,8 +26,8 @@ const NEW_ENV = "__new_env__";
  */
 export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
   const { t } = useTranslation();
-  const storeTab = useStore(activeTab);
-  const tab = tabProp !== undefined ? tabProp : storeTab;
+  const storeTab = useStore(useShallow(activeTabMeta));
+  const tab = tabProp !== undefined ? tabMeta(tabProp) : storeTab;
   const running = useStore((s) => s.running);
   const setActiveEnv = useStore((s) => s.setActiveEnv);
   const runAll = useStore((s) => s.runAll);
