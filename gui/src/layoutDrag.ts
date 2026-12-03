@@ -35,6 +35,49 @@ interface StackTarget {
 
 type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget | "section" | "history";
 
+/** Min size of the lower/right share on a stacked edge. */
+const MIN_SECONDARY = 100;
+/** Space reserved for the upper/left pane on a stacked edge. */
+const RESERVE_SECONDARY = 140;
+/** Min size of the second zone / tool on the bottom edge. */
+const MIN_PRIMARY = 160;
+/** Min Request/Response section height in the Exchange window. */
+const MIN_SECTION = 72;
+/** Space reserved for the Response section below the splitter. */
+const RESERVE_SECTION = 72;
+const MIN_BOTTOM_EDGE = 140;
+const RESERVE_BOTTOM_EDGE = 160;
+const MIN_LEFT_EDGE = 200;
+const MIN_RIGHT_EDGE = 260;
+
+interface PointerDragOptions {
+  event: ReactPointerEvent<HTMLElement>;
+  /** Cursor lock applied to `<body>` while the drag runs. */
+  mode: "splitting-col" | "splitting-row";
+  onMove: (event: PointerEvent) => void;
+  onFinish?: () => void;
+}
+
+/**
+ * Shared pointer-capture lifecycle for the resize handles: capture on
+ * the handle, listen for move/up/cancel, and always release the cursor
+ * lock and run the caller's finish hook.
+ */
+function beginPointerDrag({ event, mode, onMove, onFinish }: PointerDragOptions): void {
+  const handle = event.currentTarget;
+  handle.setPointerCapture(event.pointerId);
+  const finish = () => {
+    handle.removeEventListener("pointermove", onMove);
+    handle.removeEventListener("pointerup", finish);
+    handle.removeEventListener("pointercancel", finish);
+    onFinish?.();
+  };
+  handle.addEventListener("pointermove", onMove);
+  handle.addEventListener("pointerup", finish);
+  handle.addEventListener("pointercancel", finish);
+  document.body.classList.add("splitting", mode);
+}
+
 /**
  * Resize drag for every split handle: edge widths/heights, the zone
  * splitter inside an edge, stack splitters inside a zone, the section
@@ -48,7 +91,6 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
   if (event.button !== 0) return;
   event.preventDefault();
   const handle = event.currentTarget;
-  handle.setPointerCapture(event.pointerId);
 
   const layout = () => useLayout.getState();
   const body = document.querySelector(".app-body");
@@ -94,21 +136,19 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
       // The second zone sits after the splitter (below/right); its size
       // follows the cursor: delta is negated on both axes.
       const delta = -(horizontal ? ev.clientX - x0 : ev.clientY - y0);
-      const min = horizontal ? 160 : 100;
-      const max = horizontal ? containerRect.width - 160 : containerRect.height - 140;
+      const min = horizontal ? MIN_PRIMARY : MIN_SECONDARY;
+      const max = horizontal
+        ? containerRect.width - MIN_PRIMARY
+        : containerRect.height - RESERVE_SECONDARY;
       latest = clamp(anchor + delta, min, Math.max(min, max));
       layout().setZoneSize(edge, Math.round(latest), false);
     };
-    const finish = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", finish);
-      finishCommon();
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", finish);
-    document.body.classList.add("splitting", horizontal ? "splitting-col" : "splitting-row");
+    beginPointerDrag({
+      event,
+      mode: horizontal ? "splitting-col" : "splitting-row",
+      onMove,
+      onFinish: finishCommon,
+    });
     return;
   }
 
@@ -135,21 +175,19 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
       // Same convention as the zone splitter: the second tool sits after
       // the splitter, so negate the delta on both axes.
       const delta = -(horizontal ? ev.clientX - x0 : ev.clientY - y0);
-      const min = horizontal ? 160 : 100;
-      const max = horizontal ? containerRect.width - 160 : containerRect.height - 140;
+      const min = horizontal ? MIN_PRIMARY : MIN_SECONDARY;
+      const max = horizontal
+        ? containerRect.width - MIN_PRIMARY
+        : containerRect.height - RESERVE_SECONDARY;
       latest = clamp(anchor + delta, min, Math.max(min, max));
       layout().setStackSize(tool, Math.round(latest), false);
     };
-    const finish = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", finish);
-      finishCommon();
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", finish);
-    document.body.classList.add("splitting", horizontal ? "splitting-col" : "splitting-row");
+    beginPointerDrag({
+      event,
+      mode: horizontal ? "splitting-col" : "splitting-row",
+      onMove,
+      onFinish: finishCommon,
+    });
     return;
   }
 
@@ -171,21 +209,11 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
       moved = true;
       // 72 ≈ section header + a sliver of content; the ceiling leaves
       // room for the Response header and the splitter itself.
-      const min = 72;
-      const max = Math.max(min, containerRect.height - 72);
-      latest = clamp(anchor + (ev.clientY - y0), min, max);
+      const max = Math.max(MIN_SECTION, containerRect.height - RESERVE_SECTION);
+      latest = clamp(anchor + (ev.clientY - y0), MIN_SECTION, max);
       layout().setSectionSize(latest, false);
     };
-    const finish = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", finish);
-      finishCommon();
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", finish);
-    document.body.classList.add("splitting", "splitting-row");
+    beginPointerDrag({ event, mode: "splitting-row", onMove, onFinish: finishCommon });
     return;
   }
 
@@ -214,16 +242,7 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
       latest = clamp(anchor + (ev.clientX - x0), min, max);
       layout().setHistorySize(latest, false);
     };
-    const finish = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", finish);
-      finishCommon();
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", finish);
-    document.body.classList.add("splitting", "splitting-col");
+    beginPointerDrag({ event, mode: "splitting-col", onMove, onFinish: finishCommon });
     return;
   }
 
@@ -235,19 +254,14 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
       moved = true;
       // The bottom edge is anchored to the container's bottom, so moving
       // the splitter down (cursor down) must shrink it.
-      latest = clamp(startValue - (ev.clientY - y0), 140, Math.max(140, bodyRect.height - 160));
+      latest = clamp(
+        startValue - (ev.clientY - y0),
+        MIN_BOTTOM_EDGE,
+        Math.max(MIN_BOTTOM_EDGE, bodyRect.height - RESERVE_BOTTOM_EDGE),
+      );
       layout().setEdgeSize("bottom", Math.round(latest), false);
     };
-    const finish = () => {
-      handle.removeEventListener("pointermove", onMove);
-      handle.removeEventListener("pointerup", finish);
-      handle.removeEventListener("pointercancel", finish);
-      finishCommon();
-    };
-    handle.addEventListener("pointermove", onMove);
-    handle.addEventListener("pointerup", finish);
-    handle.addEventListener("pointercancel", finish);
-    document.body.classList.add("splitting", "splitting-row");
+    beginPointerDrag({ event, mode: "splitting-row", onMove, onFinish: finishCommon });
     return;
   }
 
@@ -261,24 +275,15 @@ export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivEl
     const dx = ev.clientX - x0;
     if (edge === "left") {
       const max = bodyRect.width - edgeTotal(st, "right") - EDITOR_MIN - STRIPE_W;
-      latest = clamp(startValue + dx, 200, Math.max(200, max));
+      latest = clamp(startValue + dx, MIN_LEFT_EDGE, Math.max(MIN_LEFT_EDGE, max));
       st.setEdgeSize("left", Math.round(latest), false);
     } else {
       const max = bodyRect.width - edgeTotal(st, "left") - EDITOR_MIN - STRIPE_W;
-      latest = clamp(startValue - dx, 260, Math.max(260, max));
+      latest = clamp(startValue - dx, MIN_RIGHT_EDGE, Math.max(MIN_RIGHT_EDGE, max));
       st.setEdgeSize("right", Math.round(latest), false);
     }
   };
-  const finish = () => {
-    handle.removeEventListener("pointermove", onMove);
-    handle.removeEventListener("pointerup", finish);
-    handle.removeEventListener("pointercancel", finish);
-    finishCommon();
-  };
-  handle.addEventListener("pointermove", onMove);
-  handle.addEventListener("pointerup", finish);
-  handle.addEventListener("pointercancel", finish);
-  document.body.classList.add("splitting", "splitting-col");
+  beginPointerDrag({ event, mode: "splitting-col", onMove, onFinish: finishCommon });
 }
 
 /**
