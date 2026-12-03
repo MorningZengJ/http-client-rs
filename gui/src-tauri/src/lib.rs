@@ -8,10 +8,50 @@ mod settings;
 mod trash_ops;
 mod watcher;
 
+use tauri::{Emitter, Manager};
+
+/// Payload of the `single-instance` event emitted to the webview when the
+/// user launches the app again. `args` is the full `std::env::args()` of the
+/// second process (argv[0] is its executable path). Nothing listens to this
+/// event yet; it is the hand-off point for opening files from the CLI later.
+#[derive(Clone, serde::Serialize)]
+struct SingleInstancePayload {
+    args: Vec<String>,
+    cwd: String,
+}
+
+/// Surface the running window. Returns an error the caller can log instead of
+/// silently ignoring a window that stayed behind other apps.
+fn focus_main_window(app: &tauri::AppHandle) -> tauri::Result<()> {
+    let Some(window) = app.get_webview_window("main") else {
+        log::warn!("single-instance: no `main` window to focus");
+        return Ok(());
+    };
+    window
+        .unminimize()
+        .and_then(|()| window.show())
+        .and_then(|()| window.set_focus())
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
-        // Logging first so everything registered later can log during
+        // Must be the first plugin: a second launch has to exit before any
+        // other plugin opens files, sockets or shared state. The callback
+        // runs in the *first* instance after it received the second one's
+        // argv/cwd; the second process is already gone, so its own startup
+        // is never logged — this line is the only trace.
+        .plugin(tauri_plugin_single_instance::init(|app, argv, cwd| {
+            log::info!("second instance exited after forwarding args {argv:?} (cwd {cwd})");
+            if let Err(err) = focus_main_window(app) {
+                log::warn!("single-instance: failed to surface the main window: {err}");
+            }
+            if let Err(err) = app.emit("single-instance", SingleInstancePayload { args: argv, cwd })
+            {
+                log::warn!("single-instance: failed to emit event: {err}");
+            }
+        }))
+        // Logging next so everything registered later can log during
         // setup. stdout keeps `tauri dev` readable; the log-dir target is
         // bounded (one 5 MiB file) so long sessions cannot fill the disk.
         .plugin(
@@ -40,7 +80,6 @@ pub fn run() {
         .manage(context_cache::ContextCache::default())
         .manage(proxy_cache::ProxyCache::default())
         .setup(|app| {
-            use tauri::Manager;
             // `<app_config_dir>/settings.toml` — the single source of
             // truth for run/scan/completion behavior.
             let dir = app.path().app_config_dir()?;

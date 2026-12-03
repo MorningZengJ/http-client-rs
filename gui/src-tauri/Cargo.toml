@@ -27,6 +27,7 @@ httpc-core = { path = "../../crates/httpc-core" }
 tauri = { workspace = true, features = [] }
 tauri-plugin-opener = { workspace = true }
 tauri-plugin-dialog = { workspace = true }
+tauri-plugin-single-instance = { workspace = true }
 tauri-plugin-clipboard-manager = { workspace = true }
 tauri-plugin-updater = { workspace = true }
 tauri-plugin-process = { workspace = true }

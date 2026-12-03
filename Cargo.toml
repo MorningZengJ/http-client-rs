@@ -51,6 +51,9 @@ tauri = "2"
 tauri-build = "2"
 tauri-plugin-opener = "2"
 tauri-plugin-dialog = "2"
+# Single-instance guard: a second launch forwards argv/cwd to the running
+# app and exits, so settings/session files never have two writers.
+tauri-plugin-single-instance = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
