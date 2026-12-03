@@ -1,0 +1,14 @@
+httpc 0.3.0
+
+- IDE-style editor workspace with resizable split panes: drag tabs to reorder them, move them between panes, or drop one on a pane edge to split, and every tab keeps its own Monaco buffer, cursor and undo history across moves and switches
+- Settings is now a draggable tab in the editor area, laid out as a workspace with a grouped category rail, an About page and unsaved-draft prompts
+- Every command now has a configurable key binding through a searchable shortcut editor with multiple bindings per command, per-command and global reset, and conflict detection that blocks saving; Ctrl+S is global and saves the active file or the settings draft
+- Directory header rules: .headers.yml, .yaml, .json and .toml files inject headers into every request below a path, with optional method/url filters, override: true and {{variable}} resolution, and discovery works above the working directory for relative CLI inputs
+- Alt+Enter on a request line opens a menu to run it, switch the file's environment or copy it as cURL, with variables, session values and directory header rules resolved as in a real run
+- Interceptor debugging: failures carry structured phase/position/stack details, hook field validation names the offending field and expected JSON kind, optional per-hook tracing renders a timeline, and standalone previews run one script against an open sibling .http context with clickable stack frames
+- Interceptor console output moves to the Script console tool window, grouped per request and accumulated across runs up to 500 entries, with a dot badge when the window is hidden
+- Editor: header values keep a single consistent color, the full syntax and editor palette is customizable in Settings and persisted, and diagnostics, completions and jumps use UTF-16 columns so non-ASCII lines align
+- Security hardening: workspace roots are backend-owned, file IPC validates every path against those roots and session grants, < file and >> targets stay workspace-scoped with a 16 MiB cap, and the webview runs under a strict CSP with a navigation guard
+- Reliability: settings, sessions, history and editor saves write atomically under concurrency-safe locks, a history file that cannot be loaded surfaces a notification instead of starting empty, each editor tab, tool panel and dialog isolates render errors, and ###-named request-history blocks now key by name so an edit-and-rerun refreshes the row
+- Performance: Monaco loads lazily so the 2.7 MB editor chunk stays out of startup, long lists are virtualized, response bodies are decoded once, diagnostics and completions run off the main thread, and the file watcher only registers directories the tree can show
+- A second launch now focuses the running window instead of starting another instance, and backend logs rotate to a 5 MiB file in the OS log directory
