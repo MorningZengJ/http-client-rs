@@ -1,6 +1,11 @@
 //! Debounced filesystem watcher for the mounted workspace folders.
 //!
-//! Watches every root recursively (300 ms debounce) and emits two events:
+//! Each root is watched **non-recursively**: the watch plan derives the
+//! subdirectories to watch with the same hidden/ignored policy and depth
+//! budget as `scan_workspace`, so `node_modules`/`target`-like trees are
+//! never watched and event volume stays bounded. A `Create(Folder)`
+//! event adds the new directory (non-recursively) at runtime; deleted
+//! directories lose their watch with the OS. 300 ms debounce, two events:
 //!
 //! - `workspace-changed` (`()`) when an event could alter the tree shape
 //!   (create / remove / rename) — the frontend then does a silent rescan.
@@ -9,6 +14,11 @@
 //!   steps of atomic saves (temp file + rename over the target). The
 //!   frontend only reloads tabs whose path matches, so the event is cheap;
 //!   a full tree rescan is still not triggered by content writes.
+//!
+//! Known limits: the plan stops at [`MAX_WATCHED_DIRS`] directories. A
+//! root deeper than that relies on the `workspace-changed` rescan
+//! fallback for new entries; the watched-directory set itself never
+//! grows past the budget.
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
@@ -37,12 +47,79 @@ pub(crate) const WORKSPACE_CHANGED_EVENT: &str = "workspace-changed";
 pub(crate) const FILE_CHANGED_EVENT: &str = "file-changed";
 const DEBOUNCE_MS: u64 = 300;
 
+/// Directories watched per root; the plan stops here. Directories beyond
+/// the budget rely on the `workspace-changed` rescan fallback.
+pub(crate) const MAX_WATCHED_DIRS: usize = 2000;
+/// Matches the scanner's traversal depth limit.
+const WATCH_MAX_DEPTH: usize = 12;
+
 type FullDebouncer = Debouncer<RecommendedWatcher, RecommendedCache>;
 
-/// Managed state: the live debouncer must stay alive or watching stops.
-#[derive(Default)]
+/// Managed state: the live debouncer must stay alive or watching stops,
+/// and the watched-directory set bounds runtime additions.
 pub struct WorkspaceWatchState {
-    inner: Mutex<Option<FullDebouncer>>,
+    inner: Mutex<WatchState>,
+}
+
+struct WatchState {
+    debouncer: Option<FullDebouncer>,
+    watched: HashSet<String>,
+}
+
+impl Default for WorkspaceWatchState {
+    fn default() -> Self {
+        Self {
+            inner: Mutex::new(WatchState {
+                debouncer: None,
+                watched: HashSet::new(),
+            }),
+        }
+    }
+}
+
+/// Directories to watch inside `roots`, derived with the same
+/// hidden/ignored policy (and depth budget) as `scan_workspace`. Roots
+/// themselves are watched separately and are therefore not included.
+pub(crate) fn plan_watch_dirs(roots: &[PathBuf], ignored_dirs: &[String]) -> Vec<PathBuf> {
+    let mut seen: HashSet<String> = HashSet::new();
+    let mut out: Vec<PathBuf> = Vec::new();
+    let mut stack: Vec<(PathBuf, usize)> = roots.iter().cloned().map(|root| (root, 0)).collect();
+    while let Some((dir, depth)) = stack.pop() {
+        if out.len() >= MAX_WATCHED_DIRS {
+            break;
+        }
+        let Ok(entries) = std::fs::read_dir(&dir) else {
+            continue;
+        };
+        for entry in entries.flatten() {
+            if out.len() >= MAX_WATCHED_DIRS {
+                break;
+            }
+            let path = entry.path();
+            if !path.is_dir() {
+                continue;
+            }
+            // Hidden/ignored names never enter the plan: they are invisible
+            // to the scanner too, so events from them are not needed.
+            if let Some(name) = path.file_name().and_then(|name| name.to_str())
+                && is_ignored_dir_name(name, ignored_dirs)
+            {
+                continue;
+            }
+            // The scanner scans directories up to `MAX_DEPTH`; mirror it.
+            let child_depth = depth + 1;
+            if child_depth > WATCH_MAX_DEPTH {
+                continue;
+            }
+            if seen.insert(path_key(&path)) {
+                out.push(path.clone());
+                if child_depth < WATCH_MAX_DEPTH {
+                    stack.push((path, child_depth));
+                }
+            }
+        }
+    }
+    out
 }
 
 #[derive(Debug, Serialize)]
@@ -74,12 +151,17 @@ pub async fn watch_workspace(
     for folder in &folders {
         policy.ensure(Path::new(folder), &roots, "watch")?;
     }
-    tokio::task::spawn_blocking(move || watch_blocking(&app, folders))
+    let ignored_dirs = settings.snapshot().ignored_dirs.clone();
+    tokio::task::spawn_blocking(move || watch_blocking(&app, folders, &ignored_dirs))
         .await
         .map_err(|error| error.to_string())?
 }
 
-fn watch_blocking(app: &AppHandle, folders: Vec<String>) -> Result<WatchReport, String> {
+fn watch_blocking(
+    app: &AppHandle,
+    folders: Vec<String>,
+    ignored_dirs: &[String],
+) -> Result<WatchReport, String> {
     // (display, path handed to notify, canonical dedupe key). Watch the
     // raw absolute path: notify reports events with the same prefix, so
     // `strip_root` keeps matching even on Windows where canonicalize
@@ -106,17 +188,20 @@ fn watch_blocking(app: &AppHandle, folders: Vec<String>) -> Result<WatchReport, 
 
     if roots.is_empty() {
         // Everything unmounted: stop watching and leave nothing behind.
-        drop(take_debouncer(app));
+        take_debouncer(app);
         return Ok(WatchReport {
             watched: Vec::new(),
             failed,
         });
     }
 
-    let handler_roots: Vec<PathBuf> = roots
+    let watch_roots: Vec<PathBuf> = roots
         .iter()
         .map(|(_, watch_path, _)| watch_path.clone())
         .collect();
+    let planned = plan_watch_dirs(&watch_roots, ignored_dirs);
+
+    let handler_roots = watch_roots.clone();
     let handler_app = app.clone();
     let mut debouncer = new_debouncer(
         Duration::from_millis(DEBOUNCE_MS),
@@ -129,12 +214,21 @@ fn watch_blocking(app: &AppHandle, folders: Vec<String>) -> Result<WatchReport, 
 
     let mut watched = Vec::new();
     for (display, watch_path, _) in &roots {
-        match debouncer.watch(watch_path, RecursiveMode::Recursive) {
+        match debouncer.watch(watch_path, RecursiveMode::NonRecursive) {
             Ok(()) => watched.push(display.clone()),
             Err(error) => failed.push(WatchFailure {
                 path: display.clone(),
                 error: error.to_string(),
             }),
+        }
+    }
+    for dir in &planned {
+        if let Err(error) = debouncer.watch(dir, RecursiveMode::NonRecursive) {
+            log::error!("cannot watch {}: {error}", dir.display());
+            failed.push(WatchFailure {
+                path: dir.display().to_string(),
+                error: error.to_string(),
+            });
         }
     }
 
@@ -144,26 +238,30 @@ fn watch_blocking(app: &AppHandle, folders: Vec<String>) -> Result<WatchReport, 
         return Ok(WatchReport { watched, failed });
     }
 
-    let old = {
+    {
         let state = app.state::<WorkspaceWatchState>();
         let mut guard = state
             .inner
             .lock()
             .unwrap_or_else(|poisoned| poisoned.into_inner());
-        guard.replace(debouncer)
-    };
-    // Dropping a debouncer joins its thread; never do that under the lock.
-    drop(old);
+        guard.debouncer = Some(debouncer);
+        guard.watched = roots
+            .iter()
+            .map(|(_, watch_path, _)| path_key(watch_path))
+            .chain(planned.iter().map(|path| path_key(path)))
+            .collect();
+    }
     Ok(WatchReport { watched, failed })
 }
 
-fn take_debouncer(app: &AppHandle) -> Option<FullDebouncer> {
+fn take_debouncer(app: &AppHandle) {
     let state = app.state::<WorkspaceWatchState>();
     let mut guard = state
         .inner
         .lock()
         .unwrap_or_else(|poisoned| poisoned.into_inner());
-    guard.take()
+    guard.debouncer = None;
+    guard.watched.clear();
 }
 
 fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
@@ -180,6 +278,9 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
                 .try_state::<SettingsStore>()
                 .map(|settings| settings.snapshot().ignored_dirs.clone())
                 .unwrap_or_default();
+            // A folder created after the plan was built needs its own
+            // (non-recursive) watch; ignored folders stay out of the set.
+            watch_new_dirs(app, roots, &ignored_dirs, &events);
             let changed_paths = collect_file_change_paths(&events, roots, &ignored_dirs);
             if !changed_paths.is_empty() {
                 let _ = app.emit(FILE_CHANGED_EVENT, changed_paths);
@@ -202,9 +303,60 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
                 cache.clear();
             }
             for error in &errors {
-                eprintln!("workspace watcher error: {error}");
+                log::error!("workspace watcher error: {error}");
             }
             let _ = app.emit(WORKSPACE_CHANGED_EVENT, ());
+        }
+    }
+}
+
+/// Add a non-recursive watch for a folder created after the plan was
+/// built. The debouncer itself stays alive (its callback is executing on
+/// the worker thread here), so this only calls into the watcher; the
+/// watched-directory set bounds how often that can happen.
+fn watch_new_dirs(
+    app: &AppHandle,
+    roots: &[PathBuf],
+    ignored_dirs: &[String],
+    events: &[DebouncedEvent],
+) {
+    for event in events {
+        if !matches!(&event.kind, EventKind::Create(CreateKind::Folder)) {
+            continue;
+        }
+        for path in &event.paths {
+            if !path.is_dir() || deepest_relative(path, roots).is_none() {
+                continue;
+            }
+            // An explicitly mounted root may be named like an ignored dir.
+            if let Some(name) = path.file_name().and_then(|name| name.to_str())
+                && is_ignored_dir_name(name, ignored_dirs)
+            {
+                continue;
+            }
+            let key = path_key(path);
+            let state = app.state::<WorkspaceWatchState>();
+            let mut guard = state
+                .inner
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            if guard.watched.contains(&key) {
+                continue;
+            }
+            if guard.watched.len() >= MAX_WATCHED_DIRS {
+                log::warn!(
+                    "watcher budget reached; new directory {} relies on the rescan fallback",
+                    path.display()
+                );
+                continue;
+            }
+            let watched_ok = match guard.debouncer.as_mut() {
+                Some(debouncer) => debouncer.watch(path, RecursiveMode::NonRecursive).is_ok(),
+                None => false,
+            };
+            if watched_ok {
+                guard.watched.insert(key);
+            }
         }
     }
 }
@@ -375,6 +527,66 @@ mod tests {
 
     fn path(text: &str) -> PathBuf {
         PathBuf::from(text)
+    }
+
+    fn temp_dir(name: &str) -> PathBuf {
+        let base =
+            std::env::temp_dir().join(format!("httpc-watch-plan-{}-{name}", std::process::id()));
+        std::fs::create_dir_all(&base).expect("create temp dir");
+        base
+    }
+
+    fn child(parent: &Path, name: &str) -> PathBuf {
+        let path = parent.join(name);
+        std::fs::create_dir_all(&path).expect("create temp child");
+        path
+    }
+
+    #[test]
+    fn plan_skips_ignored_and_hidden_directories() {
+        let root = temp_dir("skip");
+        child(&root, "keep");
+        child(&root, "node_modules");
+        child(&root, ".git");
+        let planned = plan_watch_dirs(std::slice::from_ref(&root), &["node_modules".to_string()]);
+        assert_eq!(planned, vec![root.join("keep")]);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn plan_respects_the_depth_limit() {
+        let root = temp_dir("depth");
+        let mut dir = root.clone();
+        for _ in 0..14 {
+            dir = child(&dir, "lvl");
+        }
+        let planned = plan_watch_dirs(std::slice::from_ref(&root), &[]);
+        // Root is not in the plan; levels 1..=WATCH_MAX_DEPTH are.
+        assert_eq!(planned.len(), WATCH_MAX_DEPTH);
+        assert!(planned.contains(&root.join("lvl").join("lvl").join("lvl")));
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn plan_stops_at_the_watcher_budget() {
+        let root = temp_dir("budget");
+        for i in 0..MAX_WATCHED_DIRS + 2 {
+            child(&root, &format!("dir{i}"));
+        }
+        let planned = plan_watch_dirs(std::slice::from_ref(&root), &[]);
+        assert_eq!(planned.len(), MAX_WATCHED_DIRS);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn plan_dedupes_overlapping_roots() {
+        let root = temp_dir("overlap");
+        let a = child(&root, "a");
+        let b = child(&a, "b");
+        let mut planned = plan_watch_dirs(&[root.clone(), a.clone()], &[]);
+        planned.sort();
+        assert_eq!(planned, vec![a, b]);
+        std::fs::remove_dir_all(&root).unwrap();
     }
 
     #[test]
