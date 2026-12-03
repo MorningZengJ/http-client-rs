@@ -16,7 +16,7 @@ use crate::output_paths;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
 
-use super::ipc::{IpcError, ensure_allowed, file_access_for};
+use super::ipc::{IpcError, ensure_allowed, file_access_for, validated_roots};
 use super::system::script_cache_dir;
 
 /// Payload of a `run` invocation. Bundled so the command keeps a
@@ -77,7 +77,7 @@ pub async fn run(
     } = request;
     let cli_vars = parse_var_assignments(&vars)?;
     let file_path = PathBuf::from(&path);
-    let roots = output_paths::parse_roots(&roots);
+    let roots = validated_roots(&roots, &settings, &policy)?;
     let mut file_access = file_access_for(&file_path, &roots);
     // Copy just the transport/output-relevant bits before any await; the
     // full AppSettings (including `ignored_dirs`) need not be cloned.
@@ -192,7 +192,7 @@ pub async fn run_script(
     // Nested `runRequest` targets resolve like a normal run: the
     // workspace roots plus the context file's own directory. Without
     // this the preview would read files a run refuses.
-    let roots = output_paths::parse_roots(&request.roots);
+    let roots = validated_roots(&request.roots, &settings, &policy)?;
     let context_path = request
         .http_path
         .as_deref()

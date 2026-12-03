@@ -10,7 +10,7 @@ use crate::output_paths;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
 
-use super::ipc::{IpcError, ensure_allowed};
+use super::ipc::{IpcError, ensure_allowed, validated_roots};
 
 /// Whole-buffer IPC limits. They keep a runaway editor buffer or
 /// external file from freezing the webview or exhausting memory; the
@@ -114,7 +114,7 @@ pub async fn index_response_refs(
 ) -> Result<std::collections::BTreeMap<String, String>, IpcError> {
     ensure_allowed(&path, "read", &settings, &policy)?;
     let output = settings.snapshot().response_output.clone();
-    let roots = output_paths::parse_roots(&roots);
+    let roots = validated_roots(&roots, &settings, &policy)?;
     tokio::task::spawn_blocking(move || -> Result<_, IpcError> {
         let http_path = PathBuf::from(&path);
         let dirs = output_paths::configured_dirs(&output, &http_path, &roots);

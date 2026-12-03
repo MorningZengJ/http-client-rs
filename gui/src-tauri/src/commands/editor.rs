@@ -12,7 +12,7 @@ use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
 
 use super::file_io::{RequestSummary, summarize};
-use super::ipc::{IpcError, context_warning, ensure_allowed, file_access_for};
+use super::ipc::{IpcError, context_warning, ensure_allowed, file_access_for, validated_roots};
 
 /// Re-parse the editor buffer to refresh the request list. Returns an
 /// error when the buffer does not parse; the frontend keeps the last
@@ -137,6 +137,7 @@ pub async fn resolve_request(
     policy: tauri::State<'_, PathPolicy>,
 ) -> Result<ResolvedRequest, IpcError> {
     ensure_allowed(&path, "read", &settings, &policy)?;
+    let roots = validated_roots(&roots, &settings, &policy)?;
     resolve_request_inner(path, content, line, environment, roots).await
 }
 
@@ -146,11 +147,10 @@ async fn resolve_request_inner(
     content: String,
     line: usize,
     environment: Option<String>,
-    roots: Vec<String>,
+    roots: Vec<PathBuf>,
 ) -> Result<ResolvedRequest, IpcError> {
     tokio::task::spawn_blocking(move || -> Result<ResolvedRequest, IpcError> {
         let file_path = PathBuf::from(&path);
-        let roots = output_paths::parse_roots(&roots);
         let file_access = file_access_for(&file_path, &roots);
         // The one failure with nothing to copy: the buffer does not
         // parse (the menu may have been built from the last good
@@ -244,6 +244,11 @@ pub async fn jump_file_reference(
     if ensure_allowed(&path, "read", &settings, &policy).is_err() {
         return Ok(None);
     }
+    // A forged root list must not make the output-directory lookup search
+    // outside the workspace; navigation is best-effort, so return `None`.
+    let Ok(roots) = validated_roots(&roots, &settings, &policy) else {
+        return Ok(None);
+    };
     let output = settings.snapshot().response_output.clone();
     let cache = cache.inner().clone();
     let found = tokio::task::spawn_blocking(move || {
@@ -254,7 +259,6 @@ pub async fn jump_file_reference(
                 .unwrap_or_else(|_| reference.clone());
             let name = expanded.trim();
             if output_paths::is_bare_filename(name) {
-                let roots = output_paths::parse_roots(&roots);
                 let dirs = output_paths::configured_dirs(&output, http_path, &roots);
                 if let Some(found) = output_paths::find_output_file(name, &dirs) {
                     return Some(found.to_string_lossy().into_owned());
@@ -354,7 +358,7 @@ mod tests {
             content,
             3,
             None,
-            vec![root.to_string_lossy().into_owned()],
+            vec![root.clone()],
         )
         .await
         .expect_err("an outside body reference is rejected");

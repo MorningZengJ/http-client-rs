@@ -187,6 +187,30 @@ fn approved_output_roots(settings: &SettingsStore) -> Vec<PathBuf> {
     roots
 }
 
+/// Roots the renderer may use for request-controlled file access.
+///
+/// The list a renderer sends is only a hint: every entry must fall inside
+/// a backend-owned root, a session grant, or an approved output directory.
+/// Without this check a compromised renderer could send `roots: ["C:\\"]`
+/// and widen the `< file` / `>> file` allowlist that `run`, the resolution
+/// preview and the script runner enforce.
+pub(super) fn validated_roots(
+    raw: &[String],
+    settings: &SettingsStore,
+    policy: &PathPolicy,
+) -> Result<Vec<PathBuf>, IpcError> {
+    let mut allowed = configured_roots(settings);
+    allowed.extend(approved_output_roots(settings));
+    let roots = crate::output_paths::parse_roots(raw);
+    for root in &roots {
+        policy.ensure(root, &allowed, "read").map_err(|message| {
+            IpcError::new("file_access_denied", message)
+                .with_path(root.to_string_lossy().into_owned())
+        })?;
+    }
+    Ok(roots)
+}
+
 /// Reject a path outside the configured roots and session grants.
 pub(super) fn ensure_allowed(
     path: &str,
@@ -339,6 +363,55 @@ mod tests {
                 &policy
             )
             .is_err()
+        );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn renderer_supplied_roots_must_be_approved() {
+        let root = temp_workspace("roots-guard");
+        let ws = root.join("ws");
+        let outside = root.join("outside");
+        fs::create_dir_all(&ws).unwrap();
+        fs::create_dir_all(&outside).unwrap();
+        let settings = SettingsStore::open(root.join("settings.toml"));
+        settings
+            .add_workspace_root(ws.to_string_lossy().as_ref())
+            .unwrap();
+        let policy = PathPolicy::default();
+
+        let approved = validated_roots(&[ws.to_string_lossy().into_owned()], &settings, &policy)
+            .expect("a configured root is accepted");
+        assert_eq!(approved, vec![ws.clone()]);
+
+        // A forged root outside every root/grant would widen the `< file`
+        // allowlist, so it is rejected rather than used.
+        let forged = validated_roots(
+            &[outside.to_string_lossy().into_owned()],
+            &settings,
+            &policy,
+        )
+        .expect_err("an unapproved root is rejected");
+        assert_eq!(forged.code, "file_access_denied");
+        assert!(forged.message.contains("outside the workspace roots"));
+
+        // Entries the policy cannot use are dropped, never trusted.
+        assert!(
+            validated_roots(&["relative/root".into()], &settings, &policy)
+                .unwrap()
+                .is_empty()
+        );
+
+        // A picker grant makes the same path a valid session root.
+        policy.grant(&outside);
+        assert!(
+            validated_roots(
+                &[outside.to_string_lossy().into_owned()],
+                &settings,
+                &policy
+            )
+            .is_ok()
         );
 
         let _ = fs::remove_dir_all(&root);
