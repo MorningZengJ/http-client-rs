@@ -10,6 +10,7 @@ import {
 } from "react";
 import { Button, Menu, ScrollArea, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { isHeadersPath } from "../editor/fileLanguage";
 import { FileKindIcon } from "./FileKindIcon";
 import {
@@ -29,20 +30,29 @@ import {
   IconTrash,
   IconX,
 } from "@tabler/icons-react";
-import { useStore } from "../store";
+import { useStore, type OpenTab } from "../store";
 import { useLayout } from "../layout";
 import { isPathWithin } from "../path";
 import {
   collapseSelection,
+  flattenRoots,
   flattenVisible,
   indexNodes,
   rangePaths,
   rootEntries,
   topmostPaths,
 } from "../workspaceSelection";
+import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
 import { NewFileDialog } from "./NewFileDialog";
 import { DeleteConfirmDialog, type DeleteCandidate } from "./DeleteConfirmDialog";
 import type { WorkspaceNode } from "../types";
+
+/** Stable empty tab list used while no delete confirmation is open. */
+const NO_TABS: OpenTab[] = [];
+
+/** Big repositories flatten into a windowed list; small trees keep the
+ *  recursive render (fewer wrappers, same DOM as before). */
+const VIRTUALIZE_TREE_AFTER = 400;
 
 interface NodeRowProps {
   node: WorkspaceNode;
@@ -54,6 +64,8 @@ interface NodeRowProps {
   onRowClick: (node: WorkspaceNode, event: ReactMouseEvent<HTMLElement>) => void;
   onRowContextMenu: (node: WorkspaceNode) => void;
   onRequestDelete: () => void;
+  /** Virtualized lists render one flat row per node, without recursion. */
+  withChildren?: boolean;
 }
 
 function RowMenu({
@@ -120,6 +132,7 @@ function NodeRow({
   onRowClick,
   onRowContextMenu,
   onRequestDelete,
+  withChildren = true,
 }: NodeRowProps) {
   const { t } = useTranslation();
   const removeFolder = useStore((s) => s.removeFolder);
@@ -212,7 +225,8 @@ function NodeRow({
           opened={newOpen}
           onClose={() => setNewOpen(false)}
         />
-        {isOpen &&
+        {withChildren &&
+          isOpen &&
           node.children?.map((child) => (
             <NodeRow
               key={child.path}
@@ -333,7 +347,6 @@ export function WorkspaceTree() {
   const roots = useStore((s) => s.workspaceRoots);
   const workspace = useStore((s) => s.workspace);
   const activePath = useStore((s) => s.activePath);
-  const tabs = useStore((s) => s.tabs);
   const addFolder = useStore((s) => s.addFolder);
   const openFilePicker = useStore((s) => s.openFilePicker);
   const rescan = useStore((s) => s.rescanWorkspace);
@@ -377,10 +390,41 @@ export function WorkspaceTree() {
     return merged;
   }, [layoutExpanded, workspace, activePath]);
 
-  // Scroll the selected file into view after each open/tab switch —
-  // one frame later so the derived expansion above is already painted.
+  const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
+  const rootPairs = useMemo(() => rootEntries(roots, workspace), [roots, workspace]);
+  const flat = useMemo(() => flattenVisible(workspace, expanded), [workspace, expanded]);
+  const flatIndex = useMemo(() => new Map(flat.map((node, index) => [node.path, index])), [flat]);
+  const treeRows = useMemo(() => flattenRoots(rootPairs, expanded), [rootPairs, expanded]);
+  const treeRowIndex = useMemo(
+    () =>
+      new Map(
+        treeRows.map((row, index) => [row.kind === "missing" ? row.path : row.node.path, index]),
+      ),
+    [treeRows],
+  );
+  const virtualTree = treeRows.length > VIRTUALIZE_TREE_AFTER;
+  const viewportRef = useRef<HTMLDivElement | null>(null);
+  const virtualizer = useVirtualizer({
+    count: treeRows.length,
+    getScrollElement: () => viewportRef.current,
+    estimateSize: () => 24,
+    overscan: LIST_OVERSCAN,
+    getItemKey: (index) => {
+      const row = treeRows[index];
+      return row.kind === "missing" ? `m:${row.path}` : `n:${row.node.path}`;
+    },
+  });
+
+  // Scroll the selected file into view after each open/tab switch — one
+  // frame later so the derived expansion above is already painted. In the
+  // windowed tree the row may not be mounted, so scroll by index instead.
   useEffect(() => {
     if (!activePath) return;
+    if (virtualTree) {
+      const index = treeRowIndex.get(activePath);
+      if (index !== undefined) virtualizer.scrollToIndex(index, { align: "auto" });
+      return;
+    }
     const frame = requestAnimationFrame(() => {
       const rows = document.querySelectorAll<HTMLElement>("[data-path]");
       for (const row of rows) {
@@ -391,16 +435,15 @@ export function WorkspaceTree() {
       }
     });
     return () => cancelAnimationFrame(frame);
-  }, [activePath, workspace]);
-
-  const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
-  const rootPairs = useMemo(() => rootEntries(roots, workspace), [roots, workspace]);
-  const flat = useMemo(() => flattenVisible(workspace, expanded), [workspace, expanded]);
-  const flatIndex = useMemo(() => new Map(flat.map((node, index) => [node.path, index])), [flat]);
+  }, [activePath, workspace, virtualTree, treeRowIndex, virtualizer]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<{ items: DeleteCandidate[] } | null>(null);
+  // Open tabs are only read by the delete confirmation (unsaved-change
+  // warning). Returning a stable empty list while it is closed keeps the
+  // keystroke-driven `tabs` replacement from re-rendering the whole tree.
+  const tabs = useStore((s) => (confirm ? s.tabs : NO_TABS));
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -640,7 +683,12 @@ export function WorkspaceTree() {
           </div>
         </div>
       ) : (
-        <ScrollArea.Autosize className="tree-scroll" mah="100%" offsetScrollbars>
+        <ScrollArea.Autosize
+          className="tree-scroll"
+          mah="100%"
+          offsetScrollbars
+          viewportRef={viewportRef}
+        >
           <div
             className="tree-content"
             onClick={(event) => {
@@ -650,32 +698,70 @@ export function WorkspaceTree() {
               }
             }}
           >
-            {rootPairs.map(({ root, node }) =>
-              node ? (
-                <NodeRow
-                  key={node.path}
-                  node={node}
-                  depth={0}
-                  expanded={expanded}
-                  toggle={toggle}
-                  activePath={activePath}
-                  selected={selected}
-                  onRowClick={handleRowClick}
-                  onRowContextMenu={handleRowContextMenu}
-                  onRequestDelete={requestDelete}
-                />
-              ) : (
-                <MissingRootRow
-                  key={root}
-                  path={root}
-                  onRemove={(path) => void removeFolder(path)}
-                />
-              ),
-            )}
-            {fileCount === 0 && workspace.length > 0 && (
-              <Text size="xs" c="dimmed" p="sm">
-                {t("workspace.noFiles")}
-              </Text>
+            {virtualTree ? (
+              <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+                {virtualizer.getVirtualItems().map((item) => {
+                  const row = treeRows[item.index];
+                  return (
+                    <div
+                      key={item.key}
+                      data-index={item.index}
+                      ref={virtualizer.measureElement}
+                      style={virtualRowStyle(item)}
+                    >
+                      {row.kind === "missing" ? (
+                        <MissingRootRow
+                          path={row.path}
+                          onRemove={(path) => void removeFolder(path)}
+                        />
+                      ) : (
+                        <NodeRow
+                          node={row.node}
+                          depth={row.depth}
+                          expanded={expanded}
+                          toggle={toggle}
+                          activePath={activePath}
+                          selected={selected}
+                          onRowClick={handleRowClick}
+                          onRowContextMenu={handleRowContextMenu}
+                          onRequestDelete={requestDelete}
+                          withChildren={false}
+                        />
+                      )}
+                    </div>
+                  );
+                })}
+              </div>
+            ) : (
+              <>
+                {rootPairs.map(({ root, node }) =>
+                  node ? (
+                    <NodeRow
+                      key={node.path}
+                      node={node}
+                      depth={0}
+                      expanded={expanded}
+                      toggle={toggle}
+                      activePath={activePath}
+                      selected={selected}
+                      onRowClick={handleRowClick}
+                      onRowContextMenu={handleRowContextMenu}
+                      onRequestDelete={requestDelete}
+                    />
+                  ) : (
+                    <MissingRootRow
+                      key={root}
+                      path={root}
+                      onRemove={(path) => void removeFolder(path)}
+                    />
+                  ),
+                )}
+                {fileCount === 0 && workspace.length > 0 && (
+                  <Text size="xs" c="dimmed" p="sm">
+                    {t("workspace.noFiles")}
+                  </Text>
+                )}
+              </>
             )}
           </div>
         </ScrollArea.Autosize>

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   collapseSelection,
+  flattenRoots,
   flattenVisible,
   indexNodes,
   pathsTouchedBy,
@@ -61,6 +62,32 @@ describe("flattenVisible", () => {
       "C:/ws/sub/deep/d.http",
       "C:/ws/b.http",
     ]);
+  });
+});
+
+describe("flattenRoots", () => {
+  const pairs = rootEntries(["C:/ws", "C:/missing"], tree);
+
+  it("keeps missing mounts in render order", () => {
+    const rows = flattenRoots(pairs, new Set(["C:/ws"]));
+    expect(
+      rows.map((row) => (row.kind === "missing" ? `missing:${row.path}` : row.node.path)),
+    ).toEqual(["C:/ws", "C:/ws/a.http", "C:/ws/sub", "C:/ws/b.http", "missing:C:/missing"]);
+  });
+
+  it("only descends into expanded directories", () => {
+    const rows = flattenRoots(pairs, new Set(["C:/ws", "C:/ws/sub"]));
+    expect(rows.map((row) => (row.kind === "node" ? row.node.path : row.path))).toEqual([
+      "C:/ws",
+      "C:/ws/a.http",
+      "C:/ws/sub",
+      "C:/ws/sub/c.rest",
+      "C:/ws/sub/deep",
+      "C:/ws/b.http",
+      "C:/missing",
+    ]);
+    const sub = rows.find((row) => row.kind === "node" && row.node.path === "C:/ws/sub");
+    expect(sub?.kind === "node" && sub.depth).toBe(1);
   });
 });
 

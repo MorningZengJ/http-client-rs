@@ -29,6 +29,30 @@ export function flattenVisible(nodes: WorkspaceNode[], expanded: ReadonlySet<str
   return out;
 }
 
+/** One row of the flattened render list (missing mounts included). */
+export type TreeRow =
+  { kind: "missing"; path: string } | { kind: "node"; node: WorkspaceNode; depth: number };
+
+/**
+ * Flatten mounted roots into render order for windowed rendering.
+ * Unlike `flattenVisible`, this keeps stale (missing) roots — they are
+ * rows the tree shows so the user can remove them.
+ */
+export function flattenRoots(rootPairs: RootEntry[], expanded: ReadonlySet<string>): TreeRow[] {
+  const out: TreeRow[] = [];
+  const walk = (node: WorkspaceNode, depth: number) => {
+    out.push({ kind: "node", node, depth });
+    if (node.is_dir && expanded.has(node.path)) {
+      for (const child of node.children ?? []) walk(child, depth + 1);
+    }
+  };
+  for (const pair of rootPairs) {
+    if (pair.node) walk(pair.node, 0);
+    else out.push({ kind: "missing", path: pair.root });
+  }
+  return out;
+}
+
 /** Inclusive visible range between two rows, regardless of direction. */
 export function rangePaths(flat: FlatNode[], anchor: string, target: string): string[] | null {
   const a = flat.findIndex((node) => node.path === anchor);

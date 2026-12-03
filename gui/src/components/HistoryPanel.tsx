@@ -1,10 +1,16 @@
 import { Menu } from "@mantine/core";
 import { IconX } from "@tabler/icons-react";
-import { useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useTranslation } from "react-i18next";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStore } from "../store";
 import type { HistoryEntry } from "../types";
+import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
 import { RequestActionItems } from "./RequestActions";
+
+/** Below this many rows the plain list renders; virtualizing tiny lists
+ *  only adds wrappers without saving layout work. */
+const VIRTUALIZE_AFTER = 60;
 
 interface HistoryGroup {
   path: string;
@@ -123,31 +129,107 @@ function HistoryRow({ entry, selected }: { entry: HistoryEntry; selected: boolea
   );
 }
 
+/** One renderable line: a file group header or a history entry. */
+type HistoryRowItem =
+  { kind: "header"; path: string; fileName: string } | { kind: "entry"; entry: HistoryEntry };
+
+/** Flatten grouped history into the row sequence the virtualizer counts. */
+function flattenHistory(groups: HistoryGroup[]): HistoryRowItem[] {
+  const rows: HistoryRowItem[] = [];
+  for (const group of groups) {
+    rows.push({ kind: "header", path: group.path, fileName: group.fileName });
+    for (const entry of group.items) rows.push({ kind: "entry", entry });
+  }
+  return rows;
+}
+
+function HistoryRowItemView({
+  row,
+  selectedId,
+}: {
+  row: HistoryRowItem;
+  selectedId: string | null;
+}) {
+  if (row.kind === "header") {
+    return (
+      <div className="panel-label history-group" title={row.path}>
+        {row.fileName}
+      </div>
+    );
+  }
+  return <HistoryRow entry={row.entry} selected={row.entry.id === selectedId} />;
+}
+
 /**
  * Global request-history list — the selection source for the Request
  * and Response panels. Deleting a row only drops the record; the
  * source `.http` file is never touched (and rows never open files, so
  * a stale path after a rename is harmless).
+ *
+ * Long histories render only the visible rows (group headers + entries
+ * are one flat row sequence); short ones keep the plain markup.
  */
 export function HistoryPanel() {
   const { t } = useTranslation();
   const history = useStore((s) => s.history);
   const selectedId = useStore((s) => s.selectedHistoryId);
-  const groups = groupHistory(history);
+  const groups = useMemo(() => groupHistory(history), [history]);
+  const rows = useMemo(() => flattenHistory(groups), [groups]);
+  const virtual = rows.length > VIRTUALIZE_AFTER;
+  const scrollRef = useRef<HTMLDivElement | null>(null);
+
+  const virtualizer = useVirtualizer({
+    count: rows.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: (index) => (rows[index]?.kind === "header" ? 26 : 54),
+    overscan: LIST_OVERSCAN,
+    getItemKey: (index) => {
+      const row = rows[index];
+      return row.kind === "header" ? `h:${row.path}` : row.entry.id;
+    },
+  });
+
+  // Keep the selected entry visible after keyboard/programmatic selection.
+  useEffect(() => {
+    if (!virtual || !selectedId) return;
+    const index = rows.findIndex((row) => row.kind === "entry" && row.entry.id === selectedId);
+    if (index >= 0) virtualizer.scrollToIndex(index, { align: "auto" });
+  }, [selectedId, rows, virtual, virtualizer]);
 
   return (
-    <aside className="request-rail history-panel">
+    <aside className="request-rail history-panel" ref={scrollRef}>
       {history.length === 0 && <div className="rail-empty">{t("history.empty")}</div>}
-      {groups.map((group) => (
-        <div key={group.path}>
-          <div className="panel-label history-group" title={group.path}>
-            {group.fileName}
-          </div>
-          {group.items.map((entry) => (
-            <HistoryRow key={entry.id} entry={entry} selected={entry.id === selectedId} />
+      {history.length > 0 && !virtual && (
+        <>
+          {groups.map((group) => (
+            <div key={group.path}>
+              <div className="panel-label history-group" title={group.path}>
+                {group.fileName}
+              </div>
+              {group.items.map((entry) => (
+                <HistoryRow key={entry.id} entry={entry} selected={entry.id === selectedId} />
+              ))}
+            </div>
+          ))}
+        </>
+      )}
+      {virtual && (
+        <div
+          className="history-virtual"
+          style={{ height: virtualizer.getTotalSize(), position: "relative" }}
+        >
+          {virtualizer.getVirtualItems().map((item) => (
+            <div
+              key={item.key}
+              data-index={item.index}
+              ref={virtualizer.measureElement}
+              style={virtualRowStyle(item)}
+            >
+              <HistoryRowItemView row={rows[item.index]} selectedId={selectedId} />
+            </div>
           ))}
         </div>
-      ))}
+      )}
     </aside>
   );
 }

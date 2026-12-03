@@ -1,10 +1,12 @@
 import { useEffect, useRef, type ReactElement, type UIEvent } from "react";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { useVirtualizer } from "@tanstack/react-virtual";
 import { useStore } from "../store";
 import type { ScriptConsoleEntry } from "../consolePayload";
 import { statusClass } from "../format";
 import { formatFrame, isLocalFrame, traceSummaryText } from "../scriptDebug";
+import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
 import { LogsView } from "./LogsView";
 import type { RunErrorDto, ScriptFrame, ScriptTrace } from "../types";
 
@@ -12,6 +14,9 @@ import type { RunErrorDto, ScriptFrame, ScriptTrace } from "../types";
  *  new entries only auto-scroll while pinned, so reading history is
  *  never interrupted. */
 const PINNED_THRESHOLD = 48;
+
+/** Console blocks are tall; virtualize once a few runs have piled up. */
+const VIRTUALIZE_AFTER = 10;
 
 /**
  * Script console tool window: entries accumulate for the app's
@@ -31,6 +36,17 @@ export function ScriptConsole(): ReactElement {
   // True while the viewport hugs the bottom; scroll events update it,
   // entry updates consume it (see the effect below).
   const pinned = useRef(true);
+  const virtual = entries.length > VIRTUALIZE_AFTER;
+
+  // Entries are variable-height blocks (error stacks, traces, log bodies),
+  // so they are measured after mount rather than estimated once.
+  const virtualizer = useVirtualizer({
+    count: entries.length,
+    getScrollElement: () => scrollRef.current,
+    estimateSize: () => 200,
+    overscan: LIST_OVERSCAN,
+    getItemKey: (index) => index,
+  });
 
   // The panel only mounts while visible; rendering the entries is the
   // read that clears the stripe dot.
@@ -40,11 +56,14 @@ export function ScriptConsole(): ReactElement {
 
   // Follow new output while the user is at the bottom.
   useEffect(() => {
-    const el = scrollRef.current;
-    if (el && pinned.current) {
-      el.scrollTop = el.scrollHeight;
+    if (!pinned.current) return;
+    if (virtual) {
+      if (entries.length > 0) virtualizer.scrollToIndex(entries.length - 1, { align: "end" });
+      return;
     }
-  }, [entries]);
+    const el = scrollRef.current;
+    if (el) el.scrollTop = el.scrollHeight;
+  }, [entries, virtual, virtualizer]);
 
   const onScroll = (event: UIEvent<HTMLDivElement>) => {
     const el = event.currentTarget;
@@ -72,6 +91,20 @@ export function ScriptConsole(): ReactElement {
       <div className="script-console-scroll" ref={scrollRef} onScroll={onScroll}>
         {entries.length === 0 ? (
           <div className="resp-empty">{t("console.empty")}</div>
+        ) : virtual ? (
+          <div style={{ height: virtualizer.getTotalSize(), position: "relative" }}>
+            {virtualizer.getVirtualItems().map((item) => (
+              <div
+                key={item.key}
+                data-index={item.index}
+                ref={virtualizer.measureElement}
+                // Virtual rows lose the flex `gap`; keep the same spacing.
+                style={{ ...virtualRowStyle(item), paddingBottom: 10 }}
+              >
+                <ConsoleEntryBlock entry={entries[item.index]} />
+              </div>
+            ))}
+          </div>
         ) : (
           entries.map((entry, index) => <ConsoleEntryBlock key={index} entry={entry} />)
         )}
