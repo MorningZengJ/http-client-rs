@@ -12,9 +12,7 @@ describe("normalizePath", () => {
 
   it("strips the Windows verbatim prefix", () => {
     expect(normalizePath("\\\\?\\C:\\ws\\a.http")).toBe("c:/ws/a.http");
-    expect(normalizePath("\\\\?\\UNC\\server\\share\\a.http")).toBe(
-      "//server/share/a.http",
-    );
+    expect(normalizePath("\\\\?\\UNC\\server\\share\\a.http")).toBe("//server/share/a.http");
   });
 });
 

@@ -27,15 +27,9 @@ export const httpMonarchTokenizer: Monaco.languages.IMonarchLanguage = {
       [/^[ \t]*[A-Za-z][A-Za-z0-9-]*:[ \t]*$/, "attribute.name"],
       // Header with a value. The `(?!\/\/)` guard keeps a bare
       // `https://...` request line from being read as a header.
-      [
-        /^[ \t]*[A-Za-z][A-Za-z0-9-]*:(?!\/\/)/,
-        { token: "attribute.name", next: "@headerValue" },
-      ],
+      [/^[ \t]*[A-Za-z][A-Za-z0-9-]*:(?!\/\/)/, { token: "attribute.name", next: "@headerValue" }],
       // HTTP methods (word-bounded so URLs never match)
-      [
-        /\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|PURGE)\b/,
-        "keyword",
-      ],
+      [/\b(?:GET|POST|PUT|DELETE|PATCH|HEAD|OPTIONS|TRACE|PURGE)\b/, "keyword"],
       // File body references: < ./file.json
       [/<[ \t]+\S+/, "string"],
       // Extraction rules: > name = source

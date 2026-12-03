@@ -8,8 +8,7 @@ import { registerHttpLanguage } from "../editor/httpLanguage";
 // before the first viewer instance mounts (same pattern as TabContent).
 registerHttpLanguage();
 
-const DEFAULT_FONT_FAMILY =
-  "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace";
+const DEFAULT_FONT_FAMILY = "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace";
 const DEFAULT_FONT_SIZE = 13;
 
 /** JSON → `json`, markup → `xml`, everything else → plain text. */

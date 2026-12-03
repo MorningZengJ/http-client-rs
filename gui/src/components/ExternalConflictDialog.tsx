@@ -40,8 +40,7 @@ export function ExternalConflictDialog() {
 
   const deleted = conflict.diskContent === null;
   const canSmart = !deleted && conflict.merged !== null;
-  const canManual =
-    !deleted && conflict.merged === null && !conflict.mergeUnavailable;
+  const canManual = !deleted && conflict.merged === null && !conflict.mergeUnavailable;
 
   const reload = async () => {
     setBusy(true);

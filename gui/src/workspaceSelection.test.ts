@@ -51,10 +51,7 @@ describe("flattenVisible", () => {
   });
 
   it("includes children of every expanded directory", () => {
-    const flat = flattenVisible(
-      tree,
-      new Set(["C:/ws", "C:/ws/sub", "C:/ws/sub/deep"]),
-    );
+    const flat = flattenVisible(tree, new Set(["C:/ws", "C:/ws/sub", "C:/ws/sub/deep"]));
     expect(flat.map((node) => node.path)).toEqual([
       "C:/ws",
       "C:/ws/a.http",
@@ -71,40 +68,26 @@ describe("rangePaths", () => {
   const flat = flattenVisible(tree, new Set(["C:/ws", "C:/ws/sub"]));
 
   it("selects inclusively in either direction", () => {
-    expect(rangePaths(flat, "C:/ws/a.http", "C:/ws/sub")).toEqual([
-      "C:/ws/a.http",
-      "C:/ws/sub",
-    ]);
-    expect(rangePaths(flat, "C:/ws/sub", "C:/ws/a.http")).toEqual([
-      "C:/ws/a.http",
-      "C:/ws/sub",
-    ]);
+    expect(rangePaths(flat, "C:/ws/a.http", "C:/ws/sub")).toEqual(["C:/ws/a.http", "C:/ws/sub"]);
+    expect(rangePaths(flat, "C:/ws/sub", "C:/ws/a.http")).toEqual(["C:/ws/a.http", "C:/ws/sub"]);
   });
 
   it("returns null when an endpoint is hidden or gone", () => {
-    expect(
-      rangePaths(flat, "C:/ws/sub/deep/d.http", "C:/ws/b.http"),
-    ).toBeNull();
+    expect(rangePaths(flat, "C:/ws/sub/deep/d.http", "C:/ws/b.http")).toBeNull();
     expect(rangePaths(flat, "C:/ws/missing", "C:/ws/b.http")).toBeNull();
   });
 });
 
 describe("topmostPaths", () => {
   it("drops selected descendants of a selected folder", () => {
-    expect(
-      topmostPaths([
-        "C:/ws/a.http",
-        "C:/ws",
-        "C:/ws/sub/c.rest",
-        "C:/other",
-      ]),
-    ).toEqual(["C:/ws", "C:/other"]);
+    expect(topmostPaths(["C:/ws/a.http", "C:/ws", "C:/ws/sub/c.rest", "C:/other"])).toEqual([
+      "C:/ws",
+      "C:/other",
+    ]);
   });
 
   it("deduplicates with Windows path semantics", () => {
-    expect(topmostPaths(["C:\\WS\\a.http", "c:/ws/A.HTTP"])).toEqual([
-      "C:\\WS\\a.http",
-    ]);
+    expect(topmostPaths(["C:\\WS\\a.http", "c:/ws/A.HTTP"])).toEqual(["C:\\WS\\a.http"]);
   });
 });
 
@@ -119,11 +102,7 @@ describe("indexNodes", () => {
 describe("rootEntries", () => {
   it("preserves mount order and flags missing roots", () => {
     const entries = rootEntries(["C:/ws", "C:/missing", "c:\\WS"], tree);
-    expect(entries.map((entry) => entry.root)).toEqual([
-      "C:/ws",
-      "C:/missing",
-      "c:\\WS",
-    ]);
+    expect(entries.map((entry) => entry.root)).toEqual(["C:/ws", "C:/missing", "c:\\WS"]);
     expect(entries[0].node?.path).toBe("C:/ws");
     expect(entries[1].node).toBeNull();
     expect(entries[2].node?.path).toBe("C:/ws");
@@ -134,12 +113,7 @@ describe("pathsTouchedBy", () => {
   it("matches every tab under a selected folder or file", () => {
     expect(
       pathsTouchedBy(
-        [
-          "C:/ws/a.http",
-          "C:/ws/sub/c.rest",
-          "C:/ws2/b.http",
-          "C:/ws/a.http2",
-        ],
+        ["C:/ws/a.http", "C:/ws/sub/c.rest", "C:/ws2/b.http", "C:/ws/a.http2"],
         ["C:/ws/a.http", "C:/ws/sub"],
       ),
     ).toEqual(["C:/ws/a.http", "C:/ws/sub/c.rest"]);

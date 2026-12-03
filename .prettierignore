@@ -1,0 +1,7 @@
+# Build output and generated assets are never formatted.
+gui/dist/
+gui/node_modules/
+gui/src-tauri/gen/
+gui/src-tauri/target/
+gui/public/tree-sitter*.wasm
+gui/package-lock.json

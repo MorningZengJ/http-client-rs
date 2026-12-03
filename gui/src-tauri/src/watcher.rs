@@ -518,7 +518,9 @@ mod tests {
         assert!(kind_changes_file_content(&EventKind::Create(
             CreateKind::File
         )));
-        assert!(kind_changes_file_content(&EventKind::Remove(RemoveKind::File)));
+        assert!(kind_changes_file_content(&EventKind::Remove(
+            RemoveKind::File
+        )));
         assert!(kind_changes_file_content(&EventKind::Modify(
             ModifyKind::Data(DataChange::Content)
         )));
@@ -546,12 +548,7 @@ mod tests {
             &roots,
             &[],
         ));
-        assert!(path_in_watched_tree(
-            &path("ws/.env"),
-            &modify,
-            &roots,
-            &[],
-        ));
+        assert!(path_in_watched_tree(&path("ws/.env"), &modify, &roots, &[],));
         assert!(!path_in_watched_tree(
             &path("ws/.git/config"),
             &modify,

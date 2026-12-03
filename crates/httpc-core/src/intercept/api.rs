@@ -131,7 +131,8 @@ fn headers_from_value_str(value: &Value) -> std::result::Result<Vec<(String, Str
 }
 
 fn headers_from_value(value: &Value, file: &Path, phase: &str) -> Result<Vec<(String, String)>> {
-    headers_from_value_str(value).map_err(|message| error(file, phase, format!("{phase}: {message}")))
+    headers_from_value_str(value)
+        .map_err(|message| error(file, phase, format!("{phase}: {message}")))
 }
 
 /// The request object a hook sees.
@@ -226,8 +227,9 @@ pub(crate) fn request_from_value(
                         format!("{phase}: {}", type_error("url", "a string", val)),
                     )
                 })?;
-                Url::parse(text)
-                    .map_err(|err| error(file, phase, format!("{phase}: invalid url {text:?}: {err}")))?;
+                Url::parse(text).map_err(|err| {
+                    error(file, phase, format!("{phase}: invalid url {text:?}: {err}"))
+                })?;
                 result.url = text.to_string();
             }
             "headers" => {
@@ -274,8 +276,7 @@ pub(crate) fn request_from_value_fresh(value: &Value) -> std::result::Result<Htt
     let method = match obj.get("method") {
         None => return Err("`method` is required".to_string()),
         Some(Value::String(text)) if !text.is_empty() => {
-            Method::from_bytes(text.as_bytes())
-                .map_err(|_| format!("invalid method {text:?}"))?;
+            Method::from_bytes(text.as_bytes()).map_err(|_| format!("invalid method {text:?}"))?;
             text.clone()
         }
         Some(Value::String(_)) => return Err("`method` must be a non-empty string".to_string()),
@@ -337,7 +338,10 @@ pub(crate) fn response_to_value(response: &ExecResponse) -> Value {
         "body".into(),
         Value::String(String::from_utf8_lossy(&response.body).into_owned()),
     );
-    map.insert("elapsedMs".into(), Value::from(response.elapsed.as_millis() as u64));
+    map.insert(
+        "elapsedMs".into(),
+        Value::from(response.elapsed.as_millis() as u64),
+    );
     Value::Object(map)
 }
 
@@ -392,7 +396,11 @@ pub(crate) fn response_from_value(
                     )
                 })?;
                 result.status = u16::try_from(number).map_err(|_| {
-                    error(file, phase, format!("{phase}: `status` out of range: {number}"))
+                    error(
+                        file,
+                        phase,
+                        format!("{phase}: `status` out of range: {number}"),
+                    )
                 })?;
             }
             "reason" => {
@@ -434,8 +442,7 @@ pub(crate) fn response_from_value(
                         ),
                     )
                 })?;
-                let unchanged =
-                    baseline.get("body").and_then(Value::as_str) == Some(text);
+                let unchanged = baseline.get("body").and_then(Value::as_str) == Some(text);
                 result.body = if unchanged {
                     // Untouched (or rewritten identically): keep the
                     // exact original bytes, even for binary payloads.
@@ -511,7 +518,10 @@ mod tests {
             "onRequest",
         )
         .expect("round trip");
-        assert_eq!(back.headers, request.headers, "set-cookie splits back to pairs");
+        assert_eq!(
+            back.headers, request.headers,
+            "set-cookie splits back to pairs"
+        );
     }
 
     #[test]
@@ -526,7 +536,10 @@ mod tests {
             "onRequest",
         )
         .unwrap();
-        assert_eq!(back.headers, request.headers, "duplicate headers stay unjoined");
+        assert_eq!(
+            back.headers, request.headers,
+            "duplicate headers stay unjoined"
+        );
         assert_eq!(back.method, "GET");
     }
 
@@ -562,10 +575,11 @@ mod tests {
                 .count(),
             1
         );
-        assert!(back
-            .headers
-            .iter()
-            .any(|(k, v)| k == "X-Tag" && v == "one, two"));
+        assert!(
+            back.headers
+                .iter()
+                .any(|(k, v)| k == "X-Tag" && v == "one, two")
+        );
         assert_eq!(
             back.headers
                 .iter()
@@ -586,8 +600,14 @@ mod tests {
             "onRequest",
         )
         .expect_err("method: 42 must block");
-        assert!(err.to_string().contains("onRequest"), "phase in message: {err}");
-        assert!(err.to_string().contains("(got number)"), "actual kind: {err}");
+        assert!(
+            err.to_string().contains("onRequest"),
+            "phase in message: {err}"
+        );
+        assert!(
+            err.to_string().contains("(got number)"),
+            "actual kind: {err}"
+        );
 
         let baseline = request_to_value(&request);
         let mut bad_url = baseline.clone();
@@ -664,7 +684,10 @@ mod tests {
             "onResponse",
         )
         .expect_err("status must be an integer");
-        assert!(err.to_string().contains("must be an integer (got string)"), "actual kind: {err}");
+        assert!(
+            err.to_string().contains("must be an integer (got string)"),
+            "actual kind: {err}"
+        );
     }
 
     #[test]

@@ -2,14 +2,10 @@ import { create } from "zustand";
 import { getVersion } from "@tauri-apps/api/app";
 import { isTauri } from "@tauri-apps/api/core";
 import { relaunch } from "@tauri-apps/plugin-process";
-import {
-  check,
-  type DownloadEvent,
-  type Update,
-} from "@tauri-apps/plugin-updater";
+import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updater";
 import { api } from "./api";
 import i18n, { DEFAULT_LANGUAGE } from "./i18n";
-import { isMockRequested } from "./mock";
+import { isMockRequested } from "./devMockGate";
 import { useStore } from "./store";
 
 /**
@@ -139,9 +135,7 @@ function canAutoCheck(): boolean {
 }
 
 function busyPhase(phase: UpdatePhase): boolean {
-  return (
-    phase === "downloading" || phase === "downloaded" || phase === "installing"
-  );
+  return phase === "downloading" || phase === "downloaded" || phase === "installing";
 }
 
 function applyProgress(event: DownloadEvent): void {
@@ -176,10 +170,7 @@ function readNotesByLanguage(
  * Pick the notes for the active UI language. Missing translations fall
  * back to English, then to the plain `notes` field of the manifest.
  */
-export function resolveUpdateNotes(
-  info: UpdateInfo,
-  language: string,
-): string | null {
+export function resolveUpdateNotes(info: UpdateInfo, language: string): string | null {
   if (!info.bodyI18n) return info.body;
   return info.bodyI18n[language] ?? info.bodyI18n[DEFAULT_LANGUAGE] ?? info.body;
 }
@@ -239,8 +230,7 @@ export const useUpdates = create<UpdatesState>((set, get) => {
           return;
         }
 
-        const skipped =
-          trigger !== "manual" && next.version === get().skippedVersion;
+        const skipped = trigger !== "manual" && next.version === get().skippedVersion;
         if (skipped) {
           await closeActive();
           set({

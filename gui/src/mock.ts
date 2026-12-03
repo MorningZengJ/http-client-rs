@@ -1,8 +1,8 @@
 /**
  * Design-review seed: open `/#mock` in dev to populate the UI with fake
- * data (list + editor + response readout) without a backend. Only runs
- * when `import.meta.env.DEV`, so it is tree-shaken from production
- * builds.
+ * data (list + editor + response readout) without a backend. Loaded with a
+ * dynamic import from the `isMockRequested()` branch, so production builds
+ * never include it.
  */
 import type { AppState } from "./store";
 import { makeHistoryId } from "./history";
@@ -18,8 +18,7 @@ import type { AppSettings, HistoryEntry, RunResult } from "./types";
 const mockSettings: AppSettings = {
   request_timeout_secs: 30,
   auto_save_idle_secs: 0,
-  font_family:
-    "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace",
+  font_family: "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace",
   font_size: 13,
   completion_ignore_case: true,
   word_wrap: true,
@@ -53,14 +52,6 @@ const mockSettings: AppSettings = {
   editor_colors: { ...DEFAULT_EDITOR_COLORS },
 };
 
-export function isMockRequested(): boolean {
-  return (
-    import.meta.env.DEV &&
-    (window.location.hash === "#mock" ||
-      window.location.hash === "#mock-empty")
-  );
-}
-
 /** Design-review seed for the notifications panel + banner queue:
  *  error/warning/info rows across sources, including one long
  *  multi-line error (for the detail disclosure) and four banner-
@@ -93,11 +84,22 @@ export function mockNotifications(): void {
       5_000,
     ),
     row(
-      { level: "error", title: "拦截器错误", detail: "interceptor auth.interceptor.js failed: ReferenceError: sig is not defined", source: "Run", read: true },
+      {
+        level: "error",
+        title: "拦截器错误",
+        detail: "interceptor auth.interceptor.js failed: ReferenceError: sig is not defined",
+        source: "Run",
+        read: true,
+      },
       60_000,
     ),
     row(
-      { level: "warning", title: "Save failed", detail: "alarms.http — Access is denied (os error 5)", source: "Save" },
+      {
+        level: "warning",
+        title: "Save failed",
+        detail: "alarms.http — Access is denied (os error 5)",
+        source: "Save",
+      },
       180_000,
     ),
     row(
@@ -105,14 +107,19 @@ export function mockNotifications(): void {
         level: "error",
         title: "Request failed",
         detail:
-          "invalid header at C:\\demo\\2611.http:6:\n" +
-          "expected 'Name: Value', found \"1\"",
+          "invalid header at C:\\demo\\2611.http:6:\n" + "expected 'Name: Value', found \"1\"",
         source: "Run",
       },
       300_000,
     ),
     row(
-      { level: "info", title: "Workspace rescanned", detail: "4 .http files", source: "Scan", read: true },
+      {
+        level: "info",
+        title: "Workspace rescanned",
+        detail: "4 .http files",
+        source: "Scan",
+        read: true,
+      },
       600_000,
     ),
   ];

@@ -1,29 +1,20 @@
 import { describe, expect, it } from "vitest";
 import en from "./en";
-import i18n, {
-  DEFAULT_LANGUAGE,
-  LANGUAGES,
-  normalizeLocale,
-  resolveLanguage,
-} from "./index";
+import i18n, { DEFAULT_LANGUAGE, LANGUAGES, normalizeLocale, resolveLanguage } from "./index";
 
 function flatten(value: unknown, prefix = ""): string[] {
   if (value === null || typeof value !== "object") {
     return prefix ? [prefix] : [];
   }
-  return Object.entries(value as Record<string, unknown>).flatMap(
-    ([key, child]) => {
-      const path = prefix ? `${prefix}.${key}` : key;
-      return flatten(child, path);
-    },
-  );
+  return Object.entries(value as Record<string, unknown>).flatMap(([key, child]) => {
+    const path = prefix ? `${prefix}.${key}` : key;
+    return flatten(child, path);
+  });
 }
 
 /** `key_one`/`key_other` are locale-specific plural forms. */
 function normalizeKeys(keys: string[]): string[] {
-  return keys
-    .map((key) => key.replace(/_(zero|one|two|few|many|other)$/, ""))
-    .sort();
+  return keys.map((key) => key.replace(/_(zero|one|two|few|many|other)$/, "")).sort();
 }
 
 describe("i18n", () => {
@@ -66,9 +57,7 @@ describe("i18n", () => {
     const englishKeys = normalizeKeys(flatten(en));
     expect(englishKeys.length).toBeGreaterThan(0);
     for (const entry of LANGUAGES) {
-      expect(normalizeKeys(flatten(entry.resource)), entry.code).toEqual(
-        englishKeys,
-      );
+      expect(normalizeKeys(flatten(entry.resource)), entry.code).toEqual(englishKeys);
     }
   });
 

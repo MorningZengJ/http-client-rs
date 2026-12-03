@@ -3,16 +3,10 @@ import { IconDownload } from "@tabler/icons-react";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
 import { useUpdates } from "../../../updates";
-import {
-  SettingsRow,
-  SettingsSection,
-  SettingsStatus,
-  SettingsSwitch,
-} from "../primitives";
+import { SettingsRow, SettingsSection, SettingsStatus, SettingsSwitch } from "../primitives";
 import type { SectionProps } from "./sectionProps";
 
-const RELEASES_URL =
-  "https://github.com/MorningZengJ/http-client-rs/releases";
+const RELEASES_URL = "https://github.com/MorningZengJ/http-client-rs/releases";
 
 async function openReleases(): Promise<void> {
   try {
@@ -83,9 +77,7 @@ export function UpdateSettings({ draft, patch }: SectionProps) {
           description={
             lastCheckedAt
               ? t("updates.lastChecked", {
-                  time: new Date(lastCheckedAt).toLocaleTimeString(
-                    i18n.language,
-                  ),
+                  time: new Date(lastCheckedAt).toLocaleTimeString(i18n.language),
                 })
               : undefined
           }
@@ -95,11 +87,7 @@ export function UpdateSettings({ draft, patch }: SectionProps) {
               v{currentVersion ?? "—"}
             </Text>
             {(phase === "available" || phase === "downloaded") && (
-              <Button
-                size="xs"
-                variant="subtle"
-                onClick={openDialog}
-              >
+              <Button size="xs" variant="subtle" onClick={openDialog}>
                 {t("settings.updates.viewUpdate")}
               </Button>
             )}
@@ -114,9 +102,7 @@ export function UpdateSettings({ draft, patch }: SectionProps) {
             </Button>
           </Group>
         </SettingsRow>
-        <SettingsStatus tone={phase === "error" ? "error" : "muted"}>
-          {status}
-        </SettingsStatus>
+        <SettingsStatus tone={phase === "error" ? "error" : "muted"}>{status}</SettingsStatus>
       </SettingsSection>
 
       <SettingsSection title={t("settings.updates.behaviorTitle")}>

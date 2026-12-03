@@ -41,10 +41,7 @@ import {
   topmostPaths,
 } from "../workspaceSelection";
 import { NewFileDialog } from "./NewFileDialog";
-import {
-  DeleteConfirmDialog,
-  type DeleteCandidate,
-} from "./DeleteConfirmDialog";
+import { DeleteConfirmDialog, type DeleteCandidate } from "./DeleteConfirmDialog";
 import type { WorkspaceNode } from "../types";
 
 interface NodeRowProps {
@@ -104,10 +101,7 @@ function RowMenu({
           {t("common.delete")}
         </Menu.Item>
         {depth === 0 && node.is_dir && (
-          <Menu.Item
-            leftSection={<IconX size={14} />}
-            onClick={() => onRemoveRoot(node.path)}
-          >
+          <Menu.Item leftSection={<IconX size={14} />} onClick={() => onRemoveRoot(node.path)}>
             {t("workspace.removeRoot")}
           </Menu.Item>
         )}
@@ -137,11 +131,7 @@ function NodeRow({
     event.preventDefault();
     event.stopPropagation();
     // Right-clicking a nested affordance keeps its own behavior.
-    if (
-      (event.target as HTMLElement).closest(
-        ".tree-chevron, .tree-new, .tree-remove",
-      )
-    ) {
+    if ((event.target as HTMLElement).closest(".tree-chevron, .tree-new, .tree-remove")) {
       return;
     }
     onRowContextMenu(node);
@@ -179,11 +169,7 @@ function NodeRow({
               }}
               aria-label={isOpen ? t("common.collapse") : t("common.expand")}
             >
-              {isOpen ? (
-                <IconChevronDown size={14} />
-              ) : (
-                <IconChevronRight size={14} />
-              )}
+              {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
             </button>
             <span className="tree-folder-icon" aria-hidden="true">
               {isOpen ? <IconFolderOpen size={14} /> : <IconFolder size={14} />}
@@ -269,9 +255,7 @@ function NodeRow({
     >
       <button
         type="button"
-        className={`tree-row file${isActive ? " active" : ""}${
-          isSelected ? " selected" : ""
-        }`}
+        className={`tree-row file${isActive ? " active" : ""}${isSelected ? " selected" : ""}`}
         style={{ paddingLeft: 8 + depth * 14 + 20 }}
         onClick={(event) => onRowClick(node, event)}
         onContextMenu={openContextMenu}
@@ -313,13 +297,7 @@ function NodeRow({
  * A persisted mount whose folder no longer exists. Not selectable for
  * deletion (there is nothing on disk); the always-visible × unmounts it.
  */
-function MissingRootRow({
-  path,
-  onRemove,
-}: {
-  path: string;
-  onRemove: (path: string) => void;
-}) {
+function MissingRootRow({ path, onRemove }: { path: string; onRemove: (path: string) => void }) {
   const { t } = useTranslation();
   const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
   return (
@@ -333,9 +311,7 @@ function MissingRootRow({
         <IconFolderOff size={14} />
       </span>
       <span className="tree-name">{name}</span>
-      <span className="tree-missing-badge">
-        {t("workspace.missingBadge")}
-      </span>
+      <span className="tree-missing-badge">{t("workspace.missingBadge")}</span>
       <button
         type="button"
         className="tree-remove missing-remove"
@@ -418,24 +394,13 @@ export function WorkspaceTree() {
   }, [activePath, workspace]);
 
   const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
-  const rootPairs = useMemo(
-    () => rootEntries(roots, workspace),
-    [roots, workspace],
-  );
-  const flat = useMemo(
-    () => flattenVisible(workspace, expanded),
-    [workspace, expanded],
-  );
-  const flatIndex = useMemo(
-    () => new Map(flat.map((node, index) => [node.path, index])),
-    [flat],
-  );
+  const rootPairs = useMemo(() => rootEntries(roots, workspace), [roots, workspace]);
+  const flat = useMemo(() => flattenVisible(workspace, expanded), [workspace, expanded]);
+  const flatIndex = useMemo(() => new Map(flat.map((node, index) => [node.path, index])), [flat]);
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
-  const [confirm, setConfirm] = useState<{ items: DeleteCandidate[] } | null>(
-    null,
-  );
+  const [confirm, setConfirm] = useState<{ items: DeleteCandidate[] } | null>(null);
   const [busy, setBusy] = useState(false);
   const [deleteError, setDeleteError] = useState<string | null>(null);
 
@@ -452,9 +417,7 @@ export function WorkspaceTree() {
       }
       return changed ? next : previous;
     });
-    setAnchor((previous) =>
-      previous && !allNodes.has(previous) ? null : previous,
-    );
+    setAnchor((previous) => (previous && !allNodes.has(previous) ? null : previous));
   }, [allNodes]);
 
   // A root change means a different tree: selection is no longer meaningful.
@@ -475,10 +438,7 @@ export function WorkspaceTree() {
   // collapses the tree selection to that file, replacing any multi-select.
   useEffect(() => {
     if (!activePath) return;
-    const { selected, anchor } = collapseSelection(
-      activePath,
-      allNodesRef.current.has(activePath),
-    );
+    const { selected, anchor } = collapseSelection(activePath, allNodesRef.current.has(activePath));
     setSelected(selected);
     setAnchor(anchor);
   }, [activePath]);
@@ -505,17 +465,12 @@ export function WorkspaceTree() {
       }
     }
     if (items.length === 0) return;
-    items.sort(
-      (a, b) => (flatIndex.get(a.path) ?? 0) - (flatIndex.get(b.path) ?? 0),
-    );
+    items.sort((a, b) => (flatIndex.get(a.path) ?? 0) - (flatIndex.get(b.path) ?? 0));
     setDeleteError(null);
     setConfirm({ items });
   }, [allNodes, flatIndex, selected]);
 
-  const deleteCount = useMemo(
-    () => topmostPaths(selected).length,
-    [selected],
-  );
+  const deleteCount = useMemo(() => topmostPaths(selected).length, [selected]);
 
   const handleRowClick = useCallback(
     (node: WorkspaceNode, event: ReactMouseEvent<HTMLElement>) => {
@@ -526,9 +481,7 @@ export function WorkspaceTree() {
       if (shifted && anchor) {
         const range = rangePaths(flat, anchor, node.path);
         if (range) {
-          setSelected((previous) =>
-            modified ? new Set([...previous, ...range]) : new Set(range),
-          );
+          setSelected((previous) => (modified ? new Set([...previous, ...range]) : new Set(range)));
           return;
         }
       }
@@ -552,17 +505,13 @@ export function WorkspaceTree() {
   );
 
   const handleRowContextMenu = useCallback((node: WorkspaceNode) => {
-    setSelected((previous) =>
-      previous.has(node.path) ? previous : new Set([node.path]),
-    );
+    setSelected((previous) => (previous.has(node.path) ? previous : new Set([node.path])));
     setAnchor(node.path);
   }, []);
 
   const handlePanelKeyDown = (event: ReactKeyboardEvent<HTMLElement>) => {
     const target = event.target as HTMLElement | null;
-    if (
-      target?.closest("input, textarea, select, [contenteditable='true']")
-    ) {
+    if (target?.closest("input, textarea, select, [contenteditable='true']")) {
       return;
     }
     if (event.key === "Escape") {
@@ -571,12 +520,7 @@ export function WorkspaceTree() {
       setAnchor(null);
       return;
     }
-    if (
-      event.key === "Delete" &&
-      !event.repeat &&
-      !confirm &&
-      deleteCount > 0
-    ) {
+    if (event.key === "Delete" && !event.repeat && !confirm && deleteCount > 0) {
       event.preventDefault();
       requestDelete();
     }
@@ -586,9 +530,7 @@ export function WorkspaceTree() {
     if (!confirm) return [];
     const prefixes = confirm.items.map((item) => item.path);
     return tabs
-      .filter((tab) =>
-        prefixes.some((prefix) => isPathWithin(tab.path, prefix)),
-      )
+      .filter((tab) => prefixes.some((prefix) => isPathWithin(tab.path, prefix)))
       .map((tab) => ({ name: tab.fileName, dirty: tab.dirty }));
   }, [confirm, tabs]);
 
@@ -603,17 +545,11 @@ export function WorkspaceTree() {
     setBusy(true);
     setDeleteError(null);
     try {
-      const outcome = await deleteWorkspacePaths(
-        confirm.items.map((item) => item.path),
-      );
+      const outcome = await deleteWorkspacePaths(confirm.items.map((item) => item.path));
       const failed = new Set(outcome.failed.map((failure) => failure.path));
       // Keep failed paths selected for an immediate retry.
-      setSelected((previous) =>
-        new Set([...previous].filter((path) => failed.has(path))),
-      );
-      setAnchor((previous) =>
-        previous && failed.has(previous) ? previous : null,
-      );
+      setSelected((previous) => new Set([...previous].filter((path) => failed.has(path))));
+      setAnchor((previous) => (previous && failed.has(previous) ? previous : null));
       if (outcome.deleted.length === 0 && outcome.failed.length > 0) {
         setDeleteError(
           outcome.failed

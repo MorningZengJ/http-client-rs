@@ -53,9 +53,7 @@ export function appendConsoleEntry(
   entry: ScriptConsoleEntry,
 ): ScriptConsoleEntry[] {
   const next = [...entries, entry];
-  return next.length > MAX_CONSOLE_ENTRIES
-    ? next.slice(next.length - MAX_CONSOLE_ENTRIES)
-    : next;
+  return next.length > MAX_CONSOLE_ENTRIES ? next.slice(next.length - MAX_CONSOLE_ENTRIES) : next;
 }
 
 /** Build one `ConsoleRun` per result, in run order. */

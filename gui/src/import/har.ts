@@ -72,10 +72,7 @@ function hasHeader(headers: [string, string][], name: string): boolean {
   return headers.some(([key]) => key.toLowerCase() === name.toLowerCase());
 }
 
-function ensureContentType(
-  headers: [string, string][],
-  mimeType: string | undefined,
-): void {
+function ensureContentType(headers: [string, string][], mimeType: string | undefined): void {
   const type = mimeType?.trim();
   if (!type || hasHeader(headers, "content-type")) return;
   headers.push(["Content-Type", type]);
@@ -103,10 +100,7 @@ function buildUrl(request: HarRequest): string {
       .join("&");
     if (qs) {
       const hash = url.indexOf("#");
-      url =
-        hash >= 0
-          ? `${url.slice(0, hash)}?${qs}${url.slice(hash)}`
-          : `${url}?${qs}`;
+      url = hash >= 0 ? `${url.slice(0, hash)}?${qs}${url.slice(hash)}` : `${url}?${qs}`;
     }
   }
   return url;
@@ -214,8 +208,7 @@ function buildBody(
 
   ensureContentType(headers, post.mimeType);
   const trimmed = text.trim();
-  const looksJson =
-    mime.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[");
+  const looksJson = mime.includes("json") || trimmed.startsWith("{") || trimmed.startsWith("[");
   const body = looksJson ? prettyJson(text) : text;
   return body.replace(/\r\n|\r/g, "\n").replace(/\n+$/, "");
 }

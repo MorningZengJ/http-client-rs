@@ -117,14 +117,8 @@ pub async fn run_script_preview(
         ..RunOptions::default()
     };
 
-    let set = match InterceptorSet::prepare_files(
-        vec![script],
-        anchor,
-        &run_options,
-        fetcher,
-        vars,
-    )
-    .await
+    let set = match InterceptorSet::prepare_files(vec![script], anchor, &run_options, fetcher, vars)
+        .await
     {
         Ok(set) => set,
         // Load/order failure: the engine was never built, so there

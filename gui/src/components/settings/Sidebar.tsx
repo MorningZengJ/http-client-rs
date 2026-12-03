@@ -27,20 +27,13 @@ export function SettingsSidebar({
               <button
                 key={entry.id}
                 type="button"
-                className={
-                  isActive ? "settings-rail-item active" : "settings-rail-item"
-                }
+                className={isActive ? "settings-rail-item active" : "settings-rail-item"}
                 aria-current={isActive ? "page" : undefined}
                 aria-label={t(entry.labelKey)}
                 title={t(entry.labelKey)}
                 onClick={() => onSelect(entry.id)}
               >
-                <Icon
-                  size={16}
-                  strokeWidth={1.75}
-                  className="settings-rail-icon"
-                  aria-hidden
-                />
+                <Icon size={16} strokeWidth={1.75} className="settings-rail-icon" aria-hidden />
                 <span className="settings-rail-label">{t(entry.labelKey)}</span>
               </button>
             );

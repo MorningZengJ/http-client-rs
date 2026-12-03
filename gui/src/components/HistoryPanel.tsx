@@ -37,13 +37,7 @@ function groupHistory(history: HistoryEntry[]): HistoryGroup[] {
  * click also selects and opens the shared action menu (jump / rerun /
  * copy). Per-row state so several menus can coexist.
  */
-function HistoryRow({
-  entry,
-  selected,
-}: {
-  entry: HistoryEntry;
-  selected: boolean;
-}) {
+function HistoryRow({ entry, selected }: { entry: HistoryEntry; selected: boolean }) {
   const { t, i18n } = useTranslation();
   const selectHistory = useStore((s) => s.selectHistory);
   const deleteHistory = useStore((s) => s.deleteHistory);
@@ -143,20 +137,14 @@ export function HistoryPanel() {
 
   return (
     <aside className="request-rail history-panel">
-      {history.length === 0 && (
-        <div className="rail-empty">{t("history.empty")}</div>
-      )}
+      {history.length === 0 && <div className="rail-empty">{t("history.empty")}</div>}
       {groups.map((group) => (
         <div key={group.path}>
           <div className="panel-label history-group" title={group.path}>
             {group.fileName}
           </div>
           {group.items.map((entry) => (
-            <HistoryRow
-              key={entry.id}
-              entry={entry}
-              selected={entry.id === selectedId}
-            />
+            <HistoryRow key={entry.id} entry={entry} selected={entry.id === selectedId} />
           ))}
         </div>
       ))}

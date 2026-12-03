@@ -3,12 +3,7 @@ import { useTranslation } from "react-i18next";
 import { ExchangePanel } from "./ExchangePanel";
 import { HistoryPanel } from "./HistoryPanel";
 import { useStore } from "../store";
-import {
-  EXCHANGE_MIN_W,
-  HISTORY_DEFAULT_W,
-  SPLITTER_W,
-  useLayout,
-} from "../layout";
+import { EXCHANGE_MIN_W, HISTORY_DEFAULT_W, SPLITTER_W, useLayout } from "../layout";
 import { startResize } from "../layoutDrag";
 
 /**
@@ -36,10 +31,7 @@ export function HistoryExchangePanel() {
       <div className="exchange-hist" style={historyStyle}>
         <div className="hist-head">
           <span className="hist-title">{t("history.title")}</span>
-          <span
-            className="hist-count"
-            title={t("history.count", { count: historyCount })}
-          >
+          <span className="hist-count" title={t("history.count", { count: historyCount })}>
             {historyCount}
           </span>
         </div>

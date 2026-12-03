@@ -1,10 +1,5 @@
 import { describe, expect, it } from "vitest";
-import {
-  describeRunError,
-  formatFrame,
-  isLocalFrame,
-  traceSummaryText,
-} from "./scriptDebug";
+import { describeRunError, formatFrame, isLocalFrame, traceSummaryText } from "./scriptDebug";
 import type { RunErrorDto, ScriptFrame } from "./types";
 
 const frame = (over: Partial<ScriptFrame> = {}): ScriptFrame => ({
@@ -36,9 +31,7 @@ describe("describeRunError", () => {
       message: "failed to parse x.http: unexpected token",
       stack: [],
     };
-    expect(describeRunError(error)).toBe(
-      "failed to parse x.http: unexpected token",
-    );
+    expect(describeRunError(error)).toBe("failed to parse x.http: unexpected token");
   });
 });
 
@@ -50,9 +43,7 @@ describe("formatFrame", () => {
   });
 
   it("drops the wrapper for file-only frames", () => {
-    expect(formatFrame(frame())).toBe(
-      "    at C:/work/a.interceptor.js:12:5",
-    );
+    expect(formatFrame(frame())).toBe("    at C:/work/a.interceptor.js:12:5");
   });
 });
 

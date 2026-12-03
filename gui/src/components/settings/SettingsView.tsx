@@ -3,11 +3,7 @@ import { Button, Text } from "@mantine/core";
 import { IconCheck } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
-import {
-  applyLanguage,
-  getCachedSystemLocale,
-  rememberSystemLocale,
-} from "../../i18n";
+import { applyLanguage, getCachedSystemLocale, rememberSystemLocale } from "../../i18n";
 import { useStore } from "../../store";
 import { applyHttpTheme } from "../../editor/httpThemeRuntime";
 import { resolveEditorColors } from "../../editor/httpTheme";
@@ -18,11 +14,7 @@ import {
   resolveKeymap,
 } from "../../keymap/keymap";
 import { useUpdates } from "../../updates";
-import type {
-  AppSettings,
-  ProxySettings,
-  ResponseOutputSettings,
-} from "../../types";
+import type { AppSettings, ProxySettings, ResponseOutputSettings } from "../../types";
 import { categoryMeta } from "./catalog";
 import { SettingsSidebar } from "./Sidebar";
 import { SettingsHeader, SettingsStatus } from "./primitives";
@@ -74,10 +66,7 @@ export function SettingsView() {
   // Shortcut conflicts block saving from any category, so compute them
   // from the whole draft rather than only while the Shortcuts page is
   // visible.
-  const conflicts = useMemo(
-    () => keymapConflicts(resolveKeymap(draft)),
-    [draft],
-  );
+  const conflicts = useMemo(() => keymapConflicts(resolveKeymap(draft)), [draft]);
 
   useEffect(() => {
     let cancelled = false;
@@ -118,9 +107,7 @@ export function SettingsView() {
   // saved snapshot agree on it.
   const dirty =
     ignoredDirty ||
-    (draft !== null &&
-      saved !== null &&
-      JSON.stringify(draft) !== JSON.stringify(saved));
+    (draft !== null && saved !== null && JSON.stringify(draft) !== JSON.stringify(saved));
 
   // The tab's close button consults the store guard, so mirror the
   // draft's dirty state there.
@@ -193,8 +180,7 @@ export function SettingsView() {
       editor_colors: resolveEditorColors(draft.editor_colors),
     };
     const ignoreListChanged =
-      saved !== null &&
-      JSON.stringify(saved.ignored_dirs) !== JSON.stringify(next.ignored_dirs);
+      saved !== null && JSON.stringify(saved.ignored_dirs) !== JSON.stringify(next.ignored_dirs);
     setSaving(true);
     setSaveError(null);
     try {
@@ -203,8 +189,7 @@ export function SettingsView() {
       applyHttpTheme(next.editor_colors);
       const osLocale =
         next.language === "auto"
-          ? (getCachedSystemLocale() ??
-            (await api.systemLocale().catch(() => null)))
+          ? (getCachedSystemLocale() ?? (await api.systemLocale().catch(() => null)))
           : null;
       rememberSystemLocale(osLocale);
       applyLanguage(next.language, osLocale);
@@ -352,14 +337,10 @@ export function SettingsView() {
             </SettingsStatus>
           ) : null}
           {conflicts.length > 0 ? (
-            <SettingsStatus tone="error">
-              {t("settings.shortcuts.conflictSummary")}
-            </SettingsStatus>
+            <SettingsStatus tone="error">{t("settings.shortcuts.conflictSummary")}</SettingsStatus>
           ) : null}
           {savedFlash ? (
-            <SettingsStatus tone="success">
-              {t("settings.saved")}
-            </SettingsStatus>
+            <SettingsStatus tone="success">{t("settings.saved")}</SettingsStatus>
           ) : null}
           {dirty && !saving && !saveError ? (
             <Text size="xs" className="settings-unsaved">

@@ -106,8 +106,8 @@ async fn run() -> Result<()> {
 }
 
 fn list(file: &PathBuf) -> Result<()> {
-    let http_file = parser::parse_file(file)
-        .with_context(|| format!("failed to parse {}", file.display()))?;
+    let http_file =
+        parser::parse_file(file).with_context(|| format!("failed to parse {}", file.display()))?;
     for (index, request) in http_file.requests.iter().enumerate() {
         let name = request.name.as_deref().unwrap_or("-");
         println!(
@@ -164,8 +164,7 @@ fn finish_report(report: httpc_core::facade::run::RunReport, args: &RunArgs) -> 
     print_logs(&report.pending_logs);
     print_traces(&report.pending_traces);
     print_error_snippet(&error);
-    Err(anyhow::Error::new(error)
-        .context(format!("request failed for {}", args.file.display())))
+    Err(anyhow::Error::new(error).context(format!("request failed for {}", args.file.display())))
 }
 
 fn build_options(args: &RunArgs) -> Result<RunOptions> {
@@ -307,10 +306,7 @@ fn print_traces(traces: &[httpc_core::facade::intercept::ScriptTrace]) {
             .as_ref()
             .map(format_summary)
             .unwrap_or_default();
-        println!(
-            "{} {status}{origin}{elapsed}{summary}",
-            "trace:".dimmed()
-        );
+        println!("{} {status}{origin}{elapsed}{summary}", "trace:".dimmed());
     }
 }
 
@@ -349,12 +345,7 @@ fn print_error_snippet(error: &httpc_core::facade::error::HttpcError) {
     if failing == 0 || failing > lines.len() {
         return;
     }
-    eprintln!(
-        "{} {}:{}",
-        "at:".dimmed(),
-        file.display(),
-        position.line
-    );
+    eprintln!("{} {}:{}", "at:".dimmed(), file.display(), position.line);
     let start = failing.saturating_sub(2);
     let end = (failing + 1).min(lines.len());
     for (offset, line) in lines[start..end].iter().enumerate() {
@@ -362,9 +353,7 @@ fn print_error_snippet(error: &httpc_core::facade::error::HttpcError) {
         eprintln!("{number:>4} | {line}");
         if number == failing {
             let width = line.chars().count();
-            let pad = (position.column as usize)
-                .saturating_sub(1)
-                .min(width);
+            let pad = (position.column as usize).saturating_sub(1).min(width);
             eprintln!("     | {}^", " ".repeat(pad));
         }
     }

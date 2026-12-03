@@ -31,47 +31,29 @@ const fakeMonaco = {
 
 describe("bindingToMonacoKeybinding", () => {
   it("maps ctrl to CtrlCmd on Windows/Linux and to the physical Control bit on macOS", () => {
-    expect(bindingToMonacoKeybinding(fakeMonaco, "ctrl+enter", "windows")).toBe(
-      2048 | 3,
-    );
-    expect(
-      bindingToMonacoKeybinding(fakeMonaco, "ctrl+f", "mac"),
-    ).toBe(256 | 36);
+    expect(bindingToMonacoKeybinding(fakeMonaco, "ctrl+enter", "windows")).toBe(2048 | 3);
+    expect(bindingToMonacoKeybinding(fakeMonaco, "ctrl+f", "mac")).toBe(256 | 36);
   });
 
   it("maps meta to Cmd on macOS and to WinCtrl elsewhere", () => {
-    expect(bindingToMonacoKeybinding(fakeMonaco, "meta+f", "mac")).toBe(
-      2048 | 36,
-    );
-    expect(
-      bindingToMonacoKeybinding(fakeMonaco, "meta+f", "windows"),
-    ).toBe(256 | 36);
+    expect(bindingToMonacoKeybinding(fakeMonaco, "meta+f", "mac")).toBe(2048 | 36);
+    expect(bindingToMonacoKeybinding(fakeMonaco, "meta+f", "windows")).toBe(256 | 36);
   });
 
   it("combines alt/shift and named or symbol keys", () => {
-    expect(
-      bindingToMonacoKeybinding(fakeMonaco, "shift+alt+arrowdown", "windows"),
-    ).toBe(1024 | 512 | 18);
-    expect(
-      bindingToMonacoKeybinding(
-        fakeMonaco,
-        ["ctrl", "shift", "z"].join("+"),
-        "windows",
-      ),
-    ).toBe(2048 | 1024 | 55);
-    expect(bindingToMonacoKeybinding(fakeMonaco, "alt+1", "windows")).toBe(
-      512 | 22,
+    expect(bindingToMonacoKeybinding(fakeMonaco, "shift+alt+arrowdown", "windows")).toBe(
+      1024 | 512 | 18,
     );
-    expect(bindingToMonacoKeybinding(fakeMonaco, "ctrl+/", "windows")).toBe(
-      2048 | 90,
+    expect(bindingToMonacoKeybinding(fakeMonaco, ["ctrl", "shift", "z"].join("+"), "windows")).toBe(
+      2048 | 1024 | 55,
     );
+    expect(bindingToMonacoKeybinding(fakeMonaco, "alt+1", "windows")).toBe(512 | 22);
+    expect(bindingToMonacoKeybinding(fakeMonaco, "ctrl+/", "windows")).toBe(2048 | 90);
   });
 
   it("supports function keys and rejects unknown keys", () => {
     expect(bindingToMonacoKeybinding(fakeMonaco, "f3", "windows")).toBe(61);
-    expect(
-      bindingToMonacoKeybinding(fakeMonaco, "ctrl+f25", "windows"),
-    ).toBeNull();
+    expect(bindingToMonacoKeybinding(fakeMonaco, "ctrl+f25", "windows")).toBeNull();
     expect(bindingToMonacoKeybinding(fakeMonaco, "", "windows")).toBeNull();
   });
 });
@@ -99,20 +81,12 @@ describe("installMonacoShadowRules", () => {
 
     const disposable = installMonacoShadowRules(api, editor, "windows");
     expect(disposable).not.toBeNull();
-    expect(
-      commands.some((command) => command.id === "httpc.shadow.actions.find"),
-    ).toBe(true);
+    expect(commands.some((command) => command.id === "httpc.shadow.actions.find")).toBe(true);
     expect(rules.length).toBeGreaterThanOrEqual(12);
-    expect(
-      rules.every(
-        (rule) => rule.when === "editorId == '42' && editorTextFocus",
-      ),
-    ).toBe(true);
+    expect(rules.every((rule) => rule.when === "editorId == '42' && editorTextFocus")).toBe(true);
     expect(
       rules.some(
-        (rule) =>
-          rule.command === "httpc.shadow.actions.find" &&
-          rule.keybinding === (2048 | 36),
+        (rule) => rule.command === "httpc.shadow.actions.find" && rule.keybinding === (2048 | 36),
       ),
     ).toBe(true);
   });

@@ -134,10 +134,7 @@ impl RawHeaders {
         for (name, value) in self.entries {
             let name = name.trim().to_string();
             if name.is_empty() {
-                return Err(headers_error(
-                    path,
-                    format!("{where_}: empty header name"),
-                ));
+                return Err(headers_error(path, format!("{where_}: empty header name")));
             }
             if HeaderNameCheck::from_bytes(name.as_bytes()).is_err() {
                 return Err(headers_error(
@@ -363,10 +360,7 @@ fn pick_headers_file(entries: impl Iterator<Item = String>) -> Option<String> {
         if let Some(exact) = entries.iter().find(|name| name.as_str() == known) {
             return Some(exact.clone());
         }
-        if let Some(variant) = entries
-            .iter()
-            .find(|name| name.eq_ignore_ascii_case(known))
-        {
+        if let Some(variant) = entries.iter().find(|name| name.eq_ignore_ascii_case(known)) {
             return Some(variant.clone());
         }
     }
@@ -377,9 +371,7 @@ impl HeaderRules {
     /// Compile one file into ordered layers (top-level headers first,
     /// then each rule in file order).
     fn push_file(&mut self, path: PathBuf, raw: RawFile) -> Result<()> {
-        let top = raw
-            .headers
-            .into_pairs(&path, "headers")?;
+        let top = raw.headers.into_pairs(&path, "headers")?;
         if !top.is_empty() {
             self.layers.push(Layer {
                 path: path.clone(),
@@ -394,7 +386,9 @@ impl HeaderRules {
             let headers = rule.headers.into_pairs(&path, &where_)?;
             let methods = match rule.method {
                 None => None,
-                Some(MethodMatcher::One(method)) => Some(vec![uppercase_method(&path, &where_, method)?]),
+                Some(MethodMatcher::One(method)) => {
+                    Some(vec![uppercase_method(&path, &where_, method)?])
+                }
                 Some(MethodMatcher::Many(methods)) => Some(
                     methods
                         .into_iter()
@@ -405,10 +399,7 @@ impl HeaderRules {
             let url = match rule.url {
                 None => None,
                 Some(pattern) => Some(Regex::new(&pattern).map_err(|error| {
-                    headers_error(
-                        &path,
-                        format!("{where_}: invalid url regex: {error}"),
-                    )
+                    headers_error(&path, format!("{where_}: invalid url regex: {error}"))
                 })?),
             };
             if headers.is_empty() {
@@ -508,10 +499,7 @@ impl HeaderRules {
             headers.push((name, value));
         }
 
-        Ok(HttpRequest {
-            headers,
-            ..request
-        })
+        Ok(HttpRequest { headers, ..request })
     }
 }
 
@@ -557,10 +545,7 @@ fn subst_failure(
             format!("invalid dynamic variable {{{{{name}}}}}: {message}")
         }
     };
-    headers_error(
-        path,
-        format!("header {template:?}: {detail}"),
-    )
+    headers_error(path, format!("header {template:?}: {detail}"))
 }
 
 // ---------------------------------------------------------------------------
@@ -569,9 +554,8 @@ fn subst_failure(
 
 /// Parse `.headers.json`.
 fn parse_json(path: &Path, text: &str) -> Result<RawFile> {
-    serde_json::from_str(text).map_err(|error| {
-        headers_error(path, format!("JSON parse error: {error}"))
-    })
+    serde_json::from_str(text)
+        .map_err(|error| headers_error(path, format!("JSON parse error: {error}")))
 }
 
 /// Parse `.headers.yml|yaml` via serde-saphyr (pure Rust). Options
@@ -597,7 +581,10 @@ fn parse_yaml(path: &Path, text: &str) -> Result<RawFile> {
 /// keeping location and reason.
 fn parse_toml(path: &Path, text: &str) -> Result<RawFile> {
     toml::from_str(text).map_err(|error| {
-        headers_error(path, format!("TOML parse error: {}", flatten_error(&error.to_string())))
+        headers_error(
+            path,
+            format!("TOML parse error: {}", flatten_error(&error.to_string())),
+        )
     })
 }
 
@@ -764,7 +751,11 @@ mod tests {
             ".headers.json",
             r#"{"headers":{"port":8080,"debug":true,"empty":null}}"#,
         );
-        let raw = parse_file(&path, r#"{"headers":{"port":8080,"debug":true,"empty":null}}"#).unwrap();
+        let raw = parse_file(
+            &path,
+            r#"{"headers":{"port":8080,"debug":true,"empty":null}}"#,
+        )
+        .unwrap();
         let pairs = raw.headers.into_pairs(&path, "headers").unwrap();
         assert_eq!(
             pairs,
@@ -784,7 +775,10 @@ mod tests {
         let error = parse_file(&path, &text).unwrap_err().to_string();
         assert!(error.contains(".headers.json"), "{error}");
         // The type error names the actual kind, not a generic message.
-        assert!(error.contains("sequence") || error.contains("array"), "{error}");
+        assert!(
+            error.contains("sequence") || error.contains("array"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -827,7 +821,8 @@ mod tests {
         let raw = parse_file(&path, r#"{"headers":{"X-A":"line1\nline2"}}"#).unwrap();
         let error = raw.headers.into_pairs(&path, "headers").unwrap_err();
         assert!(
-            error.to_string().contains("single-line") || error.to_string().contains("invalid value"),
+            error.to_string().contains("single-line")
+                || error.to_string().contains("invalid value"),
             "{error}"
         );
     }
@@ -849,10 +844,16 @@ mod tests {
     #[test]
     fn empty_method_is_rejected() {
         let ws = TempWorkspace::new("emptymethod");
-        ws.write(".headers.json", r#"{"rules":[{"method":"  ","headers":{"X-A":"1"}}]}"#);
+        ws.write(
+            ".headers.json",
+            r#"{"rules":[{"method":"  ","headers":{"X-A":"1"}}]}"#,
+        );
         let http = ws.http("api.http");
         let error = load(&http).unwrap_err();
-        assert!(error.to_string().contains("method must be a non-empty"), "{error}");
+        assert!(
+            error.to_string().contains("method must be a non-empty"),
+            "{error}"
+        );
     }
 
     #[test]
@@ -896,7 +897,9 @@ mod tests {
         let ws = TempWorkspace::new("empty");
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert!(out.headers.is_empty());
     }
 
@@ -910,7 +913,9 @@ mod tests {
         ws.write("sub/.headers.yml", "headers:\n  X-Shared: near\n");
         let http = ws.http("sub/api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-Shared"), Some("near"));
         assert_eq!(header(&out, "X-Far-Only"), Some("keep"));
     }
@@ -919,11 +924,19 @@ mod tests {
     fn nearer_file_without_matching_rule_does_not_block_upward() {
         let ws = TempWorkspace::new("passthrough");
         // Far rule matches GET; near rule only matches PUT.
-        ws.write(".headers.yml", "rules:\n  - method: GET\n    headers:\n      X-Top: yes\n");
-        ws.write("sub/.headers.yml", "rules:\n  - method: PUT\n    headers:\n      X-Near: nope\n");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - method: GET\n    headers:\n      X-Top: yes\n",
+        );
+        ws.write(
+            "sub/.headers.yml",
+            "rules:\n  - method: PUT\n    headers:\n      X-Near: nope\n",
+        );
         let http = ws.http("sub/api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-Top"), Some("yes"), "far file still applies");
         assert_eq!(header(&out, "X-Near"), None);
     }
@@ -935,7 +948,9 @@ mod tests {
         ws.write(".headers.toml", "[headers]\nX-From = 'toml'\n");
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-From"), Some("yml"));
     }
 
@@ -948,7 +963,9 @@ mod tests {
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-V"), Some("second"));
     }
 
@@ -959,7 +976,9 @@ mod tests {
         ws.write("sub/.headers.toml", "[headers]\nX-Shared = 'upper'\n");
         let http = ws.http("sub/api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-SHARED"), Some("upper"));
     }
 
@@ -974,11 +993,17 @@ mod tests {
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("POST", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("POST", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-M"), Some("one"));
-        let out = rules.apply(request("patch", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("patch", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-M"), Some("two"));
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-M"), None);
     }
 
@@ -992,11 +1017,17 @@ mod tests {
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
         let out = rules
-            .apply(request("GET", "https://api.example.com/v1/users"), &vars(&[]))
+            .apply(
+                request("GET", "https://api.example.com/v1/users"),
+                &vars(&[]),
+            )
             .unwrap();
         assert_eq!(header(&out, "X-U"), Some("yes"));
         let out = rules
-            .apply(request("GET", "https://api.example.com/v2/users"), &vars(&[]))
+            .apply(
+                request("GET", "https://api.example.com/v2/users"),
+                &vars(&[]),
+            )
             .unwrap();
         assert_eq!(header(&out, "X-U"), None);
     }
@@ -1010,11 +1041,17 @@ mod tests {
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "https://example.com/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "https://example.com/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-A"), None);
-        let out = rules.apply(request("POST", "https://other.com/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("POST", "https://other.com/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-A"), None);
-        let out = rules.apply(request("POST", "https://example.com/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("POST", "https://example.com/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-A"), Some("yes"));
     }
 
@@ -1047,7 +1084,8 @@ mod tests {
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
         let mut req = request("GET", "http://x/");
-        req.headers.push(("Authorization".into(), "Bearer own".into()));
+        req.headers
+            .push(("Authorization".into(), "Bearer own".into()));
         let out = rules.apply(req, &vars(&[])).unwrap();
         assert_eq!(header(&out, "Authorization"), Some("Bearer own"));
         assert_eq!(header(&out, "X-Other"), Some("1"));
@@ -1096,7 +1134,11 @@ mod tests {
         let out = rules
             .apply(request("GET", "http://x/"), &vars(&[("token", "t-42")]))
             .unwrap();
-        assert_ne!(header(&out, "X-Id"), Some(first.as_str()), "fresh per request");
+        assert_ne!(
+            header(&out, "X-Id"),
+            Some(first.as_str()),
+            "fresh per request"
+        );
     }
 
     #[test]
@@ -1148,7 +1190,9 @@ mod tests {
         fs::create_dir_all(ws.root.join("deep")).unwrap();
         fs::write(&relative, "### a\nGET http://x/\n").unwrap();
         let rules = load(&relative).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(header(&out, "X-Above"), Some("yes"));
     }
 
@@ -1159,7 +1203,9 @@ mod tests {
         let ws = TempWorkspace::new("rootwalk");
         let http = ws.http("a/b/c/d/api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert!(out.headers.is_empty());
     }
 
@@ -1211,7 +1257,9 @@ mod tests {
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
         assert_eq!(
             out.headers,
             vec![("X-Client".to_string(), "httpc".to_string())]
@@ -1247,8 +1295,13 @@ rules:
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
-        assert_eq!(out.headers, vec![("X-Client".to_string(), "httpc".to_string())]);
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
+        assert_eq!(
+            out.headers,
+            vec![("X-Client".to_string(), "httpc".to_string())]
+        );
     }
 
     #[test]
@@ -1269,8 +1322,13 @@ rules:
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
-        assert_eq!(out.headers, vec![("X-Client".to_string(), "httpc".to_string())]);
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
+        assert_eq!(
+            out.headers,
+            vec![("X-Client".to_string(), "httpc".to_string())]
+        );
     }
 
     #[test]
@@ -1297,8 +1355,13 @@ X-Client = "httpc"
         );
         let http = ws.http("api.http");
         let rules = load(&http).unwrap();
-        let out = rules.apply(request("GET", "http://x/"), &vars(&[])).unwrap();
-        assert_eq!(out.headers, vec![("X-Client".to_string(), "httpc".to_string())]);
+        let out = rules
+            .apply(request("GET", "http://x/"), &vars(&[]))
+            .unwrap();
+        assert_eq!(
+            out.headers,
+            vec![("X-Client".to_string(), "httpc".to_string())]
+        );
     }
 
     // -- End to end through the public run pipeline ---------------------------
@@ -1393,9 +1456,7 @@ X-Client = "httpc"
     fn echoed<'a>(body: &'a str, name: &str) -> Option<&'a str> {
         body.lines().find_map(|line| {
             let (key, value) = line.split_once(':')?;
-            key.trim()
-                .eq_ignore_ascii_case(name)
-                .then(|| value.trim())
+            key.trim().eq_ignore_ascii_case(name).then(|| value.trim())
         })
     }
 
@@ -1407,7 +1468,10 @@ X-Client = "httpc"
             ".headers.yml",
             "rules:\n  - method: GET\n    url: '/thing'\n    headers:\n      X-From-File: 'yes'\n",
         );
-        let http = ws.write("api.http", &format!("### a\nGET {}\n", server.url("/thing")));
+        let http = ws.write(
+            "api.http",
+            &format!("### a\nGET {}\n", server.url("/thing")),
+        );
         let content = fs::read_to_string(&http).unwrap();
         let report = crate::run_str(&content, &http, None, None, &local_options()).await;
         assert!(report.error.is_none(), "{:?}", report.error);
@@ -1482,7 +1546,10 @@ X-Client = "httpc"
         let ws = TempWorkspace::new("e2e-broken");
         let server = EchoServer::spawn();
         ws.write(".headers.toml", "rules = 3\n");
-        let http = ws.write("sub/api.http", &format!("### a\nGET {}\n", server.url("/x")));
+        let http = ws.write(
+            "sub/api.http",
+            &format!("### a\nGET {}\n", server.url("/x")),
+        );
         let content = fs::read_to_string(&http).unwrap();
         let report = crate::run_str(&content, &http, None, None, &local_options()).await;
         let error = report.error.expect("broken file must fail the run");

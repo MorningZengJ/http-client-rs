@@ -81,8 +81,7 @@ export function registerRunRequestCompletions(): void {
 
       // Second argument: cursor inside the second string literal —
       // suggest `### names` of the file named in the first argument.
-      const byName =
-        /runRequest\(\s*["']([^"']*)["']\s*,\s*["']([^"']*)$/.exec(linePrefix);
+      const byName = /runRequest\(\s*["']([^"']*)["']\s*,\s*["']([^"']*)$/.exec(linePrefix);
       if (byName) {
         const target = resolveTarget(dirname(tab.path), byName[1]);
         let summaries;

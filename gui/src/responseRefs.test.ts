@@ -1,15 +1,8 @@
 import { describe, expect, it } from "vitest";
-import {
-  collectResponseRefs,
-  insertResponseRefs,
-  responseRefSignature,
-} from "./responseRefs";
+import { collectResponseRefs, insertResponseRefs, responseRefSignature } from "./responseRefs";
 import type { RunResult } from "./types";
 
-function resultWith(
-  line: number,
-  autoSavedPath: string | null | undefined,
-): RunResult {
+function resultWith(line: number, autoSavedPath: string | null | undefined): RunResult {
   return {
     selected_environment: null,
     request: {
@@ -32,10 +25,7 @@ function resultWith(
       elapsed: { secs: 0, nanos: 1 },
     },
     saved: [],
-    auto_saved:
-      autoSavedPath == null
-        ? autoSavedPath
-        : { path: autoSavedPath, written: true },
+    auto_saved: autoSavedPath == null ? autoSavedPath : { path: autoSavedPath, written: true },
     logs: [],
   };
 }
@@ -103,7 +93,21 @@ describe("insertResponseRefs", () => {
   it("appends at the block end when the block has no refs", () => {
     const out = insertResponseRefs(DOC, [{ line: 2, filename: "x.json" }]);
     expect(out.content).toBe(
-      ["### first", "GET http://a/", "X-A: 1", "", "<> x.json", "### second", "POST http://b", "", "{}", "", "### third", "GET http://c", ""].join("\n"),
+      [
+        "### first",
+        "GET http://a/",
+        "X-A: 1",
+        "",
+        "<> x.json",
+        "### second",
+        "POST http://b",
+        "",
+        "{}",
+        "",
+        "### third",
+        "GET http://c",
+        "",
+      ].join("\n"),
     );
     expect(out.foldLines).toEqual([5]);
   });
@@ -121,9 +125,7 @@ describe("insertResponseRefs", () => {
       "GET http://c",
       "",
     ].join("\n");
-    const out = insertResponseRefs(doc, [
-      { line: 2, filename: "2026-11-25T170253.200.json" },
-    ]);
+    const out = insertResponseRefs(doc, [{ line: 2, filename: "2026-11-25T170253.200.json" }]);
     expect(out.content).toContain(
       [
         "{}",

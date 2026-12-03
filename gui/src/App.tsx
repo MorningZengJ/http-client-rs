@@ -1,9 +1,4 @@
-import {
-  Fragment,
-  useEffect,
-  type CSSProperties,
-  type ReactElement,
-} from "react";
+import { Fragment, useEffect, type CSSProperties, type ReactElement } from "react";
 import { useTranslation } from "react-i18next";
 import { isTauri } from "@tauri-apps/api/core";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
@@ -26,7 +21,7 @@ import { useStore } from "./store";
 import { matchCommand, resolveKeymap } from "./keymap/keymap";
 import { useUpdates } from "./updates";
 import { bumpDebug } from "./debug";
-import { isMockRequested, mockNotifications, mockState } from "./mock";
+import { isMockRequested } from "./devMockGate";
 import {
   BOTTOM_DEFAULT,
   EDGE_ZONES,
@@ -41,16 +36,8 @@ import {
   type ZoneId,
 } from "./layout";
 import { startResize } from "./layoutDrag";
-import {
-  loadPersistedModel,
-  setBootstrapping,
-  workspaceBridge,
-} from "./workspaceBridge";
-import {
-  buildDefaultModel,
-  normalizePersistedModel,
-  reconcileModel,
-} from "./workspaceModel";
+import { loadPersistedModel, setBootstrapping, workspaceBridge } from "./workspaceBridge";
+import { buildDefaultModel, normalizePersistedModel, reconcileModel } from "./workspaceModel";
 import "./App.css";
 
 const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
@@ -107,9 +94,7 @@ function zoneStyle(
 ): CSSProperties {
   const horizontal = edge === "bottom";
   if (!bothVisible) {
-    return horizontal
-      ? { flex: "1 1 auto", minWidth: 0 }
-      : { flex: "1 1 auto", minHeight: 0 };
+    return horizontal ? { flex: "1 1 auto", minWidth: 0 } : { flex: "1 1 auto", minHeight: 0 };
   }
   const second = EDGE_ZONES[edge][1];
   if (zone === second) {
@@ -129,9 +114,7 @@ function zoneStyle(
   if (horizontal && zoneSize[edge] == null) {
     return { flex: "1 1 0", minWidth: 0 };
   }
-  return horizontal
-    ? { flex: "1 1 auto", minWidth: 0 }
-    : { flex: "1 1 auto", minHeight: 0 };
+  return horizontal ? { flex: "1 1 auto", minWidth: 0 } : { flex: "1 1 auto", minHeight: 0 };
 }
 
 /** Highlighted dock blocks + ghost chip while a header/icon drag is live. */
@@ -177,7 +160,11 @@ function App() {
   useEffect(() => {
     let cancelled = false;
     const bootstrap = async () => {
-      if (isMockRequested()) {
+      // The `import.meta.env.DEV` guard must sit at the call site: Vite
+      // replaces it with `false`, so Rollup drops the dynamic import and
+      // never emits the mock-data chunk in production.
+      if (import.meta.env.DEV && isMockRequested()) {
+        const { mockNotifications, mockState } = await import("./mock");
         const seeded = mockState();
         useStore.setState(seeded);
         mockNotifications();
@@ -199,9 +186,7 @@ function App() {
       try {
         await useStore.getState().restoreSession();
         if (cancelled) return;
-        const knownPaths = new Set(
-          useStore.getState().tabs.map((tab) => tab.path),
-        );
+        const knownPaths = new Set(useStore.getState().tabs.map((tab) => tab.path));
         const persisted = loadPersistedModel();
         const restored = normalizePersistedModel(persisted, knownPaths);
         const model = restored ?? buildDefaultModel([], null);
@@ -349,10 +334,7 @@ function App() {
       // already claimed its keys above).
       if (store.settingsActive) return;
 
-      if (
-        command === "workspace_undo_delete" ||
-        command === "workspace_redo_delete"
-      ) {
+      if (command === "workspace_undo_delete" || command === "workspace_redo_delete") {
         // Monaco and text fields keep their own undo; dialogs/menus
         // keep theirs. Only the workspace deletion stack is affected.
         if (
@@ -367,10 +349,7 @@ function App() {
         if (busyDelete) return;
         busyDelete = true;
         const undo = command === "workspace_undo_delete";
-        void (undo
-          ? store.undoWorkspaceDelete()
-          : store.redoWorkspaceDelete()
-        ).finally(() => {
+        void (undo ? store.undoWorkspaceDelete() : store.redoWorkspaceDelete()).finally(() => {
           busyDelete = false;
         });
         return;
@@ -410,9 +389,7 @@ function App() {
     // render a visible tool. Otherwise an explicit zoneSize (e.g. a stale
     // bottom drag) would fix this zone to N px and leave a blank gap next
     // to the merged Exchange window.
-    const bothVisible = EDGE_ZONES[edge].every(
-      (z) => visibleIn(zones, visible, z).length > 0,
-    );
+    const bothVisible = EDGE_ZONES[edge].every((z) => visibleIn(zones, visible, z).length > 0);
     const Panel = (id: ToolId) => {
       const Render = PANEL_BY_TOOL[id];
       return <Render />;
@@ -431,22 +408,12 @@ function App() {
                 data-split="stack"
                 role="separator"
                 aria-orientation={horizontal ? "vertical" : "horizontal"}
-                title={
-                  horizontal
-                    ? t("app.splitter.stackWidth")
-                    : t("app.splitter.stackHeight")
-                }
-                onPointerDown={(e) =>
-                  startResize({ kind: "stack", zone, tool: id }, e)
-                }
+                title={horizontal ? t("app.splitter.stackWidth") : t("app.splitter.stackHeight")}
+                onPointerDown={(e) => startResize({ kind: "stack", zone, tool: id }, e)}
                 onDoubleClick={() => useLayout.getState().clearStackSize(id)}
               />
             )}
-            <ToolWindow
-              id={id}
-              zone={zone}
-              style={toolStyle(horizontal, i, id, stackSize)}
-            >
+            <ToolWindow id={id} zone={zone} style={toolStyle(horizontal, i, id, stackSize)}>
               {Panel(id)}
             </ToolWindow>
           </Fragment>
@@ -459,8 +426,7 @@ function App() {
   const renderZoneSplit = (edge: EdgeId) => {
     const [first, second] = EDGE_ZONES[edge];
     const bothVisible =
-      visibleIn(zones, visible, first).length > 0 &&
-      visibleIn(zones, visible, second).length > 0;
+      visibleIn(zones, visible, first).length > 0 && visibleIn(zones, visible, second).length > 0;
     if (!bothVisible) return null;
     const horizontal = edge === "bottom";
     return (
@@ -469,11 +435,7 @@ function App() {
         data-split="zone"
         role="separator"
         aria-orientation={horizontal ? "vertical" : "horizontal"}
-        title={
-          horizontal
-            ? t("app.splitter.zoneWidth")
-            : t("app.splitter.zoneHeight")
-        }
+        title={horizontal ? t("app.splitter.zoneWidth") : t("app.splitter.zoneHeight")}
         onPointerDown={(e) => startResize({ kind: "zone", edge }, e)}
         onDoubleClick={() => useLayout.getState().clearZoneSize(edge)}
       />
@@ -558,11 +520,7 @@ function App() {
         {bottomAssigned && (
           <div
             className="edge edge-bottom"
-            style={
-              bottomVisible
-                ? { height: edgeSize.bottom ?? BOTTOM_DEFAULT }
-                : undefined
-            }
+            style={bottomVisible ? { height: edgeSize.bottom ?? BOTTOM_DEFAULT } : undefined}
           >
             {bottomVisible && (
               <div className="edge-stack">

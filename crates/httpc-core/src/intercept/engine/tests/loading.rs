@@ -3,7 +3,7 @@
 use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn ordering_ascending_with_filename_tie_break() {
-    let dir = temp_dir("order");
+    let dir = TempDir::new("order");
     let append = |marker: &str, order: i32| {
         format!(
             "export function order() {{ return {order}; }}
@@ -34,7 +34,7 @@ async fn ordering_ascending_with_filename_tie_break() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn bad_order_return_blocks_prepare() {
-    let dir = temp_dir("badorder");
+    let dir = TempDir::new("badorder");
     write(
         &dir,
         "badorder.interceptor.js",
@@ -51,7 +51,7 @@ async fn bad_order_return_blocks_prepare() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn hook_exception_blocks_with_file_and_stack() {
-    let dir = temp_dir("throw");
+    let dir = TempDir::new("throw");
     write(
         &dir,
         "bad.interceptor.js",
@@ -100,7 +100,7 @@ async fn hook_exception_blocks_with_file_and_stack() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn typescript_stacks_point_at_original_lines() {
-    let dir = temp_dir("tsline");
+    let dir = TempDir::new("tsline");
     // Line 4 (after a stripped interface + blank line) throws.
     write(
         &dir,
@@ -125,7 +125,7 @@ async fn typescript_stacks_point_at_original_lines() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn relative_ts_imports_resolve_against_importer() {
-    let dir = temp_dir("relimport");
+    let dir = TempDir::new("relimport");
     write(
         &dir,
         "helper.ts",
@@ -151,7 +151,7 @@ async fn relative_ts_imports_resolve_against_importer() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn disabled_mode_never_parses_scripts() {
-    let dir = temp_dir("disabled");
+    let dir = TempDir::new("disabled");
     write(&dir, "broken.interceptor.js", "this is not valid js ;;;");
 
     // Enabled: the syntax error blocks with the file named.

@@ -61,10 +61,7 @@ export function EditorLayout() {
 
   /** Write one selected tab into the store (never the other way around —
    *  that would form a loop). Returns the tab. */
-  const applySelectedTab = (
-    model: WorkspaceModel<TabData>,
-    selected: TabNode<TabData> | null,
-  ) => {
+  const applySelectedTab = (model: WorkspaceModel<TabData>, selected: TabNode<TabData> | null) => {
     const isSettings = selected?.data.kind === "settings";
     syncFromModel({
       activePath: isSettings ? null : (selected?.id ?? null),
@@ -77,25 +74,16 @@ export function EditorLayout() {
   /** Mirror the workspace model's active file / Settings state into the
    *  store after a model change (tab clicks, drags, closes, restore). */
   const syncModelState = (model: WorkspaceModel<TabData>) =>
-    applySelectedTab(
-      model,
-      findSelectedTab(model, workspaceBridge.getActiveTabsetId()),
-    );
+    applySelectedTab(model, findSelectedTab(model, workspaceBridge.getActiveTabsetId()));
 
   /** Pointer focus of one pane identified from the DOM. A pane that no
    *  longer exists, or shows no tab, must not clear the active file. */
-  const syncTabsetState = (
-    model: WorkspaceModel<TabData>,
-    tabsetId: string,
-  ) => {
+  const syncTabsetState = (model: WorkspaceModel<TabData>, tabsetId: string) => {
     const selected = findSelectedTabInTabset(model, tabsetId);
     return selected ? applySelectedTab(model, selected) : null;
   };
 
-  const onModelChanged = (
-    model: WorkspaceModel<TabData>,
-    meta: WorkspaceChangedMeta,
-  ) => {
+  const onModelChanged = (model: WorkspaceModel<TabData>, meta: WorkspaceChangedMeta) => {
     schedulePersist(model);
     // Imperative changes are initiated by the store (open/close/select),
     // which has already set the matching active file and Settings flags.
@@ -121,13 +109,9 @@ export function EditorLayout() {
   // on click (not pointerdown), so syncing now would briefly surface
   // the pane's previously selected tab; the tab click itself drives the
   // store (see WorkspaceTab).
-  const syncFocusedTabset = (
-    event: ReactPointerEvent<HTMLDivElement>,
-  ) => {
+  const syncFocusedTabset = (event: ReactPointerEvent<HTMLDivElement>) => {
     const target = event.target as Element;
-    const tabsetId =
-      target.closest("[data-tabset-id]")?.getAttribute("data-tabset-id") ??
-      null;
+    const tabsetId = target.closest("[data-tabset-id]")?.getAttribute("data-tabset-id") ?? null;
     // New tabs follow the last pane the user pressed in, including
     // panes the library's own active-tabset tracking misses.
     if (tabsetId) setFocusedTabsetId(tabsetId);
@@ -143,9 +127,7 @@ export function EditorLayout() {
     }
   };
 
-  const onBeforeModelChange = (
-    args: BeforeModelChangeArgs<TabData, unknown>,
-  ) => {
+  const onBeforeModelChange = (args: BeforeModelChangeArgs<TabData, unknown>) => {
     if (args.reason !== "close") return undefined;
     const decision = decideCloseInterception(args.removedTabs);
     if (!decision.block) return undefined;
@@ -173,13 +155,9 @@ export function EditorLayout() {
         workspaceRef={ref}
         onModelChanged={onModelChanged}
         onBeforeModelChange={onBeforeModelChange}
-        renderTab={(tab, props) => (
-          <WorkspaceTab tab={tab} {...props} />
-        )}
+        renderTab={(tab, props) => <WorkspaceTab tab={tab} {...props} />}
         renderTabContent={(tab) => <TabContent tab={tab} />}
-        renderTabsetToolbar={(tabset) => (
-          <TabsetToolbar tabset={tabset} />
-        )}
+        renderTabsetToolbar={(tabset) => <TabsetToolbar tabset={tabset} />}
         renderEmptyTabset={renderEmptyTabset}
         // Keep hidden tabs mounted: cursor, scroll and undo history then
         // survive tab switches and tab moves without remounts.

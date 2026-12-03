@@ -19,9 +19,7 @@ function request(overrides: Partial<HttpRequest> = {}): HttpRequest {
 
 describe("toCurl", () => {
   it("renders a GET without body or headers", () => {
-    expect(toCurl(request())).toBe(
-      "curl -X GET -L 'http://example.com/api'",
-    );
+    expect(toCurl(request())).toBe("curl -X GET -L 'http://example.com/api'");
   });
 
   it("renders headers and a POST body", () => {

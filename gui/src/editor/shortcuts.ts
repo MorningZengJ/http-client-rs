@@ -106,9 +106,7 @@ export function parseBinding(binding: string): ParsedBinding | null {
 export function normalizeBinding(binding: string): string {
   const parsed = parseBinding(binding);
   if (!parsed) return "";
-  return [...MODIFIER_ORDER.filter((modifier) => parsed[modifier]), parsed.key].join(
-    "+",
-  );
+  return [...MODIFIER_ORDER.filter((modifier) => parsed[modifier]), parsed.key].join("+");
 }
 
 const KEY_LABELS: Record<string, string> = {

@@ -1,11 +1,6 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
-import {
-  DEFAULT_LANGUAGE,
-  LANGUAGES,
-  type LanguageCode,
-  type UiLanguage,
-} from "./languages";
+import { DEFAULT_LANGUAGE, LANGUAGES, type LanguageCode, type UiLanguage } from "./languages";
 
 export { DEFAULT_LANGUAGE, LANGUAGES };
 export type { LanguageCode, UiLanguage };
@@ -40,9 +35,7 @@ function findLanguage(locale: string | null | undefined): LanguageCode | null {
  * (including `zh-TW`/`zh-Hant` until a resource exists) fall back to
  * English, the source language.
  */
-export function normalizeLocale(
-  locale: string | null | undefined,
-): LanguageCode {
+export function normalizeLocale(locale: string | null | undefined): LanguageCode {
   return findLanguage(locale) ?? DEFAULT_LANGUAGE;
 }
 
@@ -52,9 +45,7 @@ export function detectSystemLanguage(): LanguageCode {
   return normalizeLocale(navigator.languages?.[0] ?? navigator.language);
 }
 
-export function isRegisteredLanguage(
-  value: string | null | undefined,
-): value is LanguageCode {
+export function isRegisteredLanguage(value: string | null | undefined): value is LanguageCode {
   return !!value && LANGUAGES.some((entry) => entry.code === value);
 }
 
@@ -72,9 +63,7 @@ export function resolveLanguage(
   }
   const fallback =
     osLocale ??
-    (typeof navigator === "undefined"
-      ? null
-      : (navigator.languages?.[0] ?? navigator.language));
+    (typeof navigator === "undefined" ? null : (navigator.languages?.[0] ?? navigator.language));
   return normalizeLocale(fallback);
 }
 

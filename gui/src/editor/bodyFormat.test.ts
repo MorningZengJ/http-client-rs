@@ -51,9 +51,7 @@ describe("formatFormBody", () => {
 describe("classifyBody", () => {
   it("trusts Content-Type values", () => {
     expect(classifyBody('{"a":1}', ["application/json"]).kind).toBe("json");
-    expect(
-      classifyBody("a=1&b=2", ["application/x-www-form-urlencoded"]).kind,
-    ).toBe("form");
+    expect(classifyBody("a=1&b=2", ["application/x-www-form-urlencoded"]).kind).toBe("form");
     expect(classifyBody("<a/>", ["application/xml"]).kind).toBe("xml");
     expect(classifyBody("<a/>", ["image/svg+xml"]).kind).toBe("xml");
     expect(classifyBody("{}", ["application/problem+json"]).kind).toBe("json");

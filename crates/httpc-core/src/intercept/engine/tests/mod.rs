@@ -10,10 +10,8 @@ use crate::exec::{ExecOptions, ProxySetting};
 use crate::intercept::ScriptFrame;
 use crate::intercept::ScriptLog;
 use crate::intercept::ScriptPosition;
-use crate::intercept::fetcher::{FetchRequest, FetchResponse, HttpFetcher};
+use crate::test_support::{MockFetcher, TempDir, http_path};
 use crate::vars::VarMap;
-use std::collections::HashMap;
-use std::sync::Mutex;
 use std::time::Duration;
 
 mod hooks;
@@ -21,63 +19,10 @@ mod hosts;
 mod loading;
 mod tracing;
 
-/// Canned fetcher: records calls, serves configured URLs.
-#[derive(Default)]
-struct MockFetcher {
-    responses: Mutex<HashMap<String, (u16, String)>>,
-    calls: Mutex<Vec<FetchRequest>>,
-}
-
-impl MockFetcher {
-    fn with(responses: &[(&str, u16, &str)]) -> Arc<Self> {
-        let mut map = HashMap::new();
-        for (url, status, body) in responses {
-            map.insert((*url).to_string(), (*status, (*body).to_string()));
-        }
-        Arc::new(Self {
-            responses: Mutex::new(map),
-            calls: Mutex::new(Vec::new()),
-        })
-    }
-}
-
-impl HttpFetcher for MockFetcher {
-    fn fetch(&self, request: FetchRequest) -> std::result::Result<FetchResponse, String> {
-        self.calls.lock().unwrap().push(request.clone());
-        match self.responses.lock().unwrap().get(&request.url) {
-            Some((status, body)) => Ok(FetchResponse {
-                status: *status,
-                status_text: "OK".into(),
-                url: request.url,
-                headers: vec![("content-type".into(), "application/json".into())],
-                body: body.clone(),
-            }),
-            None => Err(format!("mock has no {}", request.url)),
-        }
-    }
-}
-
-fn temp_dir(label: &str) -> PathBuf {
-    let dir = std::env::temp_dir().join(format!(
-        "httpc-engine-test-{label}-{}-{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    std::fs::create_dir_all(&dir).unwrap();
-    dir
-}
-
 fn write(dir: &Path, name: &str, content: &str) -> PathBuf {
     let path = dir.join(name);
     std::fs::write(&path, content).unwrap();
     path
-}
-
-fn http_path(dir: &Path) -> PathBuf {
-    write(dir, "api.http", "GET http://target.test/\n")
 }
 
 fn options() -> RunOptions {

@@ -18,15 +18,11 @@ import type { SectionProps } from "./sectionProps";
 function ScriptCacheControl() {
   const { t } = useTranslation();
   const [busy, setBusy] = useState(false);
-  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(
-    null,
-  );
+  const [message, setMessage] = useState<{ text: string; error: boolean } | null>(null);
   return (
     <Group gap="xs" wrap="nowrap">
       {message && (
-        <SettingsStatus tone={message.error ? "error" : "success"}>
-          {message.text}
-        </SettingsStatus>
+        <SettingsStatus tone={message.error ? "error" : "success"}>{message.text}</SettingsStatus>
       )}
       <Button
         size="xs"
@@ -54,8 +50,7 @@ function ScriptCacheControl() {
 export function GeneralSettings({ draft, patch }: SectionProps) {
   const { t } = useTranslation();
   const languageValue =
-    draft.language === "auto" ||
-    LANGUAGES.some((entry) => entry.code === draft.language)
+    draft.language === "auto" || LANGUAGES.some((entry) => entry.code === draft.language)
       ? draft.language
       : "auto";
 
@@ -76,9 +71,7 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
                 value: entry.code,
               })),
             ]}
-            onChange={(value) =>
-              patch({ language: (value || "auto") as UiLanguage })
-            }
+            onChange={(value) => patch({ language: (value || "auto") as UiLanguage })}
           />
         </SettingsRow>
       </SettingsSection>
@@ -145,9 +138,7 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
             className="st-segment"
             classNames={{ label: "st-segment-item" }}
             value={draft.import_append_position}
-            onChange={(value) =>
-              patch({ import_append_position: value as ImportAppendPosition })
-            }
+            onChange={(value) => patch({ import_append_position: value as ImportAppendPosition })}
             data={[
               { label: t("settings.general.importAppend.tail"), value: "tail" },
               { label: t("settings.general.importAppend.head"), value: "head" },

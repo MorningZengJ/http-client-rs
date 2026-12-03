@@ -55,17 +55,10 @@ export function StatusBar() {
   const updateProgress = useUpdates((s) => s.progress);
   const updatePercent =
     updateProgress?.total && updateProgress.total > 0
-      ? Math.min(
-          100,
-          Math.round(
-            (updateProgress.downloaded / updateProgress.total) * 100,
-          ),
-        )
+      ? Math.min(100, Math.round((updateProgress.downloaded / updateProgress.total) * 100))
       : null;
   const showUpdate =
-    updatePhase === "available" ||
-    updatePhase === "downloading" ||
-    updatePhase === "downloaded";
+    updatePhase === "available" || updatePhase === "downloading" || updatePhase === "downloaded";
   const formatBindings = resolveKeymap(settings).format;
 
   const [online, setOnline] = useState(() => navigator.onLine);
@@ -180,9 +173,7 @@ export function StatusBar() {
       {tab && !settingsActive && (
         <>
           <span className="st-seg">
-            <span className="lang-chip">
-              {displayLanguageForPath(tab.path)}
-            </span>
+            <span className="lang-chip">{displayLanguageForPath(tab.path)}</span>
             <span>
               {t("status.cursor", {
                 line: cursor.line,
@@ -247,12 +238,8 @@ export function StatusBar() {
       <button
         type="button"
         className="st-seg st-seg-btn"
-        title={
-          offline ? t("status.offlineDetail") : t("status.offlineHint")
-        }
-        aria-label={
-          offline ? t("status.restoreNetwork") : t("status.disconnectNetwork")
-        }
+        title={offline ? t("status.offlineDetail") : t("status.offlineHint")}
+        aria-label={offline ? t("status.restoreNetwork") : t("status.disconnectNetwork")}
         onClick={toggleOffline}
       >
         {online && !offline ? (

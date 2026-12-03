@@ -259,6 +259,7 @@ pub(crate) fn discovery_base(http_path: &Path) -> DiscoveryBase {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
 
     #[test]
     fn key_normalizes_separators_and_verbatim_prefix() {
@@ -438,33 +439,10 @@ mod tests {
         }
     }
 
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            use std::sync::atomic::{AtomicU64, Ordering};
-            static SEQ: AtomicU64 = AtomicU64::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "httpc-paths-test-{}-{}",
-                std::process::id(),
-                SEQ.fetch_add(1, Ordering::Relaxed)
-            ));
-            let _ = std::fs::remove_dir_all(&dir);
-            std::fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = std::fs::remove_dir_all(&self.0);
-        }
-    }
-
     #[test]
     fn within_any_requires_an_existing_root() {
-        let root = TempDir::new();
-        let other = TempDir::new();
+        let root = TempDir::new("paths");
+        let other = TempDir::new("paths");
 
         // A not-yet-created file below the root is allowed.
         assert!(is_within_any(

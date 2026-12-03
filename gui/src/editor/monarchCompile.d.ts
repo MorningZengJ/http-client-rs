@@ -2,10 +2,7 @@ declare module "monaco-editor/editor/standalone/common/monarch/monarchCompile" {
   import type { IMonarchLanguage } from "monaco-editor";
 
   /** Compile a Monarch language definition; throws on invalid rules. */
-  export function compile(
-    languageId: string,
-    json: IMonarchLanguage,
-  ): unknown;
+  export function compile(languageId: string, json: IMonarchLanguage): unknown;
 }
 
 declare module "monaco-editor/editor/standalone/common/monarch/monarchLexer" {
@@ -33,10 +30,6 @@ declare module "monaco-editor/editor/standalone/common/monarch/monarchLexer" {
       configurationService: unknown,
     );
     getInitialState(): unknown;
-    tokenize(
-      line: string,
-      hasEOL: boolean,
-      lineState: unknown,
-    ): MonarchTokenizationResult;
+    tokenize(line: string, hasEOL: boolean, lineState: unknown): MonarchTokenizationResult;
   }
 }

@@ -98,6 +98,7 @@ pub fn resolve_soft(
 mod tests {
     use super::*;
     use crate::parser::HttpRequest;
+    use crate::test_support::TempDir;
 
     fn request(url: &str) -> HttpRequest {
         HttpRequest {
@@ -113,22 +114,9 @@ mod tests {
         }
     }
 
-    fn temp_dir(label: &str) -> std::path::PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "httpc-resolve-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
-
     #[test]
     fn rules_match_and_substitute_after_variable_substitution() {
-        let dir = temp_dir("order");
+        let dir = TempDir::new("order");
         std::fs::write(
             dir.join(".headers.yml"),
             "rules:\n  - url: '/api/'\n    headers:\n      X-Token: '{{token}}'\n",
@@ -156,7 +144,7 @@ mod tests {
 
     #[test]
     fn soft_resolution_keeps_placeholders_when_a_variable_is_missing() {
-        let dir = temp_dir("soft-missing");
+        let dir = TempDir::new("soft-missing");
         let http = dir.join("a.http");
         let outcome = resolve_soft(&request("http://h/{{missing}}"), &http, None);
         assert!(!outcome.resolved);
@@ -171,7 +159,7 @@ mod tests {
 
     #[test]
     fn soft_resolution_reports_a_broken_header_file_as_a_warning() {
-        let dir = temp_dir("soft-rules");
+        let dir = TempDir::new("soft-rules");
         std::fs::write(dir.join(".headers.json"), "{not json").unwrap();
         let http = dir.join("a.http");
 
@@ -189,7 +177,7 @@ mod tests {
 
     #[test]
     fn load_resolution_reads_environment_and_rules() {
-        let dir = temp_dir("load");
+        let dir = TempDir::new("load");
         std::fs::write(
             dir.join("http-client.env.json"),
             r#"{"dev":{"base":"http://dev"}}"#,

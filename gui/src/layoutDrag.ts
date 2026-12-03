@@ -44,10 +44,7 @@ type ResizeSpec = EdgeKind | ZoneSplitTarget | StackTarget | "section" | "histor
  * live layout, body.splitting cursor lock, persist-on-release only when
  * actually moved.
  */
-export function startResize(
-  spec: ResizeSpec,
-  event: ReactPointerEvent<HTMLDivElement>,
-) {
+export function startResize(spec: ResizeSpec, event: ReactPointerEvent<HTMLDivElement>) {
   if (event.button !== 0) return;
   event.preventDefault();
   const handle = event.currentTarget;
@@ -64,11 +61,7 @@ export function startResize(
   let moved = false;
 
   const releaseBody = () =>
-    document.body.classList.remove(
-      "splitting",
-      "splitting-col",
-      "splitting-row",
-    );
+    document.body.classList.remove("splitting", "splitting-col", "splitting-row");
   const finishCommon = () => {
     releaseBody();
     // Every splitter persists on release when actually moved; the section
@@ -85,9 +78,7 @@ export function startResize(
     const containerRect = stackEl.getBoundingClientRect();
     // Anchor on the second zone's live size at pointer-down.
     const secondZone = EDGE_ZONES[edge][1];
-    const targetEl = stackEl.querySelector<HTMLElement>(
-      `.tool-zone[data-zone="${secondZone}"]`,
-    );
+    const targetEl = stackEl.querySelector<HTMLElement>(`.tool-zone[data-zone="${secondZone}"]`);
     const measured = targetEl?.getBoundingClientRect();
     const anchor = measured
       ? horizontal
@@ -104,9 +95,7 @@ export function startResize(
       // follows the cursor: delta is negated on both axes.
       const delta = -(horizontal ? ev.clientX - x0 : ev.clientY - y0);
       const min = horizontal ? 160 : 100;
-      const max = horizontal
-        ? containerRect.width - 160
-        : containerRect.height - 140;
+      const max = horizontal ? containerRect.width - 160 : containerRect.height - 140;
       latest = clamp(anchor + delta, min, Math.max(min, max));
       layout().setZoneSize(edge, Math.round(latest), false);
     };
@@ -119,10 +108,7 @@ export function startResize(
     handle.addEventListener("pointermove", onMove);
     handle.addEventListener("pointerup", finish);
     handle.addEventListener("pointercancel", finish);
-    document.body.classList.add(
-      "splitting",
-      horizontal ? "splitting-col" : "splitting-row",
-    );
+    document.body.classList.add("splitting", horizontal ? "splitting-col" : "splitting-row");
     return;
   }
 
@@ -133,9 +119,7 @@ export function startResize(
     const stackEl = handle.parentElement;
     if (!stackEl) return;
     const containerRect = stackEl.getBoundingClientRect();
-    const targetEl = stackEl.querySelector<HTMLElement>(
-      `.tool-window[data-tool="${tool}"]`,
-    );
+    const targetEl = stackEl.querySelector<HTMLElement>(`.tool-window[data-tool="${tool}"]`);
     const measured = targetEl?.getBoundingClientRect();
     const anchor = measured
       ? horizontal
@@ -152,9 +136,7 @@ export function startResize(
       // the splitter, so negate the delta on both axes.
       const delta = -(horizontal ? ev.clientX - x0 : ev.clientY - y0);
       const min = horizontal ? 160 : 100;
-      const max = horizontal
-        ? containerRect.width - 160
-        : containerRect.height - 140;
+      const max = horizontal ? containerRect.width - 160 : containerRect.height - 140;
       latest = clamp(anchor + delta, min, Math.max(min, max));
       layout().setStackSize(tool, Math.round(latest), false);
     };
@@ -167,10 +149,7 @@ export function startResize(
     handle.addEventListener("pointermove", onMove);
     handle.addEventListener("pointerup", finish);
     handle.addEventListener("pointercancel", finish);
-    document.body.classList.add(
-      "splitting",
-      horizontal ? "splitting-col" : "splitting-row",
-    );
+    document.body.classList.add("splitting", horizontal ? "splitting-col" : "splitting-row");
     return;
   }
 
@@ -183,9 +162,7 @@ export function startResize(
     const containerRect = container.getBoundingClientRect();
     // Anchor on the Request section's live height at pointer-down (it
     // sits ABOVE the splitter, so the delta is NOT negated).
-    const targetEl = container.querySelector<HTMLElement>(
-      '.exchange-sec[data-sec="request"]',
-    );
+    const targetEl = container.querySelector<HTMLElement>('.exchange-sec[data-sec="request"]');
     const measured = targetEl?.getBoundingClientRect();
     const anchor = measured ? measured.height : containerRect.height / 2;
     latest = anchor;
@@ -258,11 +235,7 @@ export function startResize(
       moved = true;
       // The bottom edge is anchored to the container's bottom, so moving
       // the splitter down (cursor down) must shrink it.
-      latest = clamp(
-        startValue - (ev.clientY - y0),
-        140,
-        Math.max(140, bodyRect.height - 160),
-      );
+      latest = clamp(startValue - (ev.clientY - y0), 140, Math.max(140, bodyRect.height - 160));
       layout().setEdgeSize("bottom", Math.round(latest), false);
     };
     const finish = () => {
@@ -287,13 +260,11 @@ export function startResize(
     const st = layout();
     const dx = ev.clientX - x0;
     if (edge === "left") {
-      const max =
-        bodyRect.width - edgeTotal(st, "right") - EDITOR_MIN - STRIPE_W;
+      const max = bodyRect.width - edgeTotal(st, "right") - EDITOR_MIN - STRIPE_W;
       latest = clamp(startValue + dx, 200, Math.max(200, max));
       st.setEdgeSize("left", Math.round(latest), false);
     } else {
-      const max =
-        bodyRect.width - edgeTotal(st, "left") - EDITOR_MIN - STRIPE_W;
+      const max = bodyRect.width - edgeTotal(st, "left") - EDITOR_MIN - STRIPE_W;
       latest = clamp(startValue - dx, 260, Math.max(260, max));
       st.setEdgeSize("right", Math.round(latest), false);
     }
@@ -318,10 +289,7 @@ export function startResize(
  * A real drag suppresses the click that would otherwise follow pointerup
  * (so a stripe icon drag never toggles visibility).
  */
-export function startToolMove(
-  id: ToolId,
-  event: ReactPointerEvent<HTMLElement>,
-) {
+export function startToolMove(id: ToolId, event: ReactPointerEvent<HTMLElement>) {
   if (event.button !== 0) return;
   // Buttons *inside* a header (⋮ menu) never start a move; the stripe's
   // own button is the drag source itself and is allowed.

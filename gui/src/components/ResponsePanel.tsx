@@ -10,13 +10,9 @@ import type { ExecResponse, RunResult } from "../types";
 /** Response `Set-Cookie` headers as `name=value` rows with attributes. */
 function CookiesList({ response }: { response: ExecResponse }) {
   const { t } = useTranslation();
-  const cookies = response.headers.filter(
-    ([name]) => name.toLowerCase() === "set-cookie",
-  );
+  const cookies = response.headers.filter(([name]) => name.toLowerCase() === "set-cookie");
   if (cookies.length === 0) {
-    return (
-      <div className="resp-empty">{t("responsePanel.noCookies")}</div>
-    );
+    return <div className="resp-empty">{t("responsePanel.noCookies")}</div>;
   }
   return (
     <div className="headers-list">
@@ -79,10 +75,7 @@ function ResponseTabs({ result, running }: TabsProps) {
           )}
         </Pane>
         <Pane active={view === "headers"}>
-          <HeaderTable
-            headers={response.headers}
-            emptyText={t("responsePanel.noHeaders")}
-          />
+          <HeaderTable headers={response.headers} emptyText={t("responsePanel.noHeaders")} />
         </Pane>
         <Pane active={view === "cookies"}>
           <CookiesList response={response} />
@@ -107,9 +100,7 @@ function ResponseTabs({ result, running }: TabsProps) {
  */
 export function ResponsePanel() {
   const { t } = useTranslation();
-  const entry = useStore((s) =>
-    s.history.find((h) => h.id === s.selectedHistoryId),
-  );
+  const entry = useStore((s) => s.history.find((h) => h.id === s.selectedHistoryId));
   const running = useStore((s) => s.running);
   // Tab choice lives in the layout store so an edge move (remount)
   // doesn't reset the view.
@@ -147,10 +138,7 @@ export function ResponsePanel() {
             <IconFileCode size={56} strokeWidth={1.25} />
             <IconSparkles size={18} className="spark" />
           </div>
-          <Trans
-            i18nKey="responsePanel.selectHistory"
-            components={{ k: <span className="k" /> }}
-          />
+          <Trans i18nKey="responsePanel.selectHistory" components={{ k: <span className="k" /> }} />
         </div>
       )}
     </aside>

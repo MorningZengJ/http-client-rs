@@ -79,40 +79,23 @@ export function detectEol(text: string): "\n" | "\r\n" {
 }
 
 /** Run diff3 on line arrays. */
-export function analyzeMerge(
-  base: string,
-  ours: string,
-  theirs: string,
-): MergeAnalysis {
-  const raw = diff3Merge<string>(
-    splitLines(ours),
-    splitLines(base),
-    splitLines(theirs),
-    { excludeFalseConflicts: true },
-  );
+export function analyzeMerge(base: string, ours: string, theirs: string): MergeAnalysis {
+  const raw = diff3Merge<string>(splitLines(ours), splitLines(base), splitLines(theirs), {
+    excludeFalseConflicts: true,
+  });
   const regions: MergeRegion[] = raw.map((region) =>
-    region.conflict !== undefined
-      ? { conflict: region.conflict }
-      : { ok: region.ok ?? [] },
+    region.conflict !== undefined ? { conflict: region.conflict } : { ok: region.ok ?? [] },
   );
-  const conflicts = regions.flatMap((region) =>
-    region.conflict ? [region.conflict] : [],
-  );
+  const conflicts = regions.flatMap((region) => (region.conflict ? [region.conflict] : []));
   const clean = conflicts.length === 0;
-  const merged = clean
-    ? joinLines(regions.flatMap((region) => region.ok ?? []))
-    : null;
+  const merged = clean ? joinLines(regions.flatMap((region) => region.ok ?? [])) : null;
   return { ours, base, theirs, regions, clean, merged, conflicts };
 }
 
 /** Refuse to open the merge UI for very large inputs. */
-export function mergeTooLarge(
-  ...texts: string[]
-): boolean {
+export function mergeTooLarge(...texts: string[]): boolean {
   return texts.some(
-    (text) =>
-      text.length > MAX_MERGE_CHARS ||
-      splitLines(text).length > MAX_MERGE_LINES,
+    (text) => text.length > MAX_MERGE_CHARS || splitLines(text).length > MAX_MERGE_LINES,
   );
 }
 
@@ -227,11 +210,7 @@ export function scanConflictBlocks(text: string): ConflictBlock[] {
 }
 
 /** Replace one unresolved conflict block with either side. */
-export function resolveConflictBlock(
-  text: string,
-  id: number,
-  side: "mine" | "disk",
-): string {
+export function resolveConflictBlock(text: string, id: number, side: "mine" | "disk"): string {
   const block = scanConflictBlocks(text).find((entry) => entry.id === id);
   if (!block) return text;
   const lines = splitLines(text);
@@ -244,10 +223,7 @@ export function resolveConflictBlock(
 }
 
 /** Resolve every remaining conflict block with one side. */
-export function resolveAllConflicts(
-  text: string,
-  side: "mine" | "disk",
-): string {
+export function resolveAllConflicts(text: string, side: "mine" | "disk"): string {
   let result = text;
   for (const block of scanConflictBlocks(text)) {
     result = resolveConflictBlock(result, block.id, side);

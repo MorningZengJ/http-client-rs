@@ -885,11 +885,21 @@ body,
   background: color-mix(in srgb, var(--m, var(--faint)) 15%, transparent);
 }
 
-.sec-method.method-GET { --m: var(--m-get); }
-.sec-method.method-POST { --m: var(--m-post); }
-.sec-method.method-PUT { --m: var(--m-put); }
-.sec-method.method-PATCH { --m: var(--m-patch); }
-.sec-method.method-DELETE { --m: var(--m-delete); }
+.sec-method.method-GET {
+  --m: var(--m-get);
+}
+.sec-method.method-POST {
+  --m: var(--m-post);
+}
+.sec-method.method-PUT {
+  --m: var(--m-put);
+}
+.sec-method.method-PATCH {
+  --m: var(--m-patch);
+}
+.sec-method.method-DELETE {
+  --m: var(--m-delete);
+}
 
 .sec-url {
   font-family: var(--font-mono);
@@ -1543,11 +1553,21 @@ body.splitting-row * {
 }
 
 /* method accent rules */
-.method-GET .method-rule { background: var(--m-get); }
-.method-POST .method-rule { background: var(--m-post); }
-.method-PUT .method-rule { background: var(--m-put); }
-.method-PATCH .method-rule { background: var(--m-patch); }
-.method-DELETE .method-rule { background: var(--m-delete); }
+.method-GET .method-rule {
+  background: var(--m-get);
+}
+.method-POST .method-rule {
+  background: var(--m-post);
+}
+.method-PUT .method-rule {
+  background: var(--m-put);
+}
+.method-PATCH .method-rule {
+  background: var(--m-patch);
+}
+.method-DELETE .method-rule {
+  background: var(--m-delete);
+}
 
 .rail-empty {
   padding: 16px 16px;
@@ -1625,14 +1645,30 @@ body.splitting-row * {
   justify-content: center;
 }
 
-.notify-row.level-info .notify-rail { background: var(--s3xx); }
-.notify-row.level-info .notify-icon { color: var(--s3xx); }
-.notify-row.level-success .notify-rail { background: var(--s2xx); }
-.notify-row.level-success .notify-icon { color: var(--s2xx); }
-.notify-row.level-warning .notify-rail { background: var(--s4xx); }
-.notify-row.level-warning .notify-icon { color: var(--s4xx); }
-.notify-row.level-error .notify-rail { background: var(--s5xx); }
-.notify-row.level-error .notify-icon { color: var(--s5xx); }
+.notify-row.level-info .notify-rail {
+  background: var(--s3xx);
+}
+.notify-row.level-info .notify-icon {
+  color: var(--s3xx);
+}
+.notify-row.level-success .notify-rail {
+  background: var(--s2xx);
+}
+.notify-row.level-success .notify-icon {
+  color: var(--s2xx);
+}
+.notify-row.level-warning .notify-rail {
+  background: var(--s4xx);
+}
+.notify-row.level-warning .notify-icon {
+  color: var(--s4xx);
+}
+.notify-row.level-error .notify-rail {
+  background: var(--s5xx);
+}
+.notify-row.level-error .notify-icon {
+  color: var(--s5xx);
+}
 
 .notify-icon {
   background: transparent;
@@ -1893,7 +1929,9 @@ body.splitting-row * {
   font-size: 13px;
   text-align: left;
   cursor: pointer;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .settings-rail-item:hover {
@@ -2308,7 +2346,9 @@ span.out-rule-chevron:hover {
   color: var(--st-text);
   font-family: var(--font-mono);
   font-size: 13px;
-  transition: border-color 140ms ease, background-color 140ms ease;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
 }
 
 .st-input {
@@ -2421,7 +2461,9 @@ span.out-rule-chevron:hover {
   font-weight: 500;
   white-space: nowrap;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 .st-probe-btn svg {
@@ -2486,7 +2528,9 @@ span.out-rule-chevron:hover {
   border-color: var(--st-border);
   color: var(--st-text-2);
   font-weight: 500;
-  transition: background-color 140ms ease, color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
 }
 
 .settings-footer .st-btn-cancel:hover {
@@ -2541,7 +2585,9 @@ span.out-rule-chevron:hover {
   font: inherit;
   text-align: left;
   cursor: pointer;
-  transition: background-color 140ms ease, border-color 140ms ease;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
 }
 
 .skin-card:hover {
@@ -2611,8 +2657,7 @@ span.out-rule-chevron:hover {
   font-weight: 700;
   color: var(--s2xx);
   font-variant-numeric: tabular-nums;
-  text-shadow: 0 0 10px
-    color-mix(in srgb, var(--s2xx) var(--readout-glow, 45%), transparent);
+  text-shadow: 0 0 10px color-mix(in srgb, var(--s2xx) var(--readout-glow, 45%), transparent);
 }
 
 .skin-mini-line {
@@ -3196,11 +3241,21 @@ span.out-rule-chevron:hover {
   color: var(--faint);
 }
 
-.status-2xx { --status: var(--s2xx); }
-.status-3xx { --status: var(--s3xx); }
-.status-4xx { --status: var(--s4xx); }
-.status-5xx { --status: var(--s5xx); }
-.status-net { --status: var(--faint); }
+.status-2xx {
+  --status: var(--s2xx);
+}
+.status-3xx {
+  --status: var(--s3xx);
+}
+.status-4xx {
+  --status: var(--s4xx);
+}
+.status-5xx {
+  --status: var(--s5xx);
+}
+.status-net {
+  --status: var(--faint);
+}
 
 /* ---- Response | Headers | Cookies | Logs tab row ---- */
 

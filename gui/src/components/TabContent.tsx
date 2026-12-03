@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useLayoutEffect,
-  useRef,
-  useState,
-} from "react";
+import { useEffect, useLayoutEffect, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
 import type { TabNode } from "react-resizable-panels";
@@ -17,39 +12,26 @@ import { applyDiagnostics, registerCompletionProvider } from "../editor/markers"
 import { registerRunRequestCompletions } from "../editor/interceptorHints";
 import { registerHttpLanguage } from "../editor/httpLanguage";
 import { formatFormBody, formatJsonBody } from "../editor/bodyFormat";
-import {
-  formatHttpDocument,
-  type HttpRunFormatter,
-  type HttpSkip,
-} from "../editor/httpFormat";
+import { formatHttpDocument, type HttpRunFormatter, type HttpSkip } from "../editor/httpFormat";
 import { formatMarkdownText, formatXmlText } from "../editor/externalFormat";
 import {
   displayLanguageForPath,
   formatterKindForPath,
   languageIdForPath,
 } from "../editor/fileLanguage";
-import {
-  isResponseReferenceLine,
-  tokenAt,
-  tokensInLine,
-} from "../editor/jump";
+import { isResponseReferenceLine, tokenAt, tokensInLine } from "../editor/jump";
 import { requestAtLine } from "../editor/requestAtLine";
 import { monacoActionFor } from "../keymap/commands";
 import { matchCommand, resolveKeymap } from "../keymap/keymap";
 import { installMonacoShadowRules } from "../keymap/monaco";
 import { monaco } from "../editor/setup";
-import {
-  flushEditorViews,
-  readEditorView,
-  rememberEditorView,
-} from "../editorViews";
+import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
 import { notify } from "../notifications";
 import type { TabData } from "../workspaceModel";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
 // moments before the settings file has loaded.
-const DEFAULT_FONT_FAMILY =
-  "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace";
+const DEFAULT_FONT_FAMILY = "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace";
 const DEFAULT_FONT_SIZE = 13;
 
 // Register language + theme at module load so they exist before the
@@ -92,9 +74,7 @@ function SettingsTabContent() {
  *  and undo history survive tab switches without remounts. */
 function EditorTabContent({ path }: { path: string }) {
   const { t } = useTranslation();
-  const storeTab = useStore((s) =>
-    s.tabs.find((candidate) => candidate.path === path) ?? null,
-  );
+  const storeTab = useStore((s) => s.tabs.find((candidate) => candidate.path === path) ?? null);
   const setContentAt = useStore((s) => s.setContentAt);
   const settings = useStore((s) => s.settings);
   const setCursor = useStore((s) => s.setCursor);
@@ -136,8 +116,7 @@ function EditorTabContent({ path }: { path: string }) {
    *  mount must not close over the render-time record — content and
    *  state change without re-registering them. */
   const tabOfPath = () =>
-    useStore.getState().tabs.find((candidate) => candidate.path === path) ??
-    null;
+    useStore.getState().tabs.find((candidate) => candidate.path === path) ?? null;
 
   // Race-free: called from onMount (which may fire after React effects)
   // and from the requests effect.
@@ -183,12 +162,7 @@ function EditorTabContent({ path }: { path: string }) {
       stale,
       current.content.split("\n").flatMap((line, index) =>
         tokensInLine(line).map((token) => ({
-          range: new monaco.Range(
-            index + 1,
-            token.start + 1,
-            index + 1,
-            token.end + 1,
-          ),
+          range: new monaco.Range(index + 1, token.start + 1, index + 1, token.end + 1),
           options: {
             inlineClassName: "jump-link",
             hoverMessage: {
@@ -214,12 +188,7 @@ function EditorTabContent({ path }: { path: string }) {
     if (!token) return;
 
     if (token.kind === "variable") {
-      const def = await api.jumpVariable(
-        tab.path,
-        tab.content,
-        token.name,
-        tab.activeEnv,
-      );
+      const def = await api.jumpVariable(tab.path, tab.content, token.name, tab.activeEnv);
       if (!def) return; // dynamic/unknown: no-op
       if (def.file === tab.path) {
         editor.setPosition({ lineNumber: def.line + 1, column: def.column + 1 });
@@ -271,13 +240,7 @@ function EditorTabContent({ path }: { path: string }) {
   const runAtCursor = () => {
     const editor = editorRef.current;
     const current = tabOfPath();
-    if (
-      !editor ||
-      !current ||
-      current.kind !== "http" ||
-      current.requests.length === 0
-    )
-      return;
+    if (!editor || !current || current.kind !== "http" || current.requests.length === 0) return;
     const line = editor.getPosition()?.lineNumber ?? current.requests[0].line;
     let position = 0;
     for (let i = 0; i < current.requests.length; i++) {
@@ -305,8 +268,7 @@ function EditorTabContent({ path }: { path: string }) {
     const visible = editor.getScrolledVisiblePosition(position);
     const rootRect = monacoRootRef.current?.getBoundingClientRect();
     if (!visible || !rootRect) return;
-    const containerRect =
-      editor.getContainerDomNode().getBoundingClientRect();
+    const containerRect = editor.getContainerDomNode().getBoundingClientRect();
     setIntentMenu({
       requestIndex: request.index,
       line: request.line,
@@ -326,13 +288,9 @@ function EditorTabContent({ path }: { path: string }) {
     if (issues.length === 0) return;
     const shown = issues
       .slice(0, 3)
-      .map((issue) =>
-        t("editor.format.line", { line: issue.line, reason: issue.reason }),
-      );
+      .map((issue) => t("editor.format.line", { line: issue.line, reason: issue.reason }));
     const suffix =
-      issues.length > 3
-        ? t("editor.format.moreIssues", { count: issues.length - 3 })
-        : "";
+      issues.length > 3 ? t("editor.format.moreIssues", { count: issues.length - 3 }) : "";
     notify({
       level: "warning",
       title: t("editor.format.partiallyFormatted"),
@@ -426,9 +384,7 @@ function EditorTabContent({ path }: { path: string }) {
         );
       }
       if (result.foldLines.length > 0) {
-        useStore
-          .getState()
-          .requestFold(current.path, result.foldLines, model.getValue());
+        useStore.getState().requestFold(current.path, result.foldLines, model.getValue());
       }
       return;
     }
@@ -462,9 +418,7 @@ function EditorTabContent({ path }: { path: string }) {
 
     if (formatKind === "xml" || formatKind === "markdown") {
       const source =
-        hasSelection && selection
-          ? model.getValueInRange(selection)
-          : model.getValue();
+        hasSelection && selection ? model.getValueInRange(selection) : model.getValue();
       const result =
         formatKind === "xml"
           ? await formatXmlText(source, model.getEOL())
@@ -482,17 +436,12 @@ function EditorTabContent({ path }: { path: string }) {
         fail(result.reason);
         return;
       }
-      const formatted = hasSelection
-        ? result.text.replace(/(\r\n|\r|\n)$/, "")
-        : result.text;
+      const formatted = hasSelection ? result.text.replace(/(\r\n|\r|\n)$/, "") : result.text;
       if (formatted === source) return;
       const position = editor.getPosition();
       editor.executeEdits("httpc.format", [
         {
-          range:
-            hasSelection && selection
-              ? selection
-              : model.getFullModelRange(),
+          range: hasSelection && selection ? selection : model.getFullModelRange(),
           text: formatted,
         },
       ]);
@@ -565,9 +514,7 @@ function EditorTabContent({ path }: { path: string }) {
     // IDEA-style: click the glyph in the gutter to run that request.
     // Ctrl+Click on a jumpable token follows it (variables, file refs).
     editor.onMouseDown((event) => {
-      if (
-        event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN
-      ) {
+      if (event.target.type === monaco.editor.MouseTargetType.GUTTER_GLYPH_MARGIN) {
         const line = event.target.position?.lineNumber;
         if (!line) return;
         const state = useStore.getState();
@@ -593,10 +540,7 @@ function EditorTabContent({ path }: { path: string }) {
         event.target.position
       ) {
         event.event.preventDefault();
-        void followJump(
-          event.target.position.lineNumber,
-          event.target.position.column,
-        );
+        void followJump(event.target.position.lineNumber, event.target.position.column);
       }
     });
 
@@ -704,8 +648,7 @@ function EditorTabContent({ path }: { path: string }) {
   useEffect(() => {
     if (!pendingFold) return;
     const store = useStore.getState();
-    const contentOf = (path: string) =>
-      store.tabs.find((t) => t.path === path)?.content;
+    const contentOf = (path: string) => store.tabs.find((t) => t.path === path)?.content;
     const editor = editorRef.current;
     if (
       !editor ||
@@ -720,10 +663,7 @@ function EditorTabContent({ path }: { path: string }) {
     const attempt = (tries: number) => {
       if (cancelled) return;
       const state = useStore.getState();
-      if (
-        state.tabs.find((t) => t.path === pendingFold.path)?.content !==
-        pendingFold.content
-      ) {
+      if (state.tabs.find((t) => t.path === pendingFold.path)?.content !== pendingFold.content) {
         // Edited while waiting — line numbers no longer trustworthy.
         state.clearPendingFold(seq);
         return;
@@ -834,8 +774,7 @@ function EditorTabContent({ path }: { path: string }) {
   useEffect(() => {
     const editor = editorRef.current;
     if (editor == null || selectedIndex == null) return;
-    const request =
-      requests.find((r) => r.index === selectedIndex) ?? requests[selectedIndex];
+    const request = requests.find((r) => r.index === selectedIndex) ?? requests[selectedIndex];
     if (!request) return;
     editor.revealLineInCenter(request.line);
     editor.setPosition({ lineNumber: request.line, column: 1 });

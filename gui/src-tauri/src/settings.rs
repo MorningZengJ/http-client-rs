@@ -303,8 +303,8 @@ impl Default for AppSettings {
         Self {
             request_timeout_secs: 30,
             auto_save_idle_secs: 0,
-            font_family:
-                "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace".to_string(),
+            font_family: "'JetBrains Mono', ui-monospace, 'Cascadia Code', Consolas, monospace"
+                .to_string(),
             font_size: 13,
             completion_ignore_case: true,
             word_wrap: true,
@@ -585,10 +585,7 @@ mod tests {
         manual.protocol = ProxyProtocol::Http;
         manual.username = Some("us:er".into());
         manual.password = Some("p@ss".into());
-        assert_eq!(
-            manual.to_url(),
-            "http://us%3Aer:p%40ss@127.0.0.1:7897"
-        );
+        assert_eq!(manual.to_url(), "http://us%3Aer:p%40ss@127.0.0.1:7897");
     }
 
     #[test]
@@ -651,15 +648,8 @@ mod tests {
             healed.interceptors_enabled,
             "missing field heals to the default (enabled)"
         );
-        assert_eq!(
-            healed.language,
-            "auto",
-            "missing language heals to auto"
-        );
-        assert_eq!(
-            healed.auto_save_idle_secs, 0,
-            "idle save is off by default"
-        );
+        assert_eq!(healed.language, "auto", "missing language heals to auto");
+        assert_eq!(healed.auto_save_idle_secs, 0, "idle save is off by default");
         assert!(
             healed.auto_check_updates,
             "automatic update checks default on"
@@ -682,19 +672,13 @@ mod tests {
 
         // An unknown language value is a plain String, so it must not
         // make the whole settings tree fail to deserialize/reset.
-        std::fs::write(
-            &path,
-            "request_timeout_secs = 7\nlanguage = \"fr\"\n",
-        )
-        .unwrap();
+        std::fs::write(&path, "request_timeout_secs = 7\nlanguage = \"fr\"\n").unwrap();
         let unknown_language = SettingsStore::open(path.clone()).get();
         assert_eq!(unknown_language.request_timeout_secs, 7);
         assert_eq!(unknown_language.language, "fr");
 
         // last_test_url persists independently.
-        store
-            .save_from_frontend(AppSettings::default())
-            .unwrap();
+        store.save_from_frontend(AppSettings::default()).unwrap();
         store.set_last_test_url("https://x.test/").unwrap();
         let echoed = SettingsStore::open(path).get();
         assert_eq!(
@@ -797,10 +781,9 @@ mod tests {
         assert_eq!(defaults.editor_background, "#0E1116");
         assert_eq!(defaults.scrollbar_slider_background, "#2A314066");
 
-        let settings: AppSettings = toml::from_str(
-            "[editor_colors]\nvariable = \"#123456\"\nfuture_slot = \"#FFFFFF\"\n",
-        )
-        .expect("a partial editor-color table loads and ignores unknown keys");
+        let settings: AppSettings =
+            toml::from_str("[editor_colors]\nvariable = \"#123456\"\nfuture_slot = \"#FFFFFF\"\n")
+                .expect("a partial editor-color table loads and ignores unknown keys");
         assert_eq!(settings.editor_colors.variable, "#123456");
         assert_eq!(settings.editor_colors.attribute_value, "#E7E9EE");
         assert_eq!(settings.editor_colors.editor_background, "#0E1116");
@@ -812,16 +795,15 @@ mod tests {
 
     #[test]
     fn import_append_position_defaults_to_tail_and_roundtrips() {
-        let default: AppSettings =
-            toml::from_str("").expect("empty settings use defaults");
+        let default: AppSettings = toml::from_str("").expect("empty settings use defaults");
         assert_eq!(
             default.import_append_position,
             ImportAppendPosition::Tail,
             "append at the tail by default"
         );
 
-        let head: AppSettings = toml::from_str("import_append_position = \"head\"")
-            .expect("head is a valid position");
+        let head: AppSettings =
+            toml::from_str("import_append_position = \"head\"").expect("head is a valid position");
         assert_eq!(head.import_append_position, ImportAppendPosition::Head);
 
         let serialized = toml::to_string(&head).expect("serialize settings");
@@ -892,7 +874,10 @@ mod tests {
             Some("http://probe")
         );
         let reloaded = SettingsStore::open(path).get();
-        assert_eq!(reloaded.proxy.last_test_url.as_deref(), Some("http://probe"));
+        assert_eq!(
+            reloaded.proxy.last_test_url.as_deref(),
+            Some("http://probe")
+        );
         assert_eq!(reloaded.font_size, 17);
 
         let _ = std::fs::remove_dir_all(&dir);
@@ -945,7 +930,9 @@ mod tests {
             vec!["C:/legacy".to_string()]
         );
         assert_eq!(
-            fresh.migrate_workspace_roots(vec!["C:/later".into()]).unwrap(),
+            fresh
+                .migrate_workspace_roots(vec!["C:/later".into()])
+                .unwrap(),
             vec!["C:/legacy".to_string()],
             "a second migration cannot replace existing roots"
         );

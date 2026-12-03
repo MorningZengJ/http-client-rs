@@ -22,11 +22,7 @@ pub enum HttpcError {
     /// A read was refused because the file exceeds the caller's safety
     /// limit (editor buffers, history, session files, settings).
     #[error("{path} is too large to read ({len} bytes; limit {max} bytes)")]
-    TooLarge {
-        path: PathBuf,
-        len: u64,
-        max: u64,
-    },
+    TooLarge { path: PathBuf, len: u64, max: u64 },
 
     /// A request-controlled file reference (`< file`, `>>` save target)
     /// resolved outside the caller-provided workspace roots.
@@ -66,10 +62,7 @@ pub enum HttpcError {
     /// parser's line/column when available and always names the file
     /// path through `Display`.
     #[error("invalid headers file {path}: {message}")]
-    HeadersFile {
-        path: PathBuf,
-        message: String,
-    },
+    HeadersFile { path: PathBuf, message: String },
 
     #[error("invalid variable assignment {0:?}; expected KEY=VALUE")]
     InvalidVarAssignment(String),

@@ -46,10 +46,6 @@ export function setFocusedTabsetId(id: string | null): void {
   focusedTabsetId = id;
 }
 
-export function getWorkspaceRef(): WorkspaceApi | null {
-  return workspaceRef;
-}
-
 export function setBootstrapping(on: boolean): void {
   bootstrapping = on;
 }

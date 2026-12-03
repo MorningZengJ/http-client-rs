@@ -73,10 +73,8 @@ const en = {
     proxySystem: "System proxy",
     proxyOpenSettings: "Open proxy settings",
     cursor: "Ln {{line}}, Col {{column}}",
-    formatTitle:
-      "Format ({{binding}}) — formats the selection if any, otherwise the whole file",
-    formatTitleUnbound:
-      "Format — formats the selection if any, otherwise the whole file",
+    formatTitle: "Format ({{binding}}) — formats the selection if any, otherwise the whole file",
+    formatTitleUnbound: "Format — formats the selection if any, otherwise the whole file",
     formatButton: "Format",
     offlineDetail: "Disconnected (click to restore network)",
     offlineHint: "Click to disconnect the network (simulated offline; runs will fail)",
@@ -104,11 +102,9 @@ const en = {
     checkFailed: "Update check failed: {{error}}",
     neverChecked: "Not checked yet",
     lastChecked: "Last checked {{time}}",
-    skipped:
-      "Version {{version}} is skipped; newer versions will still notify.",
+    skipped: "Version {{version}} is skipped; newer versions will still notify.",
     autoCheck: "Check for updates automatically",
-    autoCheckHint:
-      "At startup and when opening Settings. Manual checks always work.",
+    autoCheckHint: "At startup and when opening Settings. Manual checks always work.",
     autoDownload: "Download updates automatically",
     autoDownloadHint:
       "Downloads in the background after a check; installation still asks for confirmation.",
@@ -152,13 +148,10 @@ const en = {
       unsupportedType: "Formatting is not supported for this file type ({{language}})",
     },
     formatter: {
-      misplacedFileRefBeforeRequest:
-        "Unsupported file reference/script before the request line",
-      misplacedFileRefInHeader:
-        "Unsupported file reference/script in the header section",
+      misplacedFileRefBeforeRequest: "Unsupported file reference/script before the request line",
+      misplacedFileRefInHeader: "Unsupported file reference/script in the header section",
       missingHeader: "Header is missing 'Name: Value'",
-      unsupportedDirective:
-        "Unsupported > script or invalid directive at the start of the body",
+      unsupportedDirective: "Unsupported > script or invalid directive at the start of the body",
       fileRefSkipped: "Body contains a `< file` reference; skipped",
       emptyFile: "File is empty",
       noRequestBlocks: "No request blocks found",
@@ -190,8 +183,7 @@ const en = {
   },
   store: {
     offlineTitle: "Offline",
-    offlineDetail:
-      "Disconnected: click Offline in the status bar to restore the network",
+    offlineDetail: "Disconnected: click Offline in the status bar to restore the network",
     saveFailedTitle: "Save failed",
     requestFailedTitle: "Request failed",
     interceptorErrorTitle: "Interceptor error",
@@ -211,8 +203,7 @@ const en = {
     closeTabSave: "Save",
     closeTabDiscard: "Discard",
     closeSettingsTitle: "Unsaved settings",
-    closeSettingsMessage:
-      "Close Settings and discard the unsaved changes?",
+    closeSettingsMessage: "Close Settings and discard the unsaved changes?",
     closeSettingsDiscard: "Discard",
     closeTabCancel: "Cancel",
     fileNameRequired: "File name is required",
@@ -240,18 +231,15 @@ const en = {
     title: "File changed on disk",
     message:
       "{{file}} was changed on disk while the editor has unsaved changes. Choose how to proceed.",
-    deletedMessage:
-      "{{file}} was deleted on disk while the editor still has unsaved content.",
+    deletedMessage: "{{file}} was deleted on disk while the editor still has unsaved content.",
     reload: "Reload from disk",
     keep: "Keep my changes",
     keepRecreate: "Keep changes (recreate on save)",
     smartMerge: "Smart merge",
     manualMerge: "Manual merge",
-    tooLarge:
-      "This file is too large to merge; only reload or keep is available.",
+    tooLarge: "This file is too large to merge; only reload or keep is available.",
     previewTitle: "Smart merge preview",
-    previewHint:
-      "The left side is the current buffer; the right side is the merged result.",
+    previewHint: "The left side is the current buffer; the right side is the merged result.",
     applyMerge: "Apply merge",
     cancel: "Back",
     closeTab: "Close tab",
@@ -268,8 +256,7 @@ const en = {
     takeAllMine: "All mine",
     takeAllDisk: "All disk",
     unresolved: "Resolve every conflict block before applying.",
-    markerNoise:
-      "Malformed conflict markers remain; fix or remove them before applying.",
+    markerNoise: "Malformed conflict markers remain; fix or remove them before applying.",
     mine: "Mine",
     result: "Merge result",
     disk: "Disk",
@@ -335,8 +322,7 @@ const en = {
     noHeaders: "No headers on this request.",
     noBody: "This request has no body.",
     noCookies: "No cookies on this request.",
-    selectHistory:
-      "Select a <k>history</k> entry to see the request that was sent.",
+    selectHistory: "Select a <k>history</k> entry to see the request that was sent.",
     sendingPrefix: "Sending request",
   },
   responsePanel: {
@@ -347,8 +333,7 @@ const en = {
     noBody: "The response has no body.",
     noHeaders: "This response has no headers.",
     noCookies: "No cookies were returned in this response.",
-    selectHistory:
-      "Select a <k>history</k> entry to see its status, timing and body here.",
+    selectHistory: "Select a <k>history</k> entry to see its status, timing and body here.",
     sendingPrefix: "Sending request",
   },
   logs: {
@@ -359,8 +344,7 @@ const en = {
     copyRaw: "Copy raw output",
     tooLarge: "Message exceeds {{kb}} KB; showing raw text only.",
     emptyValue: "(empty)",
-    imageDecodeFailed:
-      "Could not decode the image; switch to Raw to view the data URI.",
+    imageDecodeFailed: "Could not decode the image; switch to Raw to view the data URI.",
     imageAlt: "Image in logs",
   },
   console: {
@@ -381,10 +365,8 @@ const en = {
     openFile: "Open a <b>.http</b> file to see its requests here.",
     envFile:
       "This is an <b>environment</b> file. Edit and save it to update variables for your <b>.http</b> files.",
-    noRequests:
-      "This file has no request list. Requests come from <b>.http</b> files.",
-    empty:
-      "No requests found. If the file looks correct, check the editor for <b>errors</b>.",
+    noRequests: "This file has no request list. Requests come from <b>.http</b> files.",
+    empty: "No requests found. If the file looks correct, check the editor for <b>errors</b>.",
   },
   import: {
     button: "Import",
@@ -398,12 +380,10 @@ const en = {
       openapi: "OpenAPI / Swagger",
       har: "HAR",
     },
-    apifoxHint:
-      "Apifox is supported through its Postman v2.1 or OpenAPI export (Apifox → Export).",
+    apifoxHint: "Apifox is supported through its Postman v2.1 or OpenAPI export (Apifox → Export).",
     curl: {
       label: "Paste cURL command(s)",
-      placeholder:
-        "curl 'https://api.example.com' -H 'Accept: application/json'",
+      placeholder: "curl 'https://api.example.com' -H 'Accept: application/json'",
       parsing: "Parsing…",
     },
     file: {
@@ -425,8 +405,7 @@ const en = {
       title: "Variables",
       refs: "Referenced: {{names}}",
       none: "No variable references.",
-      keepHint:
-        "References are kept as-is; define missing names in an environment file.",
+      keepHint: "References are kept as-is; define missing names in an environment file.",
       values_one: "{{count}} variable has a value",
       values_other: "{{count}} variables have values",
       write: "Write variable values to http-client.env.json",
@@ -443,8 +422,7 @@ const en = {
       dir: "Directory",
       fileName: "File name",
       chooseDir: "Choose directory…",
-      appendHint:
-        "The append position comes from Settings → General → Import append position.",
+      appendHint: "The append position comes from Settings → General → Import append position.",
       count_one: "{{count}} request",
       count_other: "{{count}} requests",
     },
@@ -457,40 +435,30 @@ const en = {
     success_other: "Imported {{count}} requests.",
     previewRequired: "The preview is empty.",
     nameRequired: "Enter a file name.",
-    envWarning:
-      "Requests imported, but the environment file was not updated: {{error}}",
-    envFileDirty:
-      "http-client.env.json has unsaved edits or changed on disk; save it and retry.",
+    envWarning: "Requests imported, but the environment file was not updated: {{error}}",
+    envFileDirty: "http-client.env.json has unsaved edits or changed on disk; save it and retry.",
     warnings: {
       curlWarning: "cURL conversion note",
-      unsupportedAuth:
-        "Unsupported auth type “{{type}}” was skipped ({{request}}).",
+      unsupportedAuth: "Unsupported auth type “{{type}}” was skipped ({{request}}).",
       scriptsIgnored: "Ignored {{count}} Postman script(s)/test(s).",
       multipartSkipped:
         "multipart/form-data bodies are not supported yet; body omitted ({{request}}).",
-      fileBodySkipped:
-        "File-based request bodies are not supported; body omitted ({{request}}).",
-      binaryBodySkipped:
-        "Binary request bodies are not supported; body omitted ({{request}}).",
-      formValueAmpersand:
-        "A form value contains “&”; form semantics may change ({{request}}).",
+      fileBodySkipped: "File-based request bodies are not supported; body omitted ({{request}}).",
+      binaryBodySkipped: "Binary request bodies are not supported; body omitted ({{request}}).",
+      formValueAmpersand: "A form value contains “&”; form semantics may change ({{request}}).",
       bodyDirectiveConflict:
         "A body line starting with “{{token}}” will be parsed as structure ({{request}}).",
-      secretVariables:
-        "{{count}} secret variable(s) will be written in plain text.",
+      secretVariables: "{{count}} secret variable(s) will be written in plain text.",
       externalRef: "External $ref cannot be resolved: {{ref}}.",
       missingServer: "No server/host declared; using the {{baseUrl}} placeholder.",
       securityPlaceholder:
         "Auth is imported as the placeholder {{name}}; define it in an environment ({{request}}).",
       deprecatedOperation: "Imported deprecated operation: {{name}}.",
-      pathParameter:
-        "Path parameter {{name}} has no example value; kept as {{name}}.",
+      pathParameter: "Path parameter {{name}} has no example value; kept as {{name}}.",
       headerDropped: "Dropped header {{header}} ({{request}}).",
-      headerSanitized:
-        "Sanitized newlines in header {{header}} ({{request}}).",
+      headerSanitized: "Sanitized newlines in header {{header}} ({{request}}).",
       emptyUrl: "Skipped a request without a URL ({{request}}).",
-      unsupportedMedia:
-        "Unsupported media type {{type}}; body omitted ({{request}}).",
+      unsupportedMedia: "Unsupported media type {{type}}; body omitted ({{request}}).",
       parameterStyle:
         "Parameter style {{style}} has limited support; used the default serialization ({{request}}).",
     },
@@ -501,12 +469,10 @@ const en = {
       unrecognizedFormat: "Could not recognize the file format.",
       apifoxNative:
         "This looks like Apifox's native format. In Apifox, export it as Postman v2.1 or OpenAPI, then import it here.",
-      sourceMismatch:
-        "The file does not match the selected source (detected: {{detail}}).",
+      sourceMismatch: "The file does not match the selected source (detected: {{detail}}).",
       noRequests: "No importable requests were found.",
       curlParseFailed: "Could not parse the cURL command.",
-      curlRuntimeMissing:
-        "The cURL parser could not be loaded (missing WASM assets?).",
+      curlRuntimeMissing: "The cURL parser could not be loaded (missing WASM assets?).",
       invalidDocument: "The document structure is not valid.",
       invalidEnvironment: "The environment entry is not an object of variables.",
     },
@@ -572,10 +538,8 @@ const en = {
     deleteMore: "+{{count}} more",
     deleteTabsClosed_one: "{{count}} open file will be closed.",
     deleteTabsClosed_other: "{{count}} open files will be closed.",
-    deleteTabsDirty_one:
-      "{{count}} open file will be closed (unsaved edits discarded).",
-    deleteTabsDirty_other:
-      "{{count}} open files will be closed (unsaved edits discarded).",
+    deleteTabsDirty_one: "{{count}} open file will be closed (unsaved edits discarded).",
+    deleteTabsDirty_other: "{{count}} open files will be closed (unsaved edits discarded).",
     deleteFailedTitle: "Delete failed",
     deleteFailedDetail: "{{path}}: {{error}}",
     movedToTrash_one: "Moved {{count}} item to Recycle Bin",
@@ -705,8 +669,7 @@ const en = {
       },
       importAppend: {
         title: "Import append position",
-        hint:
-          "Where imported requests go when appending to the current .http file (single-request imports, or “Append” for multi-request imports).",
+        hint: "Where imported requests go when appending to the current .http file (single-request imports, or “Append” for multi-request imports).",
         tail: "End of file",
         head: "Start of file",
       },
@@ -727,8 +690,7 @@ const en = {
       behavior: {
         title: "Editing behavior",
         ignoreCase: "Ignore case when matching completion prefixes",
-        ignoreCaseDescription:
-          "Typing ge also suggests GET; {{HO also suggests host",
+        ignoreCaseDescription: "Typing ge also suggests GET; {{HO also suggests host",
         wordWrap: "Word wrap",
       },
       colors: {
@@ -963,8 +925,7 @@ const en = {
       resetCommand: "Restore this command's default",
       resetAll: "Restore all defaults",
       recording: "Recording…",
-      invalidBinding:
-        "Use Ctrl, Alt or Meta (or a function key); Tab and Esc stay fixed.",
+      invalidBinding: "Use Ctrl, Alt or Meta (or a function key); Tab and Esc stay fixed.",
       conflictSummary: "Resolve shortcut conflicts before saving",
       conflictDetail: "{{binding}} is used by {{commands}}",
       fixed:

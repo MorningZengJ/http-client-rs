@@ -132,13 +132,10 @@ export const useNotifications = create<NotificationsState>((set, get) => ({
     if (get().entries.every((e) => e.read)) return;
     set({ entries: get().entries.map((e) => ({ ...e, read: true })) });
   },
-  closeBanner: (id) =>
-    set({ bannerIds: get().bannerIds.filter((b) => b !== id) }),
+  closeBanner: (id) => set({ bannerIds: get().bannerIds.filter((b) => b !== id) }),
   toggleExpanded: (id) =>
     set({
-      entries: get().entries.map((e) =>
-        e.id === id ? { ...e, expanded: !e.expanded } : e,
-      ),
+      entries: get().entries.map((e) => (e.id === id ? { ...e, expanded: !e.expanded } : e)),
     }),
 }));
 

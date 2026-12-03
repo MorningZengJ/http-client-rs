@@ -9,9 +9,7 @@ import { tryPrettyJson } from "../format";
 
 export type HttpBodyKind = "json" | "form" | "xml" | "unknown";
 
-export type BodyFormatResult =
-  | { ok: true; text: string }
-  | { ok: false; reason: string };
+export type BodyFormatResult = { ok: true; text: string } | { ok: false; reason: string };
 
 /** Pretty-print JSON with 2 spaces. */
 export function formatJsonBody(text: string): BodyFormatResult {
@@ -72,9 +70,7 @@ export function classifyBody(
   contentTypes: string[],
 ): { kind: HttpBodyKind; skip: string | null } {
   const types = contentTypes.map((type) => type.trim().toLowerCase());
-  if (
-    types.some((type) => type.startsWith("application/x-www-form-urlencoded"))
-  ) {
+  if (types.some((type) => type.startsWith("application/x-www-form-urlencoded"))) {
     return { kind: "form", skip: null };
   }
   if (types.some(isJsonType)) return { kind: "json", skip: null };

@@ -15,8 +15,7 @@ import {
   type NotifyInput,
 } from "./notifications";
 
-const notify = (input: NotifyInput) =>
-  useNotifications.getState().notify(input);
+const notify = (input: NotifyInput) => useNotifications.getState().notify(input);
 
 beforeEach(() => {
   useNotifications.setState({ entries: [], bannerIds: [] });
@@ -37,9 +36,7 @@ describe("notifications store", () => {
   });
 
   it("renders at most MAX_VISIBLE_BANNERS and promotes the next on close", () => {
-    const ids = ["e1", "e2", "e3", "e4", "e5"].map((title) =>
-      notify({ level: "error", title }),
-    );
+    const ids = ["e1", "e2", "e3", "e4", "e5"].map((title) => notify({ level: "error", title }));
 
     const state = useNotifications.getState();
     expect(state.bannerIds).toEqual(ids);

@@ -46,9 +46,7 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
   if (!entry) {
     return (
       <div className="exec-summary" aria-label={t("exchange.summaryAria")}>
-        <span className="sum-status sum-idle">
-          {running ? "···" : "—"}
-        </span>
+        <span className="sum-status sum-idle">{running ? "···" : "—"}</span>
         <span className="sum-metric muted">
           {running ? t("exchange.sending") : t("exchange.selectHistory")}
         </span>
@@ -94,19 +92,11 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
       <button
         type="button"
         className={copiedKey === "sum-body" ? "sec-btn copied" : "sec-btn"}
-        title={
-          copiedKey === "sum-body"
-            ? t("common.copied")
-            : t("exchange.copyResponseBody")
-        }
+        title={copiedKey === "sum-body" ? t("common.copied") : t("exchange.copyResponseBody")}
         aria-label={t("exchange.copyResponseBody")}
         onClick={() => void copy(bodyText, "sum-body")}
       >
-        {copiedKey === "sum-body" ? (
-          <IconCheck size={14} />
-        ) : (
-          <IconCopy size={14} />
-        )}
+        {copiedKey === "sum-body" ? <IconCheck size={14} /> : <IconCopy size={14} />}
       </button>
       <button
         type="button"
@@ -141,29 +131,18 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
           <RequestActionItems entry={entry} />
           <Menu.Divider />
           <Menu.Label>{t("common.copy")}</Menu.Label>
-          <Menu.Item
-            leftSection={<IconCopy size={14} />}
-            onClick={() => void copyText(bodyText)}
-          >
+          <Menu.Item leftSection={<IconCopy size={14} />} onClick={() => void copyText(bodyText)}>
             {t("exchange.responseBody")}
           </Menu.Item>
           <Menu.Item
             leftSection={<IconCopy size={14} />}
-            onClick={() =>
-              void copyText(
-                response.headers.map(([k, v]) => `${k}: ${v}`).join("\n"),
-              )
-            }
+            onClick={() => void copyText(response.headers.map(([k, v]) => `${k}: ${v}`).join("\n"))}
           >
             {t("exchange.responseHeaders")}
           </Menu.Item>
           <Menu.Item
             leftSection={<IconCopy size={14} />}
-            onClick={() =>
-              void copyText(
-                request.headers.map(([k, v]) => `${k}: ${v}`).join("\n"),
-              )
-            }
+            onClick={() => void copyText(request.headers.map(([k, v]) => `${k}: ${v}`).join("\n"))}
           >
             {t("exchange.requestHeaders")}
           </Menu.Item>

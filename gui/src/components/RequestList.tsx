@@ -12,39 +12,25 @@ export function RequestList() {
     <aside className="request-rail">
       {!tab && (
         <div className="rail-empty">
-          <Trans
-            i18nKey="requestList.openFile"
-            components={{ b: <strong /> }}
-          />
+          <Trans i18nKey="requestList.openFile" components={{ b: <strong /> }} />
         </div>
       )}
 
       {tab?.kind === "env" && (
         <div className="rail-empty">
-          <Trans
-            i18nKey="requestList.envFile"
-            components={{ b: <strong /> }}
-          />
+          <Trans i18nKey="requestList.envFile" components={{ b: <strong /> }} />
         </div>
       )}
 
-      {(tab?.kind === "file" ||
-        tab?.kind === "interceptor" ||
-        tab?.kind === "headers") && (
+      {(tab?.kind === "file" || tab?.kind === "interceptor" || tab?.kind === "headers") && (
         <div className="rail-empty">
-          <Trans
-            i18nKey="requestList.noRequests"
-            components={{ b: <strong /> }}
-          />
+          <Trans i18nKey="requestList.noRequests" components={{ b: <strong /> }} />
         </div>
       )}
 
       {tab?.kind === "http" && requests.length === 0 && (
         <div className="rail-empty">
-          <Trans
-            i18nKey="requestList.empty"
-            components={{ b: <strong /> }}
-          />
+          <Trans i18nKey="requestList.empty" components={{ b: <strong /> }} />
         </div>
       )}
 

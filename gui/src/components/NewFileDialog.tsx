@@ -3,11 +3,7 @@ import { Modal, SegmentedControl, Stack, TextInput } from "@mantine/core";
 import { IconCode, IconFileText, IconTags } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
-import {
-  HEADERS_EXTENSIONS,
-  headersFileName,
-  type HeadersExtension,
-} from "../editor/fileLanguage";
+import { HEADERS_EXTENSIONS, headersFileName, type HeadersExtension } from "../editor/fileLanguage";
 
 /** Kinds this dialog offers — env files are created from the Run-with row. */
 type DialogKind = "http" | "interceptor" | "headers";

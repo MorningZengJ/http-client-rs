@@ -26,10 +26,7 @@ const basename = (path: string) => path.split(/[/\\]/).pop() ?? path;
 
 /** A tab node for an open file. The tab id is the file path: it is
  *  globally unique and doubles as Monaco's model URI key. */
-export const fileTabNode = (
-  path: string,
-  fileName?: string,
-): TabNode<TabData> => ({
+export const fileTabNode = (path: string, fileName?: string): TabNode<TabData> => ({
   id: path,
   title: fileName ?? basename(path),
   data: { kind: "file", path },
@@ -75,9 +72,7 @@ function collectTabs(model: WorkspaceModel<TabData>): TabNode<TabData>[] {
 }
 
 /** The first tabset in traversal order (the root window). */
-function firstTabset(
-  model: WorkspaceModel<TabData>,
-): TabsetNode<TabData> | null {
+function firstTabset(model: WorkspaceModel<TabData>): TabsetNode<TabData> | null {
   let found: TabsetNode<TabData> | null = null;
   const walk = (node: WorkspaceNode<TabData>) => {
     if (found || node.type === "tabset") {
@@ -111,9 +106,7 @@ export function findTabsetById(
 }
 
 /** The selected tab of a tabset, or null when none is selected. */
-function selectedTabOf(
-  tabset: TabsetNode<TabData>,
-): TabNode<TabData> | null {
+function selectedTabOf(tabset: TabsetNode<TabData>): TabNode<TabData> | null {
   return tabset.tabs.find((tab) => tab.id === tabset.selectedId) ?? null;
 }
 
@@ -160,9 +153,7 @@ export function findSelectedTab(
   model: WorkspaceModel<TabData>,
   activeTabsetId: string | null,
 ): TabNode<TabData> | null {
-  const tabset =
-    (activeTabsetId && findTabsetById(model, activeTabsetId)) ??
-    firstTabset(model);
+  const tabset = (activeTabsetId && findTabsetById(model, activeTabsetId)) ?? firstTabset(model);
   return tabset ? selectedTabOf(tabset) : null;
 }
 
@@ -217,9 +208,10 @@ export type CloseRoute = { kind: "settings" } | { kind: "file"; path: string };
  * store's async flows, so file saves and the Settings dirty prompt keep
  * their single, consistent path.
  */
-export function decideCloseInterception(
-  removedTabs: TabNode<TabData>[],
-): { block: boolean; route: CloseRoute[] } {
+export function decideCloseInterception(removedTabs: TabNode<TabData>[]): {
+  block: boolean;
+  route: CloseRoute[];
+} {
   const route: CloseRoute[] = removedTabs.map((tab) =>
     tab.id === SETTINGS_TAB_ID
       ? { kind: "settings" as const }

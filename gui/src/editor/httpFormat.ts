@@ -1,9 +1,5 @@
 import i18n from "../i18n";
-import {
-  classifyBody,
-  type BodyFormatResult,
-  type HttpBodyKind,
-} from "./bodyFormat";
+import { classifyBody, type BodyFormatResult, type HttpBodyKind } from "./bodyFormat";
 
 /**
  * Structural + body formatter for `.http` / `.rest` buffers.
@@ -125,11 +121,7 @@ function isExtractDirective(line: string): boolean {
 }
 
 function isStructuralDirective(line: string): boolean {
-  return (
-    isSaveDirective(line) ||
-    isResponseReference(line) ||
-    isExtractDirective(line)
-  );
+  return isSaveDirective(line) || isResponseReference(line) || isExtractDirective(line);
 }
 
 /** Comments and directives the parser drops before/inside the body. */
@@ -149,9 +141,7 @@ function isMisplacedInHeader(line: string): boolean {
 /** Split content into logical lines, remembering whether it ended with an EOL. */
 function splitLines(content: string): { lines: string[]; finalNewline: boolean } {
   const match = content.match(/(\r\n|\r|\n)$/);
-  const stripped = match
-    ? content.slice(0, content.length - match[0].length)
-    : content;
+  const stripped = match ? content.slice(0, content.length - match[0].length) : content;
   return {
     lines: stripped === "" ? [] : stripped.split(/\r\n|\r|\n/),
     finalNewline: match !== null,
@@ -174,12 +164,7 @@ function normalizeHeader(line: string): string {
   return value === "" ? `${name}:` : `${name}: ${value}`;
 }
 
-function parseBlock(
-  lines: string[],
-  start: number,
-  end: number,
-  heading: number | null,
-): RawBlock {
+function parseBlock(lines: string[], start: number, end: number, heading: number | null): RawBlock {
   const block: RawBlock = {
     start,
     end,
@@ -268,7 +253,11 @@ function parseBlock(
     const line = lines[header];
     const colon = line.indexOf(":");
     if (line.slice(0, colon).trim().toLowerCase() !== "content-type") continue;
-    const value = line.slice(colon + 1).split(";")[0].trim().toLowerCase();
+    const value = line
+      .slice(colon + 1)
+      .split(";")[0]
+      .trim()
+      .toLowerCase();
     if (value !== "") contentTypes.push(value);
   }
 
@@ -355,7 +344,7 @@ function normalizeBodySection(raw: string[]): {
 
   // Merge blank lines that sit strictly between two `<>` lines.
   const merged: string[] = [];
-  for (let i = 0; i < body.length; ) {
+  for (let i = 0; i < body.length;) {
     if (body[i] === "") {
       let j = i;
       while (j < body.length && body[j] === "") j += 1;
@@ -371,7 +360,7 @@ function normalizeBodySection(raw: string[]): {
 
   const out: string[] = [];
   const refGroups: RefGroup[] = [];
-  for (let i = 0; i < merged.length; ) {
+  for (let i = 0; i < merged.length;) {
     if (!isRefLine(merged[i])) {
       out.push(merged[i]);
       i += 1;
@@ -424,7 +413,7 @@ function renderBlock(
     for (const run of block.runs) runAt.set(run.start, run);
 
     const rawBody: string[] = [];
-    for (let j = block.bodyMarker + 1; j < block.end; ) {
+    for (let j = block.bodyMarker + 1; j < block.end;) {
       const run = runAt.get(j);
       if (run) {
         const rendered = formatted.get(run.start);
@@ -463,11 +452,7 @@ function renderBlock(
   return { lines: out, refGroups };
 }
 
-function overlapsSelection(
-  block: RawBlock,
-  startLine: number,
-  endLine: number,
-): boolean {
+function overlapsSelection(block: RawBlock, startLine: number, endLine: number): boolean {
   const blockStart = block.start + 1;
   const blockEnd = block.end;
   return startLine <= blockEnd && endLine >= blockStart;
@@ -497,9 +482,7 @@ export async function formatHttpDocument(
   });
 
   const bom = content.startsWith(BOM) ? BOM : "";
-  const { lines, finalNewline } = splitLines(
-    bom === "" ? content : content.slice(1),
-  );
+  const { lines, finalNewline } = splitLines(bom === "" ? content : content.slice(1));
   if (lines.length === 0) return none(i18n.t("editor.formatter.emptyFile"));
 
   const blocks = parseBlocks(lines);
@@ -518,14 +501,9 @@ export async function formatHttpDocument(
   let hits: RawBlock[] = [];
   if (selection !== null) {
     const startLine = Math.max(1, Math.min(selection.startLine, lines.length));
-    const endLine = Math.max(
-      startLine,
-      Math.min(selection.endLine, lines.length),
-    );
+    const endLine = Math.max(startLine, Math.min(selection.endLine, lines.length));
     hits = blocks.filter(
-      (block) =>
-        block.requestLine !== null &&
-        overlapsSelection(block, startLine, endLine),
+      (block) => block.requestLine !== null && overlapsSelection(block, startLine, endLine),
     );
     if (hits.length === 0) return none(i18n.t("editor.formatter.selectionNoRequest"));
 
@@ -587,8 +565,7 @@ export async function formatHttpDocument(
 
   // ---- Whole / blocks ---------------------------------------------------
   const firstIndex = mode === "whole" ? 0 : blocks.indexOf(hits[0]);
-  const lastIndex =
-    mode === "whole" ? blocks.length - 1 : blocks.indexOf(hits[hits.length - 1]);
+  const lastIndex = mode === "whole" ? blocks.length - 1 : blocks.indexOf(hits[hits.length - 1]);
   const scoped = blocks.slice(firstIndex, lastIndex + 1);
   const firstStart = scoped[0].start;
   const lastEnd = scoped[scoped.length - 1].end;
@@ -621,12 +598,7 @@ export async function formatHttpDocument(
   const out: string[] = [];
   const refGroups: RefGroup[] = [];
   for (const block of scoped) {
-    const rendered = renderBlock(
-      block,
-      lines,
-      formatted,
-      block.end >= lines.length,
-    );
+    const rendered = renderBlock(block, lines, formatted, block.end >= lines.length);
     const offset = out.length;
     out.push(...rendered.lines);
     for (const group of rendered.refGroups) {
@@ -647,15 +619,10 @@ export async function formatHttpDocument(
 
   const prefix = mode === "whole" ? 0 : firstStart;
   const nextLines =
-    mode === "whole"
-      ? out
-      : [...lines.slice(0, firstStart), ...out, ...lines.slice(lastEnd)];
-  const trailingNewline =
-    mode === "whole" ? nextLines.length > 0 : finalNewline;
+    mode === "whole" ? out : [...lines.slice(0, firstStart), ...out, ...lines.slice(lastEnd)];
+  const trailingNewline = mode === "whole" ? nextLines.length > 0 : finalNewline;
   const nextContent =
-    nextLines.length > 0
-      ? `${bom}${nextLines.join(eol)}${trailingNewline ? eol : ""}`
-      : bom;
+    nextLines.length > 0 ? `${bom}${nextLines.join(eol)}${trailingNewline ? eol : ""}` : bom;
 
   const foldLines = refGroups
     .map((group) => prefix + group.start - leadingTrim + 1)

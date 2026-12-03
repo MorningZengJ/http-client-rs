@@ -41,9 +41,7 @@ export function RequestIntentionMenu({
   const { t } = useTranslation();
   const running = useStore((s) => s.running);
   const request = anchor
-    ? (tab.requests.find(
-        (candidate) => candidate.index === anchor.requestIndex,
-      ) ?? null)
+    ? (tab.requests.find((candidate) => candidate.index === anchor.requestIndex) ?? null)
     : null;
 
   // Same path as run_request's runAtCursor: select the request, then
@@ -59,9 +57,7 @@ export function RequestIntentionMenu({
   const copyCurl = async () => {
     if (!anchor) return;
     const current =
-      useStore.getState().tabs.find(
-        (candidate) => candidate.path === tab.path,
-      ) ?? tab;
+      useStore.getState().tabs.find((candidate) => candidate.path === tab.path) ?? tab;
     try {
       const dto = await api.resolveRequest(
         current.path,
@@ -173,10 +169,7 @@ export function RequestIntentionMenu({
           </Menu.Item>
         ))}
         <Menu.Divider />
-        <Menu.Item
-          leftSection={<IconTerminal size={14} />}
-          onClick={() => void copyCurl()}
-        >
+        <Menu.Item leftSection={<IconTerminal size={14} />} onClick={() => void copyCurl()}>
           {t("requestActions.copyCurlFull")}
         </Menu.Item>
       </Menu.Dropdown>

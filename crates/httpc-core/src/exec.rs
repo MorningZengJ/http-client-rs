@@ -137,9 +137,8 @@ fn build_client_inner(
             // Unset system proxy leaves reqwest's env detection active —
             // "follow the system" includes shell-level configuration.
             if let Some(system) = system_proxy() {
-                let proxy_url = reqwest::Url::parse(&system.url).map_err(|err| {
-                    HttpcError::InvalidUrl(system.url.clone(), err.to_string())
-                })?;
+                let proxy_url = reqwest::Url::parse(&system.url)
+                    .map_err(|err| HttpcError::InvalidUrl(system.url.clone(), err.to_string()))?;
                 let bypass = compile_bypass_rules(&system.bypass);
                 // ProxyOverride applies per request URL: listed hosts
                 // (and loopback, unconditionally) go out directly.
@@ -153,9 +152,10 @@ fn build_client_inner(
             }
         }
         ProxySetting::Manual(url) => {
-            builder = builder.proxy(Proxy::all(url.as_str()).map_err(|err| {
-                HttpcError::InvalidUrl(url.clone(), err.to_string())
-            })?);
+            builder = builder.proxy(
+                Proxy::all(url.as_str())
+                    .map_err(|err| HttpcError::InvalidUrl(url.clone(), err.to_string()))?,
+            );
         }
     }
     Ok(builder.build()?)
@@ -182,11 +182,7 @@ pub fn manual_proxy_url(
         (Some(user), _) if !user.is_empty() => Some(format!("{}@", percent_encode(user))),
         _ => None,
     };
-    format!(
-        "{scheme}://{}{host}:{}",
-        auth.unwrap_or_default(),
-        port
-    )
+    format!("{scheme}://{}{host}:{}", auth.unwrap_or_default(), port)
 }
 
 /// Escape the characters that would break URL parsing of credentials.
@@ -216,8 +212,8 @@ struct SystemProxy {
 /// bypass list; `None` when disabled/unset.
 #[cfg(windows)]
 fn system_proxy() -> Option<SystemProxy> {
-    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
     use winreg::RegKey;
+    use winreg::enums::{HKEY_CURRENT_USER, KEY_READ};
 
     let internet = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey_with_flags(
@@ -658,7 +654,10 @@ mod tests {
         // Raw human-readable input: `+` is a literal plus (encoded as
         // `%2B`), while spaces serialize to `+`.
         assert_eq!(format_form_body("id=1&name=a+b"), "id=1&name=a%2Bb");
-        assert_eq!(format_form_body("id=1&name=hello world"), "id=1&name=hello+world");
+        assert_eq!(
+            format_form_body("id=1&name=hello world"),
+            "id=1&name=hello+world"
+        );
         // Input without special characters is stable across runs.
         let simple = "id=1&name=hello";
         assert_eq!(format_form_body(simple), simple);
@@ -680,21 +679,17 @@ mod tests {
     fn non_form_body_is_untouched() {
         let mut request = form_request();
         request.headers.clear();
-        request.headers.push(("Content-Type".into(), "application/json".into()));
-        assert_eq!(
-            encode_request_body(&request, "{\"a\": 1}"),
-            "{\"a\": 1}"
-        );
+        request
+            .headers
+            .push(("Content-Type".into(), "application/json".into()));
+        assert_eq!(encode_request_body(&request, "{\"a\": 1}"), "{\"a\": 1}");
     }
 
     #[test]
     fn form_content_type_match_is_case_insensitive() {
         let mut request = form_request();
         request.headers[0].1 = "Application/X-WWW-Form-Urlencoded; charset=UTF-8".into();
-        assert_eq!(
-            encode_request_body(&request, "a = 1"),
-            "a=1"
-        );
+        assert_eq!(encode_request_body(&request, "a = 1"), "a=1");
     }
 
     #[test]
@@ -743,10 +738,7 @@ mod tests {
             ..ExecOptions::default()
         };
         let err = build_client(&options, true).expect_err("bad proxy url must fail");
-        assert!(
-            matches!(err, HttpcError::InvalidUrl(_, _)),
-            "got {err:?}"
-        );
+        assert!(matches!(err, HttpcError::InvalidUrl(_, _)), "got {err:?}");
     }
 
     #[test]
@@ -756,10 +748,7 @@ mod tests {
         assert_eq!(effective_proxy_url(&ProxySetting::Direct), None);
         // Manual echoes its URL verbatim.
         assert_eq!(
-            effective_proxy_url(&ProxySetting::Manual(
-                "socks5://127.0.0.1:1080".into()
-            ))
-            .as_deref(),
+            effective_proxy_url(&ProxySetting::Manual("socks5://127.0.0.1:1080".into())).as_deref(),
             Some("socks5://127.0.0.1:1080")
         );
         // System delegates to the platform reader (registry on Windows,
@@ -788,7 +777,10 @@ mod tests {
             ]
         );
         // Scheme prefixes are stripped, whitespace trimmed.
-        assert_eq!(parse_proxy_override(" http://proxy:8080 "), vec!["proxy:8080"]);
+        assert_eq!(
+            parse_proxy_override(" http://proxy:8080 "),
+            vec!["proxy:8080"]
+        );
         assert!(parse_proxy_override("").is_empty());
         assert!(parse_proxy_override(" ; ; ").is_empty());
     }

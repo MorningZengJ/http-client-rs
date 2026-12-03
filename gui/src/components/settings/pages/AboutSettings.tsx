@@ -7,10 +7,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
 import { version as reactVersion } from "react";
 import { useUpdates } from "../../../updates";
-import {
-  SettingsRow,
-  SettingsSection,
-} from "../primitives";
+import { SettingsRow, SettingsSection } from "../primitives";
 
 const REPOSITORY_URL = "https://github.com/MorningZengJ/http-client-rs";
 
@@ -59,9 +56,7 @@ export function AboutSettings() {
         </div>
         <div>
           <div className="settings-about-name">{t("settings.about.appName")}</div>
-          <div className="settings-about-tagline">
-            {t("settings.about.tagline")}
-          </div>
+          <div className="settings-about-tagline">{t("settings.about.tagline")}</div>
         </div>
       </div>
 

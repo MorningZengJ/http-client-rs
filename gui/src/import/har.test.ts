@@ -60,10 +60,7 @@ describe("parseHar", () => {
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.result.requests[0].headers).toContainEqual([
-      "Cookie",
-      "a=1; b=2",
-    ]);
+    expect(result.result.requests[0].headers).toContainEqual(["Cookie", "a=1; b=2"]);
   });
 
   it("rebuilds a query string that was split off the URL", () => {
@@ -148,10 +145,7 @@ describe("parseHar", () => {
     if (!result.ok) return;
     const req = result.result.requests[0];
     expect(req.body).toBe("a = 1 &\nb = x y");
-    expect(req.headers).toContainEqual([
-      "Content-Type",
-      "application/x-www-form-urlencoded",
-    ]);
+    expect(req.headers).toContainEqual(["Content-Type", "application/x-www-form-urlencoded"]);
   });
 
   it("skips binary text bodies with warnings", () => {
@@ -172,9 +166,7 @@ describe("parseHar", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.result.requests[0].body).toBeNull();
-    expect(result.result.warnings.map((warning) => warning.code)).toContain(
-      "binaryBodySkipped",
-    );
+    expect(result.result.warnings.map((warning) => warning.code)).toContain("binaryBodySkipped");
   });
 
   it("skips multipart and base64 bodies with warnings", () => {
@@ -239,8 +231,6 @@ describe("parseHar", () => {
     );
     if (!result.ok) throw new Error("parse failed");
     const rendered = renderImportedHttp(result.result.requests);
-    expect(rendered.text).toBe(
-      "### GET /hello\nGET https://api.test/hello\nAccept: text/plain\n",
-    );
+    expect(rendered.text).toBe("### GET /hello\nGET https://api.test/hello\nAccept: text/plain\n");
   });
 });

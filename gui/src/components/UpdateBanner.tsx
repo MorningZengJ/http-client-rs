@@ -21,9 +21,7 @@ export function UpdateBanner() {
 
   const visible =
     !!info &&
-    (phase === "available" ||
-      phase === "downloading" ||
-      phase === "downloaded") &&
+    (phase === "available" || phase === "downloading" || phase === "downloaded") &&
     !dialogOpen &&
     info.version !== dismissedVersion;
   if (!visible || !info) return null;
@@ -73,9 +71,7 @@ export function UpdateBanner() {
           {t("updates.later")}
         </Button>
         <Button size="xs" onClick={openDialog}>
-          {phase === "downloaded"
-            ? t("updates.reviewInstall")
-            : t("updates.viewDetails")}
+          {phase === "downloaded" ? t("updates.reviewInstall") : t("updates.viewDetails")}
         </Button>
       </Group>
     </aside>

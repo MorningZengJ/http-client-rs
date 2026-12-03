@@ -39,10 +39,7 @@ export class ApiError extends Error {
 
 /** Invoke a command and normalize structured `IpcError` objects and
  *  legacy string errors into [`ApiError`]. */
-async function call<T>(
-  command: string,
-  args?: Record<string, unknown>,
-): Promise<T> {
+async function call<T>(command: string, args?: Record<string, unknown>): Promise<T> {
   try {
     return await invoke<T>(command, args);
   } catch (error) {
@@ -117,11 +114,7 @@ export const api = {
     return call<RequestSummary[]>("requests_in_file", { path });
   },
 
-  diagnostics(
-    path: string,
-    content: string,
-    environment: string | null,
-  ): Promise<Diagnostic[]> {
+  diagnostics(path: string, content: string, environment: string | null): Promise<Diagnostic[]> {
     return call<Diagnostic[]>("diagnostics", { path, content, environment });
   },
 
@@ -224,11 +217,7 @@ export const api = {
     });
   },
 
-  saveFile(
-    path: string,
-    content: string,
-    expectedContent: string | null,
-  ): Promise<SaveOutcome> {
+  saveFile(path: string, content: string, expectedContent: string | null): Promise<SaveOutcome> {
     return call<SaveOutcome>("save_file", {
       path,
       content,

@@ -12,10 +12,7 @@ import { FileKindIcon } from "./FileKindIcon";
  * drag ref and data attributes — are spread onto the element; its
  * `className`/`style` are merged rather than replaced.
  */
-export function WorkspaceTab({
-  tab,
-  ...props
-}: { tab: TabNode<TabData> } & TabRenderProps) {
+export function WorkspaceTab({ tab, ...props }: { tab: TabNode<TabData> } & TabRenderProps) {
   const { t } = useTranslation();
   const closeTab = useStore((s) => s.closeTab);
   const requestCloseSettings = useStore((s) => s.requestCloseSettings);
@@ -57,11 +54,7 @@ export function WorkspaceTab({
         else void closeTab(tab.id);
       }}
     >
-      <span
-        className={`tab-icon ${
-          isSettings ? "f-settings" : `f-${storeTab?.kind ?? "file"}`
-        }`}
-      >
+      <span className={`tab-icon ${isSettings ? "f-settings" : `f-${storeTab?.kind ?? "file"}`}`}>
         {isSettings ? (
           <IconSettings size={16} />
         ) : (

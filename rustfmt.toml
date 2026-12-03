@@ -1,0 +1,6 @@
+# Repository-wide rustfmt baseline. Run `cargo fmt --all` before committing;
+# `cargo fmt --all --check` is part of the local quality gate.
+edition = "2024"
+# `.gitattributes` stores Rust sources as LF; keep the working tree LF on
+# Windows too so formatting does not fight the checkout rules.
+newline_style = "Unix"

@@ -21,9 +21,7 @@ function dir(path: string, children: WorkspaceNode[] = []): WorkspaceNode {
 const ROOT = "C:/ws";
 const tree = [
   dir(ROOT, [
-    dir("C:/ws/A", [
-      dir("C:/ws/A/AA", [dir("C:/ws/A/AA/deep")]),
-    ]),
+    dir("C:/ws/A", [dir("C:/ws/A/AA", [dir("C:/ws/A/AA/deep")])]),
     dir("C:/ws/B", [dir("C:/ws/B/BB")]),
   ]),
 ];
@@ -49,15 +47,9 @@ describe("indexWorkspaceDirs / ruleTargetKeys", () => {
   });
 
   it("resolves absolute, relative and quoted rule dirs", () => {
-    expect(ruleTargetKeys({ dir: "C:/ws/A", path: "x" }, roots, index)).toEqual([
-      key("C:/ws/A"),
-    ]);
-    expect(ruleTargetKeys({ dir: "A/AA", path: "x" }, roots, index)).toEqual([
-      key("C:/ws/A/AA"),
-    ]);
-    expect(
-      ruleTargetKeys({ dir: '"C:/WS/A"', path: "x" }, roots, index),
-    ).toEqual([key("C:/ws/A")]);
+    expect(ruleTargetKeys({ dir: "C:/ws/A", path: "x" }, roots, index)).toEqual([key("C:/ws/A")]);
+    expect(ruleTargetKeys({ dir: "A/AA", path: "x" }, roots, index)).toEqual([key("C:/ws/A/AA")]);
+    expect(ruleTargetKeys({ dir: '"C:/WS/A"', path: "x" }, roots, index)).toEqual([key("C:/ws/A")]);
     expect(ruleTargetKeys({ dir: "nope", path: "x" }, roots, index)).toEqual([]);
     expect(ruleTargetKeys({ dir: "", path: "x" }, roots, index)).toEqual([]);
   });
@@ -66,9 +58,7 @@ describe("indexWorkspaceDirs / ruleTargetKeys", () => {
 describe("effectiveOutputPath", () => {
   it("falls back to the default (lowest priority)", () => {
     expect(effective([], "C:/ws/A/AA")).toBe("D:/default");
-    expect(effective([{ dir: "C:/ws/B", path: "b" }], "C:/ws/A/AA")).toBe(
-      "D:/default",
-    );
+    expect(effective([{ dir: "C:/ws/B", path: "b" }], "C:/ws/A/AA")).toBe("D:/default");
   });
 
   it("nearest explicit ancestor wins; descendants inherit it", () => {
@@ -92,15 +82,9 @@ describe("effectiveOutputPath", () => {
   });
 
   it("ignores empty-path rules (they mean inherit)", () => {
-    const analysis = analyzeOutputRules(
-      [{ dir: "C:/ws/A/AA", path: "   " }],
-      roots,
-      index,
-    );
+    const analysis = analyzeOutputRules([{ dir: "C:/ws/A/AA", path: "   " }], roots, index);
     expect(analysis.explicit.size).toBe(0);
-    expect(effective([{ dir: "C:/ws/A/AA", path: "" }], "C:/ws/A/AA")).toBe(
-      "D:/default",
-    );
+    expect(effective([{ dir: "C:/ws/A/AA", path: "" }], "C:/ws/A/AA")).toBe("D:/default");
   });
 });
 
@@ -143,30 +127,18 @@ describe("updateNodeOverride", () => {
     const twoIndex = indexWorkspaceDirs(twoTrees);
     const rules: OutputRule[] = [{ dir: "A/AA", path: "rel" }];
 
-    const next = updateNodeOverride(
-      rules,
-      twoRoots,
-      twoIndex,
-      "C:/ws1/A/AA",
-      "only-first",
-    );
+    const next = updateNodeOverride(rules, twoRoots, twoIndex, "C:/ws1/A/AA", "only-first");
     expect(next).toEqual([
       { dir: "C:/ws2/A/AA", path: "rel" },
       { dir: "C:/ws1/A/AA", path: "only-first" },
     ]);
     const analysis = analyzeOutputRules(next, twoRoots, twoIndex);
-    expect(
-      effectiveOutputPath(analysis, twoIndex, "", key("C:/ws2/A/AA")),
-    ).toBe("rel");
-    expect(
-      effectiveOutputPath(analysis, twoIndex, "", key("C:/ws1/A/AA")),
-    ).toBe("only-first");
+    expect(effectiveOutputPath(analysis, twoIndex, "", key("C:/ws2/A/AA"))).toBe("rel");
+    expect(effectiveOutputPath(analysis, twoIndex, "", key("C:/ws1/A/AA"))).toBe("only-first");
   });
 
   it("does nothing for a node that is not in the tree", () => {
     const rules: OutputRule[] = [{ dir: "C:/ws/A", path: "a" }];
-    expect(
-      updateNodeOverride(rules, roots, index, "C:/outside", "x"),
-    ).toBe(rules);
+    expect(updateNodeOverride(rules, roots, index, "C:/outside", "x")).toBe(rules);
   });
 });

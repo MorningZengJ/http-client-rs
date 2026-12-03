@@ -26,8 +26,7 @@ const store = vi.hoisted(() => {
     runSelected: vi.fn(),
     setActiveEnv: vi.fn(),
   };
-  const useStore = ((selector: (value: State) => unknown) =>
-    selector(state)) as unknown as {
+  const useStore = ((selector: (value: State) => unknown) => selector(state)) as unknown as {
     (selector: (value: State) => unknown): unknown;
     getState: () => State;
   };
@@ -57,9 +56,7 @@ vi.mock("react-i18next", async () => {
       .split(".")
       .reduce<unknown>(
         (value, key) =>
-          value && typeof value === "object"
-            ? (value as Record<string, unknown>)[key]
-            : undefined,
+          value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined,
         english,
       );
   return {
@@ -84,9 +81,7 @@ function makeTab(overrides: Partial<OpenTab> = {}): OpenTab {
     dirty: false,
     mergeBase: "",
     lastDiskContent: null,
-    requests: [
-      { index: 0, name: "a", method: "GET", url: "http://one/", line: 2 },
-    ],
+    requests: [{ index: 0, name: "a", method: "GET", url: "http://one/", line: 2 }],
     selectedIndex: null,
     environments: ["dev", "prod"],
     activeEnv: "dev",
@@ -103,11 +98,7 @@ const anchor: IntentionAnchor = {
   left: 20,
 };
 
-function renderMenu(
-  tab: OpenTab,
-  value: IntentionAnchor | null = anchor,
-  onClose = vi.fn(),
-) {
+function renderMenu(tab: OpenTab, value: IntentionAnchor | null = anchor, onClose = vi.fn()) {
   return render(
     <MantineProvider>
       <RequestIntentionMenu anchor={value} tab={tab} onClose={onClose} />
@@ -168,9 +159,7 @@ describe("RequestIntentionMenu", () => {
     store.state.tabs = [tab];
     renderMenu(tab);
 
-    expect(
-      await screen.findByText("Run with 'dev' environment"),
-    ).toBeTruthy();
+    expect(await screen.findByText("Run with 'dev' environment")).toBeTruthy();
     expect(screen.getByText("Switch environment")).toBeTruthy();
     expect(menuItem("<no environment>")).toBeTruthy();
     expect(menuItem("dev")).toBeTruthy();
@@ -274,9 +263,7 @@ describe("RequestIntentionMenu", () => {
     await screen.findByText("Convert to cURL and copy to clipboard");
     fireEvent.click(menuItem("Convert to cURL and copy to clipboard"));
 
-    await waitFor(() =>
-      expect(copyMocks.copyText).toHaveBeenCalledWith("curl 'http://one/'"),
-    );
+    await waitFor(() => expect(copyMocks.copyText).toHaveBeenCalledWith("curl 'http://one/'"));
     expect(notifyMocks.notify).toHaveBeenCalledWith(
       expect.objectContaining({
         level: "warning",

@@ -140,9 +140,7 @@ function encodeQueryPart(value: string): string {
   return /\{\{[^{}]+\}\}/.test(value) ? value : encodeURIComponent(value);
 }
 
-function readVariables(
-  list: PostmanVariable[] | undefined,
-): Map<string, ImportedVariable> {
+function readVariables(list: PostmanVariable[] | undefined): Map<string, ImportedVariable> {
   const map = new Map<string, ImportedVariable>();
   for (const variable of list ?? []) {
     const name = scalar(variable.key).trim();
@@ -178,9 +176,7 @@ function buildUrl(
   let url = scalar(rawUrl.raw).trim();
   if (!url) {
     const protocol = scalar(rawUrl.protocol).trim() || "http";
-    const host = Array.isArray(rawUrl.host)
-      ? rawUrl.host.join(".")
-      : scalar(rawUrl.host);
+    const host = Array.isArray(rawUrl.host) ? rawUrl.host.join(".") : scalar(rawUrl.host);
     const hostHasVariable = /\{\{[^{}]+\}\}/.test(host);
     const port = scalar(rawUrl.port).trim();
     const path = Array.isArray(rawUrl.path)
@@ -189,13 +185,10 @@ function buildUrl(
     const query = (rawUrl.query ?? [])
       .filter((entry) => !entry.disabled && scalar(entry.key) !== "")
       .map(
-        (entry) =>
-          `${encodeQueryPart(scalar(entry.key))}=${encodeQueryPart(scalar(entry.value))}`,
+        (entry) => `${encodeQueryPart(scalar(entry.key))}=${encodeQueryPart(scalar(entry.value))}`,
       )
       .join("&");
-    const base = hostHasVariable
-      ? host
-      : `${protocol}://${host}${port ? `:${port}` : ""}`;
+    const base = hostHasVariable ? host : `${protocol}://${host}${port ? `:${port}` : ""}`;
     url = `${base}${path === "/" ? "" : path}`;
     if (query) url += `?${query}`;
   }
@@ -211,9 +204,7 @@ function buildUrl(
 
 /* ---- headers / body / auth ---- */
 
-function readHeaders(
-  header: PostmanHeader[] | string | undefined,
-): [string, string][] {
+function readHeaders(header: PostmanHeader[] | string | undefined): [string, string][] {
   if (typeof header === "string") {
     return header
       .split(/\r?\n/)
@@ -268,9 +259,7 @@ function convertBody(
       const raw = body.raw ?? "";
       if (raw.trim() === "") return null;
       const looksJson =
-        language === "json" ||
-        raw.trimStart().startsWith("{") ||
-        raw.trimStart().startsWith("[");
+        language === "json" || raw.trimStart().startsWith("{") || raw.trimStart().startsWith("[");
       return looksJson ? prettyJson(raw) : raw;
     }
     case "urlencoded": {
@@ -279,19 +268,14 @@ function convertBody(
       );
       if (pairs.length === 0) return null;
       if (
-        pairs.some(
-          (entry) =>
-            scalar(entry.key).includes("&") || scalar(entry.value).includes("&"),
-        )
+        pairs.some((entry) => scalar(entry.key).includes("&") || scalar(entry.value).includes("&"))
       ) {
         warn(warnings, "formValueAmpersand", { request: requestName });
       }
       if (!hasHeader(headers, "content-type")) {
         headers.push(["Content-Type", "application/x-www-form-urlencoded"]);
       }
-      return pairs
-        .map((entry) => `${scalar(entry.key)} = ${scalar(entry.value)}`)
-        .join(" &\n");
+      return pairs.map((entry) => `${scalar(entry.key)} = ${scalar(entry.value)}`).join(" &\n");
     }
     case "graphql": {
       const query = body.graphql?.query ?? "";
@@ -324,10 +308,7 @@ function convertBody(
   }
 }
 
-function authParam(
-  group: PostmanAuthParam[] | undefined,
-  key: string,
-): string {
+function authParam(group: PostmanAuthParam[] | undefined, key: string): string {
   return scalar(group?.find((entry) => entry.key === key)?.value);
 }
 
@@ -461,8 +442,7 @@ function convertRequest(
   context: WalkContext,
   state: ConvertState,
 ): void {
-  const req: PostmanRequest =
-    typeof request === "string" ? { url: request } : request;
+  const req: PostmanRequest = typeof request === "string" ? { url: request } : request;
   const method = (scalar(req.method).trim() || "GET").toUpperCase();
   const variables = new Map(context.variables);
   const requestName = name || `${method} ${scalar(req.url)}`;
@@ -470,11 +450,7 @@ function convertRequest(
   let url = buildUrl(req.url, variables);
   const headers = readHeaders(req.header);
   const body = convertBody(req.body, headers, requestName, state.warnings);
-  const auth = req.auth
-    ? req.auth.type === "inherit"
-      ? context.auth
-      : req.auth
-    : context.auth;
+  const auth = req.auth ? (req.auth.type === "inherit" ? context.auth : req.auth) : context.auth;
   url = applyAuth(auth, url, headers, requestName, state.warnings);
 
   if (!url.trim()) {
@@ -494,10 +470,7 @@ function walkItems(
   for (const item of items ?? []) {
     state.events += Array.isArray(item.event) ? item.event.length : 0;
     const name = scalar(item.name).trim();
-    const folderVariables = mergeVariables(
-      context.variables,
-      readVariables(item.variable),
-    );
+    const folderVariables = mergeVariables(context.variables, readVariables(item.variable));
     const auth = childAuth(item.auth, context.auth);
 
     if (Array.isArray(item.item)) {
@@ -524,10 +497,7 @@ function walkItems(
 }
 
 /** Import a Postman Collection v2.0/v2.1 JSON file. */
-export function parsePostman(
-  text: string,
-  fileName?: string,
-): ImportParseResult {
+export function parsePostman(text: string, fileName?: string): ImportParseResult {
   const source = text.replace(/^\uFEFF/, "");
   if (source.trim() === "") {
     return { ok: false, error: { code: "emptyInput" } };

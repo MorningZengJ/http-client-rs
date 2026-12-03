@@ -9,7 +9,7 @@ use std::path::Path;
 
 use crate::error::HttpcError;
 use crate::parser::parse_str;
-use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, VarMap, resolve_dynamic, SubstError};
+use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, SubstError, VarMap, resolve_dynamic};
 
 /// Marker severity, editor-agnostic (map to Monaco `MarkerSeverity` /
 /// LSP `DiagnosticSeverity` at the boundary).
@@ -84,9 +84,7 @@ fn parse_error_diagnostic(error: &HttpcError, content: &str) -> Option<Diagnosti
     let (line_1_based, message) = match error {
         HttpcError::Parse { line, message, .. }
         | HttpcError::InvalidHeader { line, message, .. } => (*line, message.clone()),
-        HttpcError::Unsupported { line, feature, .. } => {
-            (*line, format!("unsupported: {feature}"))
-        }
+        HttpcError::Unsupported { line, feature, .. } => (*line, format!("unsupported: {feature}")),
         _ => return None,
     };
     let line = line_1_based.saturating_sub(1);
@@ -219,9 +217,7 @@ pub fn completions(
         .unwrap_or(0);
 
     // Blank line already appeared in this block → body region.
-    let blank_before = lines[block_start..line]
-        .iter()
-        .any(|l| l.trim().is_empty());
+    let blank_before = lines[block_start..line].iter().any(|l| l.trim().is_empty());
     if blank_before {
         return Vec::new();
     }
@@ -267,14 +263,7 @@ fn method_completions(prefix: &str, ignore_case: bool) -> Vec<CompletionItem> {
     METHODS
         .iter()
         .filter(|method| prefix_matches(method, prefix, ignore_case))
-        .map(|method| {
-            item(
-                method,
-                CompletionKind::Method,
-                Some("HTTP method"),
-                method,
-            )
-        })
+        .map(|method| item(method, CompletionKind::Method, Some("HTTP method"), method))
         .collect()
 }
 
@@ -306,14 +295,7 @@ fn header_completions(prefix: &str, ignore_case: bool) -> Vec<CompletionItem> {
     HEADERS
         .iter()
         .filter(|header| prefix_matches(header, prefix, ignore_case))
-        .map(|header| {
-            item(
-                header,
-                CompletionKind::Header,
-                Some("HTTP header"),
-                header,
-            )
-        })
+        .map(|header| item(header, CompletionKind::Header, Some("HTTP header"), header))
         .collect()
 }
 
@@ -334,9 +316,7 @@ fn variable_completions(partial: &str, vars: &VarMap, ignore_case: bool) -> Vec<
     out.extend(
         crate::faker::FAKER_METHODS
             .iter()
-            .filter(|(path, _, _)| {
-                prefix_matches(&format!("$random.{path}"), partial, ignore_case)
-            })
+            .filter(|(path, _, _)| prefix_matches(&format!("$random.{path}"), partial, ignore_case))
             .map(|(path, detail, _)| {
                 let label = format!("$random.{path}");
                 item(&label, CompletionKind::Variable, Some(detail), &label)
@@ -359,9 +339,7 @@ fn prefix_matches(haystack: &str, prefix: &str, ignore_case: bool) -> bool {
 
 /// Case-insensitive prefix match.
 fn starts_with_ci(haystack: &str, prefix: &str) -> bool {
-    haystack
-        .to_lowercase()
-        .starts_with(&prefix.to_lowercase())
+    haystack.to_lowercase().starts_with(&prefix.to_lowercase())
 }
 
 /// Byte offsets where each line starts, for offset → line/column lookup.
@@ -484,10 +462,7 @@ mod tests {
         let content = "😀x\n中文y";
         let starts = line_start_offsets(content);
         assert_eq!(offset_to_position(&starts, content, 4), (0, 2));
-        assert_eq!(
-            offset_to_position(&starts, content, content.len()),
-            (1, 3)
-        );
+        assert_eq!(offset_to_position(&starts, content, content.len()), (1, 3));
         assert_eq!(line_end_column(content, 0), 3);
         assert_eq!(line_end_column(content, 1), 3);
     }
@@ -597,10 +572,7 @@ mod tests {
 
     #[test]
     fn diagnostics_report_missing_file_reference() {
-        let dir = std::env::temp_dir().join(format!(
-            "httpc-analyze-test-{}",
-            std::process::id()
-        ));
+        let dir = std::env::temp_dir().join(format!("httpc-analyze-test-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let http = dir.join("t.http");
         let content = "POST http://a/\n\n< ./no-such-file.txt\n";
@@ -625,7 +597,11 @@ mod tests {
         );
         // Plain miss keeps the "undefined" wording.
         let out = diag("GET http://a/\nX: {{nope}}\n", &VarMap::new());
-        assert!(out[0].message.contains("undefined variable"), "got: {}", out[0].message);
+        assert!(
+            out[0].message.contains("undefined variable"),
+            "got: {}",
+            out[0].message
+        );
     }
 
     #[test]
@@ -662,7 +638,10 @@ mod tests {
         // Variables too.
         let content = "GET http://a/\nX: {{HO";
         let out = completions(content, 1, 14, &vars(&[("host", "h")]), false);
-        assert!(out.is_empty(), "cross-case variable must not match: {out:?}");
+        assert!(
+            out.is_empty(),
+            "cross-case variable must not match: {out:?}"
+        );
         let content = "GET http://a/\nX: {{ho";
         let out = completions(content, 1, 14, &vars(&[("host", "h")]), false);
         assert!(out.iter().any(|c| c.label == "host"), "{out:?}");

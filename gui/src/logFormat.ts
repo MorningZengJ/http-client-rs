@@ -10,14 +10,7 @@ import { tryPrettyJson } from "./format";
  * text here and renders each kind appropriately.
  */
 
-export type LogKind =
-  | "json"
-  | "ndjson"
-  | "xml"
-  | "html"
-  | "form"
-  | "image"
-  | "text";
+export type LogKind = "json" | "ndjson" | "xml" | "html" | "form" | "image" | "text";
 
 /** Monaco language ids used for the highlighted log block. */
 export type LogLanguage = "json" | "xml" | "html";
@@ -45,8 +38,7 @@ export const MAX_FORMAT_CHARS = 256 * 1024;
 const LINE_RE = /\r\n|\r|\n/;
 const IMAGE_DATA_URI_RE =
   /^data:(image\/[a-z0-9.+-]+)((?:;[a-z0-9=._-]+)*);base64,([a-z0-9+/=\s]+)$/i;
-const MARKUP_START_RE =
-  /^<(?:[!?]|\/?[A-Za-z][A-Za-z0-9._:-]*(?=\s|\/?>))/;
+const MARKUP_START_RE = /^<(?:[!?]|\/?[A-Za-z][A-Za-z0-9._:-]*(?=\s|\/?>))/;
 const HTML_DOC_RE = /^(?:<!doctype\s+html\b|<html(?=\s|\/?>))/i;
 const FORM_KEY_RE = /^[A-Za-z0-9_.~%\[\]]+$/;
 
@@ -71,8 +63,7 @@ function payloadResult(
   formatted: string,
   prefix = "",
 ): LogAnalysis {
-  const language: LogLanguage =
-    kind === "ndjson" ? "json" : kind;
+  const language: LogLanguage = kind === "ndjson" ? "json" : kind;
   return {
     kind,
     prefix,

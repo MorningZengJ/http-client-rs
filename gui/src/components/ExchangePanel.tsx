@@ -36,14 +36,7 @@ interface SectionProps {
  * Collapsing hides `.sec-body` via CSS — the panel stays mounted and
  * keeps its scroll position / tab state.
  */
-function Section({
-  which,
-  collapsed,
-  style,
-  meta,
-  actions,
-  children,
-}: SectionProps) {
+function Section({ which, collapsed, style, meta, actions, children }: SectionProps) {
   const { t } = useTranslation();
   const toggleSection = useLayout((s) => s.toggleSection);
   const title = which === "request" ? t("exchange.request") : t("exchange.response");
@@ -88,9 +81,7 @@ function Section({
  */
 export function ExchangePanel() {
   const { t } = useTranslation();
-  const entry =
-    useStore((s) => s.history.find((h) => h.id === s.selectedHistoryId)) ??
-    null;
+  const entry = useStore((s) => s.history.find((h) => h.id === s.selectedHistoryId)) ?? null;
   const reqCollapsed = useLayout((s) => s.reqCollapsed);
   const respCollapsed = useLayout((s) => s.respCollapsed);
   const sectionSize = useLayout((s) => s.sectionSize);
@@ -119,10 +110,7 @@ export function ExchangePanel() {
 
   const request = entry?.result.request ?? null;
   const response = entry?.result.response ?? null;
-  const prettyBody =
-    response != null
-      ? tryPrettyJson(decodeBody(response.body)).pretty
-      : "";
+  const prettyBody = response != null ? tryPrettyJson(decodeBody(response.body)).pretty : "";
 
   const requestInfo = request
     ? [
@@ -158,9 +146,7 @@ export function ExchangePanel() {
                   {request.name}
                 </span>
               )}
-              <span className={`sec-method method-${request.method}`}>
-                {request.method}
-              </span>
+              <span className={`sec-method method-${request.method}`}>{request.method}</span>
               <span className="sec-url" title={request.url}>
                 {request.url}
               </span>
@@ -174,22 +160,12 @@ export function ExchangePanel() {
           request && (
             <button
               type="button"
-              className={
-                copiedKey === "req-url" ? "sec-btn copied" : "sec-btn"
-              }
-              title={
-                copiedKey === "req-url"
-                  ? t("common.copied")
-                  : t("exchange.copyRequestUrl")
-              }
+              className={copiedKey === "req-url" ? "sec-btn copied" : "sec-btn"}
+              title={copiedKey === "req-url" ? t("common.copied") : t("exchange.copyRequestUrl")}
               aria-label={t("exchange.copyRequestUrl")}
               onClick={() => void copy(request.url, "req-url")}
             >
-              {copiedKey === "req-url" ? (
-                <IconCheck size={14} />
-              ) : (
-                <IconCopy size={14} />
-              )}
+              {copiedKey === "req-url" ? <IconCheck size={14} /> : <IconCopy size={14} />}
             </button>
           )
         }
@@ -221,9 +197,7 @@ export function ExchangePanel() {
                   {response.url}
                 </span>
               )}
-              <span className="sec-info">
-                {formatBytes(response.body.length)}
-              </span>
+              <span className="sec-info">{formatBytes(response.body.length)}</span>
             </>
           )
         }
@@ -231,22 +205,14 @@ export function ExchangePanel() {
           response && (
             <button
               type="button"
-              className={
-                copiedKey === "resp-body" ? "sec-btn copied" : "sec-btn"
-              }
+              className={copiedKey === "resp-body" ? "sec-btn copied" : "sec-btn"}
               title={
-                copiedKey === "resp-body"
-                  ? t("common.copied")
-                  : t("exchange.copyResponseBody")
+                copiedKey === "resp-body" ? t("common.copied") : t("exchange.copyResponseBody")
               }
               aria-label={t("exchange.copyResponseBody")}
               onClick={() => void copy(prettyBody, "resp-body")}
             >
-              {copiedKey === "resp-body" ? (
-                <IconCheck size={14} />
-              ) : (
-                <IconCopy size={14} />
-              )}
+              {copiedKey === "resp-body" ? <IconCheck size={14} /> : <IconCopy size={14} />}
             </button>
           )
         }

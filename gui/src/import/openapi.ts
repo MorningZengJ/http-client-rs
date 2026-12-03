@@ -9,16 +9,7 @@ import {
 
 type Obj = Record<string, unknown>;
 
-const METHODS = [
-  "get",
-  "put",
-  "post",
-  "delete",
-  "options",
-  "head",
-  "patch",
-  "trace",
-] as const;
+const METHODS = ["get", "put", "post", "delete", "options", "head", "patch", "trace"] as const;
 
 function isObj(value: unknown): value is Obj {
   return typeof value === "object" && value !== null && !Array.isArray(value);
@@ -101,11 +92,7 @@ class RefResolver {
 
 /* ---- schema examples ---- */
 
-function exampleFromSchema(
-  schema: unknown,
-  resolver: RefResolver,
-  depth = 0,
-): unknown {
+function exampleFromSchema(schema: unknown, resolver: RefResolver, depth = 0): unknown {
   const resolved = objOf(resolver.resolve(schema));
   if (!resolved || depth > 20) return undefined;
   if (has(resolved, "example")) return resolved.example;
@@ -191,10 +178,7 @@ interface MediaChoice {
 }
 
 function pickMedia(content: Obj): MediaChoice | null {
-  const entries = Object.entries(content).filter(([, value]) => isObj(value)) as [
-    string,
-    Obj,
-  ][];
+  const entries = Object.entries(content).filter(([, value]) => isObj(value)) as [string, Obj][];
   if (entries.length === 0) return null;
   const predicates: ((type: string) => boolean)[] = [
     (type) => type === "application/json",
@@ -286,11 +270,7 @@ function appendQuery(url: string, key: string, value: string): string {
   return `${url}${separator}${pair}`;
 }
 
-function serverUrl(
-  servers: unknown,
-  resolver: RefResolver,
-  warnings: ImportWarning[],
-): string {
+function serverUrl(servers: unknown, resolver: RefResolver, warnings: ImportWarning[]): string {
   const first = objOf(resolver.resolve(arrOf(servers)[0]));
   const template = textOf(first?.url);
   if (!template) {
@@ -318,11 +298,7 @@ function swaggerBase(root: Obj, warnings: ImportWarning[]): string {
 
 /* ---- parameters ---- */
 
-function collectParameters(
-  pathItem: Obj,
-  operation: Obj,
-  resolver: RefResolver,
-): Obj[] {
+function collectParameters(pathItem: Obj, operation: Obj, resolver: RefResolver): Obj[] {
   const merged = new Map<string, Obj>();
   for (const list of [pathItem.parameters, operation.parameters]) {
     for (const raw of arrOf(list)) {
@@ -534,11 +510,10 @@ function swaggerBody(
   requestName: string,
   warnings: ImportWarning[],
 ): string | null {
-  const consumes = arrOf(operation.consumes ?? root.consumes)
-    .map((entry) => mediaBase(textOf(entry)));
-  const formParameters = parameters.filter(
-    (parameter) => textOf(parameter.in) === "formData",
+  const consumes = arrOf(operation.consumes ?? root.consumes).map((entry) =>
+    mediaBase(textOf(entry)),
   );
+  const formParameters = parameters.filter((parameter) => textOf(parameter.in) === "formData");
   if (formParameters.length > 0) {
     const multipart =
       consumes.some((type) => type.includes("multipart")) ||
@@ -562,14 +537,11 @@ function swaggerBody(
     return lines.join(" &\n");
   }
 
-  const bodyParameter = parameters.find(
-    (parameter) => textOf(parameter.in) === "body",
-  );
+  const bodyParameter = parameters.find((parameter) => textOf(parameter.in) === "body");
   if (!bodyParameter) return null;
-  const example =
-    has(bodyParameter, "example")
-      ? bodyParameter.example
-      : exampleFromSchema(bodyParameter.schema, resolver);
+  const example = has(bodyParameter, "example")
+    ? bodyParameter.example
+    : exampleFromSchema(bodyParameter.schema, resolver);
   if (example === undefined) return null;
   const type = consumes[0] || "application/json";
   if (type.startsWith("text/") || type.endsWith("xml")) {
@@ -604,9 +576,7 @@ function applySecurity(
     .filter((entry): entry is Obj => entry !== null);
   if (requirements.length === 0) return url;
   const components = objOf(resolver.resolve(root.components));
-  const schemes = objOf(
-    resolver.resolve(components?.securitySchemes ?? root.securityDefinitions),
-  );
+  const schemes = objOf(resolver.resolve(components?.securitySchemes ?? root.securityDefinitions));
   if (!schemes) return url;
 
   let nextUrl = url;
@@ -627,9 +597,7 @@ function applySecurity(
       if (where === "query") {
         nextUrl = appendQuery(nextUrl, key, placeholder);
       } else if (where === "cookie") {
-        const existing = headers.find(
-          ([name]) => name.toLowerCase() === "cookie",
-        );
+        const existing = headers.find(([name]) => name.toLowerCase() === "cookie");
         if (existing) existing[1] = `${existing[1]}; ${key}=${placeholder}`;
         else headers.push(["Cookie", `${key}=${placeholder}`]);
       } else if (!hasHeader(headers, key)) {
@@ -690,14 +658,9 @@ function applySecurity(
 
 /* ---- operations ---- */
 
-function requestNameOf(
-  operation: Obj,
-  method: string,
-  path: string,
-): string {
+function requestNameOf(operation: Obj, method: string, path: string): string {
   const tags = arrOf(operation.tags).map(textOf).filter(Boolean);
-  const summary =
-    textOf(operation.summary).trim() || textOf(operation.operationId).trim();
+  const summary = textOf(operation.summary).trim() || textOf(operation.operationId).trim();
   if (tags.length > 0 && summary) return `${tags[0]} / ${summary}`;
   if (summary) return summary;
   if (tags.length > 0) return `${tags[0]} / ${method} ${path}`;
@@ -730,41 +693,13 @@ function collectRequests(
       const parameters = collectParameters(pathItem, operation, resolver);
       const base = swagger
         ? swaggerBase(root, warnings)
-        : serverUrl(
-            operation.servers ?? pathItem.servers ?? root.servers,
-            resolver,
-            warnings,
-          );
+        : serverUrl(operation.servers ?? pathItem.servers ?? root.servers, resolver, warnings);
       let url = joinUrl(base, path);
-      url = applyParameters(
-        parameters,
-        url,
-        headers,
-        resolver,
-        requestName,
-        warnings,
-        swagger,
-      );
+      url = applyParameters(parameters, url, headers, resolver, requestName, warnings, swagger);
       const body = swagger
-        ? swaggerBody(
-            parameters,
-            operation,
-            root,
-            resolver,
-            headers,
-            requestName,
-            warnings,
-          )
+        ? swaggerBody(parameters, operation, root, resolver, headers, requestName, warnings)
         : openApiBody(operation, resolver, headers, requestName, warnings);
-      url = applySecurity(
-        operation,
-        root,
-        resolver,
-        url,
-        headers,
-        requestName,
-        warnings,
-      );
+      url = applySecurity(operation, root, resolver, url, headers, requestName, warnings);
       requests.push({
         name: requestName,
         method: methodUpper,
@@ -788,10 +723,7 @@ type DocumentResult =
   | ParsedDocument
   | { ok: false; error: { code: "emptyInput" | "invalidJson" | "invalidYaml"; detail?: string } };
 
-async function parseDocument(
-  text: string,
-  fileName: string | undefined,
-): Promise<DocumentResult> {
+async function parseDocument(text: string, fileName: string | undefined): Promise<DocumentResult> {
   const source = text.replace(/^\uFEFF/, "");
   if (source.trim() === "") return { ok: false, error: { code: "emptyInput" } };
 
@@ -824,10 +756,7 @@ async function parseDocument(
 }
 
 /** Import an OpenAPI 3.x or Swagger 2.0 document (JSON or YAML). */
-export async function parseOpenApi(
-  text: string,
-  fileName?: string,
-): Promise<ImportParseResult> {
+export async function parseOpenApi(text: string, fileName?: string): Promise<ImportParseResult> {
   const parsed = await parseDocument(text, fileName);
   if (!parsed.ok) return parsed;
 

@@ -1,9 +1,6 @@
 import { Button } from "@mantine/core";
 import { useTranslation } from "react-i18next";
-import {
-  DEFAULT_EDITOR_COLORS,
-  isValidHexColor,
-} from "../../../editor/httpTheme";
+import { DEFAULT_EDITOR_COLORS, isValidHexColor } from "../../../editor/httpTheme";
 import type { EditorColorScheme } from "../../../types";
 import {
   SettingsColorInput,
@@ -58,8 +55,7 @@ const CHROME_ROWS = [
   },
   {
     field: "editor_line_number_active_foreground",
-    labelKey:
-      "settings.editor.colors.chrome.editor_line_number_active_foreground",
+    labelKey: "settings.editor.colors.chrome.editor_line_number_active_foreground",
   },
   {
     field: "editor_cursor_foreground",
@@ -71,8 +67,7 @@ const CHROME_ROWS = [
   },
   {
     field: "editor_inactive_selection_background",
-    labelKey:
-      "settings.editor.colors.chrome.editor_inactive_selection_background",
+    labelKey: "settings.editor.colors.chrome.editor_inactive_selection_background",
   },
   {
     field: "editor_indent_guide_background",
@@ -80,8 +75,7 @@ const CHROME_ROWS = [
   },
   {
     field: "editor_indent_guide_active_background",
-    labelKey:
-      "settings.editor.colors.chrome.editor_indent_guide_active_background",
+    labelKey: "settings.editor.colors.chrome.editor_indent_guide_active_background",
   },
   {
     field: "editor_widget_background",
@@ -93,8 +87,7 @@ const CHROME_ROWS = [
   },
   {
     field: "editor_suggest_widget_background",
-    labelKey:
-      "settings.editor.colors.chrome.editor_suggest_widget_background",
+    labelKey: "settings.editor.colors.chrome.editor_suggest_widget_background",
   },
   {
     field: "editor_suggest_widget_border",
@@ -102,8 +95,7 @@ const CHROME_ROWS = [
   },
   {
     field: "editor_suggest_widget_selected_background",
-    labelKey:
-      "settings.editor.colors.chrome.editor_suggest_widget_selected_background",
+    labelKey: "settings.editor.colors.chrome.editor_suggest_widget_selected_background",
   },
   {
     field: "input_background",
@@ -123,13 +115,11 @@ const CHROME_ROWS = [
   },
   {
     field: "scrollbar_slider_hover_background",
-    labelKey:
-      "settings.editor.colors.chrome.scrollbar_slider_hover_background",
+    labelKey: "settings.editor.colors.chrome.scrollbar_slider_hover_background",
   },
   {
     field: "scrollbar_slider_active_background",
-    labelKey:
-      "settings.editor.colors.chrome.scrollbar_slider_active_background",
+    labelKey: "settings.editor.colors.chrome.scrollbar_slider_active_background",
   },
 ] as const;
 

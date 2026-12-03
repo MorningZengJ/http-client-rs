@@ -64,6 +64,18 @@ function preMergePayload(
 }
 
 describe("layout persistence fields", () => {
+  it("sanitize rejects the never-shipped v1 shape", () => {
+    // v1 payloads must fall back to defaults, not be migrated. The
+    // migration code was deleted; keep this guard so re-adding a legacy
+    // branch is a deliberate decision.
+    expect(
+      sanitize({
+        v: 1,
+        edges: { left: ["workspace"], right: ["response"], bottom: [] },
+      }),
+    ).toBeNull();
+  });
+
   it("sanitize fills defaults for an old v2 payload", () => {
     const clean = sanitize(oldPayload());
     expect(clean).not.toBeNull();
@@ -180,9 +192,7 @@ describe("history → response merge migration", () => {
   });
 
   it("reveals the merged window when only history was visible", () => {
-    const clean = sanitize(
-      preMergePayload({ visible: { response: false, history: true } }),
-    )!;
+    const clean = sanitize(preMergePayload({ visible: { response: false, history: true } }))!;
     expect(clean.visible.response).toBe(true);
   });
 
@@ -211,9 +221,7 @@ describe("history → response merge migration", () => {
   });
 
   it("keeps the merged window hidden when both old tools were hidden", () => {
-    const clean = sanitize(
-      preMergePayload({ visible: { response: false, history: false } }),
-    )!;
+    const clean = sanitize(preMergePayload({ visible: { response: false, history: false } }))!;
     expect(clean.visible.response).toBe(false);
   });
 

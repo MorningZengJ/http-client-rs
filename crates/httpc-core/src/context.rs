@@ -206,40 +206,8 @@ pub(crate) fn merge_context_vars(env_vars: &VarMap, session_vars: Option<&VarMap
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::{TempDir, write};
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
-            let dir = std::env::temp_dir().join(format!(
-                "httpc-context-test-{}-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos(),
-                NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed)
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
-
-    fn write(path: &Path, text: &str) {
-        if let Some(parent) = path.parent() {
-            fs::create_dir_all(parent).unwrap();
-        }
-        fs::write(path, text).unwrap();
-    }
 
     fn http_file(dir: &Path) -> PathBuf {
         let path = dir.join("api.http");
@@ -249,7 +217,7 @@ mod tests {
 
     #[test]
     fn snapshot_matches_context_vars_and_records_sources() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("context");
         let http = http_file(&dir.0);
         write(
             &dir.0.join("http-client.env.json"),
@@ -285,7 +253,7 @@ mod tests {
 
     #[test]
     fn snapshot_degrades_to_the_environment_union() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("context");
         let http = http_file(&dir.0);
         write(
             &dir.0.join("http-client.env.json"),
@@ -303,7 +271,7 @@ mod tests {
 
     #[test]
     fn stamps_track_edits_creation_and_deletion() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("context");
         let http = http_file(&dir.0);
         let env = dir.0.join("http-client.env.json");
 
@@ -356,7 +324,7 @@ mod tests {
 
     #[test]
     fn private_file_skipped_by_expose_to_is_still_tracked() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("context");
         let sub = dir.0.join("sub");
         fs::create_dir_all(&sub).unwrap();
         let http = http_file(&sub);

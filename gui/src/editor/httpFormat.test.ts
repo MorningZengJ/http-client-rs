@@ -1,11 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import i18n from "../i18n";
 import { formatFormBody, formatJsonBody } from "./bodyFormat";
-import {
-  formatHttpDocument,
-  type HttpRunFormatter,
-  type HttpSelection,
-} from "./httpFormat";
+import { formatHttpDocument, type HttpRunFormatter, type HttpSelection } from "./httpFormat";
 
 beforeAll(async () => {
   await i18n.changeLanguage("zh-CN");
@@ -20,11 +16,7 @@ const formatRun: HttpRunFormatter = (text, kind, eol) => {
   return { ok: true, text };
 };
 
-function run(
-  content: string,
-  selection: HttpSelection | null = null,
-  eol = "\n",
-) {
+function run(content: string, selection: HttpSelection | null = null, eol = "\n") {
   return formatHttpDocument(content, eol, selection, formatRun);
 }
 
@@ -101,28 +93,10 @@ describe("formatHttpDocument — whole file", () => {
   });
 
   it("adds a missing blank line between requests", async () => {
-    const input = [
-      "### a",
-      "GET u",
-      "",
-      '{"a":1}',
-      "### b",
-      "GET v",
-    ].join("\n");
+    const input = ["### a", "GET u", "", '{"a":1}', "### b", "GET v"].join("\n");
     const result = await run(input);
     expect(result.content).toBe(
-      [
-        "### a",
-        "GET u",
-        "",
-        "{",
-        '  "a": 1',
-        "}",
-        "",
-        "### b",
-        "GET v",
-        "",
-      ].join("\n"),
+      ["### a", "GET u", "", "{", '  "a": 1', "}", "", "### b", "GET v", ""].join("\n"),
     );
   });
 
@@ -220,13 +194,7 @@ describe("formatHttpDocument — whole file", () => {
   });
 
   it("skips HTML request bodies explicitly", async () => {
-    const input = [
-      "### a",
-      "POST u",
-      "Content-Type: text/html",
-      "",
-      "<p>hi</p>",
-    ].join("\n");
+    const input = ["### a", "POST u", "Content-Type: text/html", "", "<p>hi</p>"].join("\n");
     const result = await run(input);
     expect(result.content).toBe(`${input}
 `);
@@ -250,19 +218,11 @@ describe("formatHttpDocument — whole file", () => {
   it("preserves CRLF", async () => {
     const input = '### a\r\nGET u\r\n\r\n{"a":1}\r\n';
     const result = await run(input, null, "\r\n");
-    expect(result.content).toBe(
-      '### a\r\nGET u\r\n\r\n{\r\n  "a": 1\r\n}\r\n',
-    );
+    expect(result.content).toBe('### a\r\nGET u\r\n\r\n{\r\n  "a": 1\r\n}\r\n');
   });
 
   it("keeps invalid JSON raw and reports it", async () => {
-    const input = [
-      "### a",
-      "POST u",
-      "Content-Type: application/json",
-      "",
-      '{"a":1',
-    ].join("\n");
+    const input = ["### a", "POST u", "Content-Type: application/json", "", '{"a":1'].join("\n");
     const result = await run(input);
     expect(result.skipped[0].reason).toContain("JSON");
     expect(result.content).toBe(`${input}
@@ -270,14 +230,7 @@ describe("formatHttpDocument — whole file", () => {
   });
 
   it("is idempotent", async () => {
-    const input = [
-      "### a",
-      "GET u",
-      "",
-      '{"a":1}',
-      "<> 1.json",
-      "<> 2.json",
-    ].join("\n");
+    const input = ["### a", "GET u", "", '{"a":1}', "<> 1.json", "<> 2.json"].join("\n");
     const first = await run(input);
     expect(first.content).not.toBeNull();
     const second = await run(first.content as string);
@@ -309,10 +262,7 @@ describe("formatHttpDocument — selection", () => {
     "<> r.json",
   ].join("\n");
 
-  const selection = (
-    startLine: number,
-    endLine = startLine,
-  ): HttpSelection => ({
+  const selection = (startLine: number, endLine = startLine): HttpSelection => ({
     startLine,
     startColumn: 1,
     endLine,
@@ -323,9 +273,7 @@ describe("formatHttpDocument — selection", () => {
     const result = await run(input, selection(5));
     expect(result.mode).toBe("body");
     expect(result.content).toBeNull();
-    expect(result.edits).toEqual([
-      { startLine: 5, endLine: 5, text: '{\n  "a": 1\n}' },
-    ]);
+    expect(result.edits).toEqual([{ startLine: 5, endLine: 5, text: '{\n  "a": 1\n}' }]);
     expect(result.foldLines).toEqual([]);
   });
 
@@ -361,32 +309,11 @@ describe("formatHttpDocument — selection", () => {
   });
 
   it("leaves blocks outside the selection untouched", async () => {
-    const twoBlocks = [
-      "### a",
-      "GET u",
-      "",
-      '{"a":1}',
-      "### b",
-      "",
-      "",
-      '{"b":2}',
-    ].join("\n");
+    const twoBlocks = ["### a", "GET u", "", '{"a":1}', "### b", "", "", '{"b":2}'].join("\n");
     const result = await run(twoBlocks, selection(1, 2));
     expect(result.mode).toBe("blocks");
     expect(result.content).toBe(
-      [
-        "### a",
-        "GET u",
-        "",
-        "{",
-        '  "a": 1',
-        "}",
-        "",
-        "### b",
-        "",
-        "",
-        '{"b":2}',
-      ].join("\n"),
+      ["### a", "GET u", "", "{", '  "a": 1', "}", "", "### b", "", "", '{"b":2}'].join("\n"),
     );
   });
 });

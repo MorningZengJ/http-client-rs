@@ -7,9 +7,6 @@ import type { RequestSummary } from "../types";
  * line of a block. Editing a header or body line must not pop a menu
  * that offers to run or convert the request.
  */
-export function requestAtLine(
-  requests: RequestSummary[],
-  line: number,
-): RequestSummary | null {
+export function requestAtLine(requests: RequestSummary[], line: number): RequestSummary | null {
   return requests.find((request) => request.line === line) ?? null;
 }

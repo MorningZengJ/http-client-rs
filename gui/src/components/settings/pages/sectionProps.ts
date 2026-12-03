@@ -1,9 +1,5 @@
 import type { Dispatch, SetStateAction } from "react";
-import type {
-  AppSettings,
-  ProxySettings,
-  ResponseOutputSettings,
-} from "../../../types";
+import type { AppSettings, ProxySettings, ResponseOutputSettings } from "../../../types";
 import type { ProbeState } from "../widgets";
 
 /** Everything a category page needs; pages stay pure renders. */

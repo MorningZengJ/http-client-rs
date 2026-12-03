@@ -18,17 +18,14 @@ import remarkGfm from "remark-gfm";
 import { formatBytes } from "../format";
 import { resolveUpdateNotes, useUpdates } from "../updates";
 
-const RELEASES_URL =
-  "https://github.com/MorningZengJ/http-client-rs/releases";
+const RELEASES_URL = "https://github.com/MorningZengJ/http-client-rs/releases";
 
 /** Schemes that may leave the webview; anything else stays plain text. */
 function isExternalHref(href: string | undefined): href is string {
   if (!href) return false;
   try {
     const { protocol } = new URL(href);
-    return (
-      protocol === "http:" || protocol === "https:" || protocol === "mailto:"
-    );
+    return protocol === "http:" || protocol === "https:" || protocol === "mailto:";
   } catch {
     return false;
   }
@@ -93,9 +90,7 @@ export function UpdateDialog() {
   const downloaded = phase === "downloaded";
   const available = phase === "available";
   const dev = import.meta.env.DEV;
-  const notes = info
-    ? resolveUpdateNotes(info, i18n.resolvedLanguage ?? i18n.language)
-    : null;
+  const notes = info ? resolveUpdateNotes(info, i18n.resolvedLanguage ?? i18n.language) : null;
 
   const percent =
     progress?.total && progress.total > 0
@@ -104,19 +99,13 @@ export function UpdateDialog() {
 
   const date = info?.date ? new Date(info.date) : null;
   const published =
-    date && !Number.isNaN(date.getTime())
-      ? date.toLocaleDateString(i18n.language)
-      : null;
+    date && !Number.isNaN(date.getTime()) ? date.toLocaleDateString(i18n.language) : null;
 
   return (
     <Modal
       opened={dialogOpen}
       onClose={close}
-      title={
-        downloaded
-          ? t("updates.readyTitle")
-          : t("updates.availableTitle")
-      }
+      title={downloaded ? t("updates.readyTitle") : t("updates.availableTitle")}
       size="lg"
       centered
       zIndex={300}
@@ -178,10 +167,7 @@ export function UpdateDialog() {
           {(downloading || downloaded) && progress && (
             <div className="update-dialog-progress">
               <Progress
-                value={
-                  percent ??
-                  (downloaded ? 100 : 0)
-                }
+                value={percent ?? (downloaded ? 100 : 0)}
                 animated={downloading && percent == null}
                 size="sm"
               />
@@ -191,9 +177,7 @@ export function UpdateDialog() {
                     ? t("updates.downloading", { percent })
                     : t("updates.downloadingUnknown")
                   : t("updates.downloaded", { version: info.version })}
-                {progress.downloaded > 0
-                  ? ` · ${formatBytes(progress.downloaded)}`
-                  : ""}
+                {progress.downloaded > 0 ? ` · ${formatBytes(progress.downloaded)}` : ""}
               </Text>
             </div>
           )}
@@ -225,10 +209,7 @@ export function UpdateDialog() {
                 </Button>
               )}
               {available && (
-                <Button
-                  onClick={() => void startDownload()}
-                  disabled={checking || installing}
-                >
+                <Button onClick={() => void startDownload()} disabled={checking || installing}>
                   {error ? t("updates.retryDownload") : t("updates.download")}
                 </Button>
               )}
@@ -242,9 +223,7 @@ export function UpdateDialog() {
                   {t("updates.install")}
                 </Button>
               )}
-              {installing && (
-                <Button loading>{t("updates.installing")}</Button>
-              )}
+              {installing && <Button loading>{t("updates.installing")}</Button>}
               <Button variant="subtle" onClick={close} disabled={installing}>
                 {t("updates.later")}
               </Button>

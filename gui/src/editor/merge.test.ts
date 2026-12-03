@@ -15,17 +15,7 @@ import {
 
 describe("merge line handling", () => {
   it("splits and rejoins without changing bytes", () => {
-    const samples = [
-      "",
-      "a",
-      "a\n",
-      "a\nb",
-      "a\r\nb\r\n",
-      "a\rb\r",
-      "a\nb\r\nc",
-      "\n",
-      "\r\n",
-    ];
+    const samples = ["", "a", "a\n", "a\nb", "a\r\nb\r\n", "a\rb\r", "a\nb\r\nc", "\n", "\r\n"];
     for (const sample of samples) {
       expect(joinLines(splitLines(sample))).toBe(sample);
     }
@@ -103,11 +93,7 @@ describe("conflict marker result", () => {
   });
 
   it("resolves all blocks with one side", () => {
-    const two = analyzeMerge(
-      "a\nb\nc\nd\ne\n",
-      "a\nX\nc\nY\ne\n",
-      "a\nP\nc\nQ\ne\n",
-    );
+    const two = analyzeMerge("a\nb\nc\nd\ne\n", "a\nX\nc\nY\ne\n", "a\nP\nc\nQ\ne\n");
     const text = buildConflictResult(two);
     expect(scanConflictBlocks(text)).toHaveLength(2);
     expect(hasMarkerNoise(text)).toBe(false);
@@ -123,11 +109,7 @@ describe("conflict marker result", () => {
   });
 
   it("uses CRLF for marker lines when the file does", () => {
-    const crlf = analyzeMerge(
-      "a\r\nb\r\nc\r\n",
-      "a\r\nX\r\nc\r\n",
-      "a\r\nY\r\nc\r\n",
-    );
+    const crlf = analyzeMerge("a\r\nb\r\nc\r\n", "a\r\nX\r\nc\r\n", "a\r\nY\r\nc\r\n");
     const text = buildConflictResult(crlf);
     expect(text).toContain("<<<<<<< MINE #1\r\n");
     expect(text).toContain("======= #1\r\n");

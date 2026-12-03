@@ -3,7 +3,7 @@
 use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn traces_capture_hook_lifecycle_when_enabled() {
-    let dir = temp_dir("trace-ok");
+    let dir = TempDir::new("trace-ok");
     write(
         &dir,
         "traced.interceptor.js",
@@ -52,7 +52,7 @@ async fn traces_capture_hook_lifecycle_when_enabled() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn traces_stay_empty_when_disabled() {
-    let dir = temp_dir("trace-off");
+    let dir = TempDir::new("trace-off");
     write(
         &dir,
         "plain.interceptor.js",
@@ -75,7 +75,7 @@ async fn traces_stay_empty_when_disabled() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_hook_traces_received_state() {
-    let dir = temp_dir("trace-err");
+    let dir = TempDir::new("trace-err");
     write(
         &dir,
         "boom.interceptor.js",
@@ -116,7 +116,7 @@ async fn failed_hook_traces_received_state() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn failed_run_keeps_pending_console_lines() {
-    let dir = temp_dir("fail-logs");
+    let dir = TempDir::new("fail-logs");
     write(
         &dir,
         "bad.interceptor.js",

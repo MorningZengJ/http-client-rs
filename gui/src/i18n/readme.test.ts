@@ -7,9 +7,7 @@ const BASE = "README.md";
 /** Structure-only signature: heading levels + code-fence count. */
 function structure(path: URL): { headings: number[]; fences: number } {
   const text = fs.readFileSync(path, "utf8");
-  const headings = [...text.matchAll(/^(#{1,6})\s+/gm)].map(
-    (match) => match[1].length,
-  );
+  const headings = [...text.matchAll(/^(#{1,6})\s+/gm)].map((match) => match[1].length);
   const fences = (text.match(/^```/gm) ?? []).length;
   return { headings, fences };
 }

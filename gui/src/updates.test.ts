@@ -27,7 +27,7 @@ vi.mock("./store", () => ({
 vi.mock("./api", () => ({
   api: { effectiveProxy },
 }));
-vi.mock("./mock", () => ({
+vi.mock("./devMockGate", () => ({
   isMockRequested: () => false,
 }));
 vi.mock("./i18n", () => ({
@@ -194,9 +194,7 @@ describe("update store", () => {
     vi.mocked(check).mockResolvedValue(update as never);
 
     await useUpdates.getState().checkNow();
-    await vi.waitFor(() =>
-      expect(useUpdates.getState().phase).toBe("downloaded"),
-    );
+    await vi.waitFor(() => expect(useUpdates.getState().phase).toBe("downloaded"));
 
     expect(update.download).toHaveBeenCalledTimes(1);
     expect(update.install).not.toHaveBeenCalled();
@@ -381,20 +379,13 @@ describe("resolveUpdateNotes", () => {
 
   it("prefers the active language", () => {
     expect(
-      resolveUpdateNotes(
-        info({ bodyI18n: { en: "English", "zh-CN": "中文" } }),
-        "zh-CN",
-      ),
+      resolveUpdateNotes(info({ bodyI18n: { en: "English", "zh-CN": "中文" } }), "zh-CN"),
     ).toBe("中文");
   });
 
   it("falls back to English, then to the plain notes field", () => {
-    expect(
-      resolveUpdateNotes(info({ bodyI18n: { en: "English" } }), "zh-CN"),
-    ).toBe("English");
-    expect(
-      resolveUpdateNotes(info({ bodyI18n: { "zh-CN": "中文" } }), "en"),
-    ).toBe("fallback");
+    expect(resolveUpdateNotes(info({ bodyI18n: { en: "English" } }), "zh-CN")).toBe("English");
+    expect(resolveUpdateNotes(info({ bodyI18n: { "zh-CN": "中文" } }), "en")).toBe("fallback");
     expect(resolveUpdateNotes(info(), "zh-CN")).toBe("fallback");
   });
 });

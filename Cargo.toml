@@ -5,8 +5,15 @@ members = ["crates/httpc-core", "crates/httpc-cli", "gui/src-tauri"]
 [workspace.package]
 version = "0.2.0"
 edition = "2024"
+rust-version = "1.89"
 license = "MIT OR Apache-2.0"
 repository = "https://github.com/MorningZengJ/http-client-rs"
+
+[workspace.lints.clippy]
+all = { level = "warn", priority = -1 }
+dbg_macro = "warn"
+todo = "warn"
+unimplemented = "warn"
 
 [workspace.dependencies]
 reqwest = { version = "0.13", features = ["json", "gzip", "socks", "cookies"] }
@@ -37,6 +44,22 @@ toml = "0.9"
 # YAML parsing for `.headers.yml|yaml` — serde-based, pure Rust,
 # deserialization only (no serialize/emitter needed).
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+
+# Desktop shell and GUI-only dependencies. Keeping the versions here makes
+# member manifests declarative and avoids drift between crates.
+tauri = "2"
+tauri-build = "2"
+tauri-plugin-opener = "2"
+tauri-plugin-dialog = "2"
+tauri-plugin-clipboard-manager = "2"
+tauri-plugin-updater = "2"
+tauri-plugin-process = "2"
+trash = "5.2"
+# Official debounced watcher companion; re-exports the matching notify.
+notify-debouncer-full = "0.8"
+sys-locale = "0.3"
+# Windows system proxy lookup (`Internet Settings` registry values).
+winreg = "0.56"
 
 # Release profile for all binaries (CLI + GUI): small, optimized builds.
 # (Workspace-root profiles apply to every member.)

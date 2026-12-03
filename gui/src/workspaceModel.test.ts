@@ -18,11 +18,7 @@ import {
   type TabData,
 } from "./workspaceModel";
 
-const tabset = (
-  id: string,
-  tabs: string[],
-  selectedId?: string,
-): WorkspaceNode<TabData> => ({
+const tabset = (id: string, tabs: string[], selectedId?: string): WorkspaceNode<TabData> => ({
   type: "tabset",
   id,
   tabs: tabs.map((path) => fileTabNode(path)),
@@ -42,10 +38,7 @@ describe("workspaceModel", () => {
       expect(model.version).toBe(1);
       expect(model.root.type).toBe("tabset");
       if (model.root.type !== "tabset") return;
-      expect(model.root.tabs.map((tab) => tab.id)).toEqual([
-        "/a.http",
-        "/b.http",
-      ]);
+      expect(model.root.tabs.map((tab) => tab.id)).toEqual(["/a.http", "/b.http"]);
       expect(model.root.selectedId).toBe("/b.http");
     });
 
@@ -103,10 +96,7 @@ describe("workspaceModel", () => {
     it("folds an empty tabset out of a split", () => {
       const raw = JSON.stringify({
         version: 1,
-        root: split("s1", "horizontal", [
-          tabset("empty", []),
-          tabset("a", ["/a.http"], "/a.http"),
-        ]),
+        root: split("s1", "horizontal", [tabset("empty", []), tabset("a", ["/a.http"], "/a.http")]),
       });
       const model = normalizePersistedModel(raw, new Set(["/a.http"]));
       expect(model).not.toBeNull();
@@ -125,10 +115,7 @@ describe("workspaceModel", () => {
           tabset("b", ["/b.http"], "/b.http"),
         ]),
       });
-      const model = normalizePersistedModel(
-        raw,
-        new Set(["/a.http", "/b.http"]),
-      );
+      const model = normalizePersistedModel(raw, new Set(["/a.http", "/b.http"]));
       expect(model).not.toBeNull();
       if (!model) return;
       expect(model.root.type).toBe("split");
@@ -150,11 +137,7 @@ describe("workspaceModel", () => {
     };
 
     it("collects tab ids in traversal order", () => {
-      expect(collectModelTabIds(nested)).toEqual([
-        "/a.http",
-        "/b.http",
-        "/c.http",
-      ]);
+      expect(collectModelTabIds(nested)).toEqual(["/a.http", "/b.http", "/c.http"]);
     });
 
     it("finds the selected tab of the active tabset", () => {
@@ -227,10 +210,7 @@ describe("workspaceModel", () => {
         settingsTabNode("Settings"),
       ]);
       expect(decision.block).toBe(true);
-      expect(decision.route).toEqual([
-        { kind: "file", path: "/a.http" },
-        { kind: "settings" },
-      ]);
+      expect(decision.route).toEqual([{ kind: "file", path: "/a.http" }, { kind: "settings" }]);
     });
 
     it("does not block when there is nothing to close", () => {
@@ -245,11 +225,7 @@ describe("workspaceModel", () => {
       const model = buildDefaultModel(["/a.http"], "/a.http");
       const next = reconcileModel(model, ["/a.http", "/b.http", "/c.http"]);
       if (next.root.type !== "tabset") throw new Error("expected tabset");
-      expect(next.root.tabs.map((tab) => tab.id)).toEqual([
-        "/a.http",
-        "/b.http",
-        "/c.http",
-      ]);
+      expect(next.root.tabs.map((tab) => tab.id)).toEqual(["/a.http", "/b.http", "/c.http"]);
     });
 
     it("is a no-op when every file is already placed", () => {

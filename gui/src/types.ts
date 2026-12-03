@@ -20,9 +20,7 @@ export interface OpenedFile {
 }
 
 /** Result of a version-checked `save_file` (serde tag = `status`). */
-export type SaveOutcome =
-  | { status: "saved" }
-  | { status: "conflict"; disk_content: string | null };
+export type SaveOutcome = { status: "saved" } | { status: "conflict"; disk_content: string | null };
 
 export type Severity = "error" | "warning";
 

@@ -7,10 +7,7 @@ export function formatBytes(bytes: number): string {
 }
 
 /** serde `Duration` ({ secs, nanos }) → `87 ms` / `1.24 s`. */
-export function formatElapsed(elapsed: {
-  secs: number;
-  nanos: number;
-}): string {
+export function formatElapsed(elapsed: { secs: number; nanos: number }): string {
   const ms = elapsed.secs * 1000 + elapsed.nanos / 1_000_000;
   return ms < 1000 ? `${Math.round(ms)} ms` : `${(ms / 1000).toFixed(2)} s`;
 }

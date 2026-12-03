@@ -11,11 +11,7 @@ import {
   IconX,
 } from "@tabler/icons-react";
 import { formatClock } from "../format";
-import {
-  useNotifications,
-  type NotifyLevel,
-  type NotificationEntry,
-} from "../notifications";
+import { useNotifications, type NotifyLevel, type NotificationEntry } from "../notifications";
 
 /** Level → icon (colors come from the `level-*` CSS tokens). */
 const LEVEL_ICON: Record<NotifyLevel, ReactElement> = {
@@ -52,13 +48,9 @@ function NotificationRow({ entry }: { entry: NotificationEntry }) {
           </span>
         )}
       </span>
-      {entry.source != null && (
-        <span className="notify-source">{entry.source}</span>
-      )}
+      {entry.source != null && <span className="notify-source">{entry.source}</span>}
       <span className="notify-time">{formatClock(entry.at)}</span>
-      {!entry.read && (
-        <span className="notify-dot" aria-label={t("common.unread")} />
-      )}
+      {!entry.read && <span className="notify-dot" aria-label={t("common.unread")} />}
       {hasDetail && (
         <button
           type="button"
@@ -66,25 +58,17 @@ function NotificationRow({ entry }: { entry: NotificationEntry }) {
           aria-expanded={entry.expanded}
           aria-controls={detailId}
           aria-label={
-            entry.expanded
-              ? t("notifications.collapseDetails")
-              : t("notifications.expandDetails")
+            entry.expanded ? t("notifications.collapseDetails") : t("notifications.expandDetails")
           }
           title={
-            entry.expanded
-              ? t("notifications.collapseDetails")
-              : t("notifications.expandDetails")
+            entry.expanded ? t("notifications.collapseDetails") : t("notifications.expandDetails")
           }
           onClick={(e) => {
             e.stopPropagation();
             toggleExpanded(entry.id);
           }}
         >
-          {entry.expanded ? (
-            <IconChevronDown size={12} />
-          ) : (
-            <IconChevronRight size={12} />
-          )}
+          {entry.expanded ? <IconChevronDown size={12} /> : <IconChevronRight size={12} />}
         </button>
       )}
       <button
@@ -99,11 +83,7 @@ function NotificationRow({ entry }: { entry: NotificationEntry }) {
         <IconX size={12} />
       </button>
       {hasDetail && (
-        <div
-          className="notify-full-detail"
-          id={detailId}
-          hidden={!entry.expanded}
-        >
+        <div className="notify-full-detail" id={detailId} hidden={!entry.expanded}>
           {entry.detail}
         </div>
       )}

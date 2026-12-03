@@ -14,13 +14,13 @@
 
 use std::path::{Path, PathBuf};
 
+use crate::FileAccessPolicy;
 use crate::error::Result;
 use crate::exec::{ExecOptions, ExecResponse};
 use crate::header_rules;
 use crate::parser;
 use crate::resolve;
 use crate::vars::VarMap;
-use crate::FileAccessPolicy;
 
 /// Which request of the target file to run, as spelled by the script.
 pub(crate) enum Target {

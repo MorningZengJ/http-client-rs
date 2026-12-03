@@ -253,20 +253,15 @@ impl ChainState {
         vars
     }
 
-    fn extract_updates(
-        &self,
-        request: &HttpRequest,
-        response: &ExecResponse,
-    ) -> Result<VarMap> {
+    fn extract_updates(&self, request: &HttpRequest, response: &ExecResponse) -> Result<VarMap> {
         let mut updates = VarMap::new();
         for rule in &request.extract {
-            let value = evaluate_source(&rule.source, response).map_err(|reason| {
-                HttpcError::Extract {
+            let value =
+                evaluate_source(&rule.source, response).map_err(|reason| HttpcError::Extract {
                     var: rule.name.clone(),
                     from: rule.source.clone(),
                     reason,
-                }
-            })?;
+                })?;
             updates.insert(rule.name.clone(), value);
         }
         Ok(updates)
@@ -282,9 +277,7 @@ fn apply_extracts_and_save(
     response: &ExecResponse,
 ) -> Result<()> {
     let (updates, session_key) = {
-        let guard = chain
-            .read()
-            .unwrap_or_else(|poison| poison.into_inner());
+        let guard = chain.read().unwrap_or_else(|poison| poison.into_inner());
         (
             guard.extract_updates(request, response)?,
             guard.session_key(),
@@ -303,10 +296,7 @@ fn apply_extracts_and_save(
 /// visible to later hooks. The read guard is taken and released
 /// inside the closure — never held across an `.await` (std `RwLock`
 /// read locks are not recursively acquirable on Windows).
-fn vars_provider(
-    chain: &Arc<RwLock<ChainState>>,
-    options: &RunOptions,
-) -> intercept::VarsProvider {
+fn vars_provider(chain: &Arc<RwLock<ChainState>>, options: &RunOptions) -> intercept::VarsProvider {
     let chain = Arc::clone(chain);
     let options = options.clone();
     Arc::new(move || {
@@ -344,12 +334,9 @@ impl<'a> PreparedRun<'a> {
         let clients = exec::ClientPool::new(&options.exec)?;
         let headers = header_rules::load(&path)?;
         // One interceptor set (one QuickJS runtime) for the whole run.
-        let interceptors = intercept::InterceptorSet::prepare(
-            &path,
-            options,
-            vars_provider(&chain, options),
-        )
-        .await?;
+        let interceptors =
+            intercept::InterceptorSet::prepare(&path, options, vars_provider(&chain, options))
+                .await?;
         Ok(Self {
             file,
             chain,
@@ -362,10 +349,7 @@ impl<'a> PreparedRun<'a> {
 
     /// Resolve, intercept, execute, save, extract, and attach the
     /// buffered console lines/traces — the whole per-request pipeline.
-    async fn execute(
-        &self,
-        request: &HttpRequest,
-    ) -> std::result::Result<RunResult, RunFailure> {
+    async fn execute(&self, request: &HttpRequest) -> std::result::Result<RunResult, RunFailure> {
         let mut result = match run_one(
             &self.file,
             request,
@@ -504,7 +488,10 @@ fn save_targets(
             });
         }
         if path.exists() && !target.force {
-            saved.push(SavedFile { path, written: false });
+            saved.push(SavedFile {
+                path,
+                written: false,
+            });
             continue;
         }
         if let Some(parent) = path.parent()
@@ -519,7 +506,10 @@ fn save_targets(
             path: path.clone(),
             source,
         })?;
-        saved.push(SavedFile { path, written: true });
+        saved.push(SavedFile {
+            path,
+            written: true,
+        });
     }
     Ok(saved)
 }
@@ -561,7 +551,10 @@ fn auto_save_body(
         path: path.clone(),
         source,
     })?;
-    Ok(SavedFile { path, written: true })
+    Ok(SavedFile {
+        path,
+        written: true,
+    })
 }
 
 /// Extension for an auto-saved body from a `Content-Type` value:
@@ -570,7 +563,12 @@ fn extension_for(content_type: Option<&str>) -> &'static str {
     let Some(raw) = content_type else {
         return "txt";
     };
-    let mime = raw.split(';').next().unwrap_or("").trim().to_ascii_lowercase();
+    let mime = raw
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
     if mime == "application/json" || mime.ends_with("+json") {
         "json"
     } else if mime == "text/html" || mime == "application/xhtml+xml" {
@@ -584,7 +582,10 @@ fn extension_for(content_type: Option<&str>) -> &'static str {
 
 /// Evaluate an extraction source against a response. The error string is
 /// shown to the user as the failure reason.
-pub(crate) fn evaluate_source(source: &str, response: &ExecResponse) -> std::result::Result<String, String> {
+pub(crate) fn evaluate_source(
+    source: &str,
+    response: &ExecResponse,
+) -> std::result::Result<String, String> {
     if source == "body" {
         return Ok(response.body_text());
     }
@@ -623,6 +624,7 @@ pub(crate) fn evaluate_source(source: &str, response: &ExecResponse) -> std::res
 mod tests {
     use super::*;
     use crate::parser::{ExtractRule, SaveTarget};
+    use crate::test_support::TempDir;
 
     fn response_with(body: &str, headers: &[(&str, &str)]) -> ExecResponse {
         ExecResponse {
@@ -636,19 +638,6 @@ mod tests {
             body: body.as_bytes().to_vec(),
             elapsed: std::time::Duration::from_millis(1),
         }
-    }
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "httpc-chain-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
     }
 
     #[test]
@@ -669,25 +658,37 @@ mod tests {
             evaluate_source("header.X-Request-Id", &response).unwrap(),
             "r-1"
         );
-        assert!(evaluate_source("body", &response).unwrap().contains("token"));
+        assert!(
+            evaluate_source("body", &response)
+                .unwrap()
+                .contains("token")
+        );
     }
 
     #[test]
     fn evaluate_source_errors_are_specific() {
         let response = response_with("not-json", &[]);
-        assert!(evaluate_source("json.a", &response)
-            .unwrap_err()
-            .contains("not JSON"));
+        assert!(
+            evaluate_source("json.a", &response)
+                .unwrap_err()
+                .contains("not JSON")
+        );
         let json = response_with("{}", &[]);
-        assert!(evaluate_source("json.missing", &json)
-            .unwrap_err()
-            .contains("no field"));
-        assert!(evaluate_source("header.X-Nope", &json)
-            .unwrap_err()
-            .contains("no header"));
-        assert!(evaluate_source("cookie.x", &json)
-            .unwrap_err()
-            .contains("must be"));
+        assert!(
+            evaluate_source("json.missing", &json)
+                .unwrap_err()
+                .contains("no field")
+        );
+        assert!(
+            evaluate_source("header.X-Nope", &json)
+                .unwrap_err()
+                .contains("no header")
+        );
+        assert!(
+            evaluate_source("cookie.x", &json)
+                .unwrap_err()
+                .contains("must be")
+        );
     }
 
     #[test]
@@ -749,7 +750,8 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(
-            chain.vars_for(&options)
+            chain
+                .vars_for(&options)
                 .get("$historyFolder")
                 .map(String::as_str),
             Some("h")
@@ -779,9 +781,18 @@ mod tests {
             line: 1,
             flags: Default::default(),
             save_targets: vec![
-                SaveTarget { path: "out/a.json".into(), force: false },
-                SaveTarget { path: "out/a.json".into(), force: false }, // exists now
-                SaveTarget { path: "out/a.json".into(), force: true },  // overwrite
+                SaveTarget {
+                    path: "out/a.json".into(),
+                    force: false,
+                },
+                SaveTarget {
+                    path: "out/a.json".into(),
+                    force: false,
+                }, // exists now
+                SaveTarget {
+                    path: "out/a.json".into(),
+                    force: true,
+                }, // overwrite
             ],
             extract: vec![],
         };
@@ -798,8 +809,8 @@ mod tests {
 
     #[test]
     fn save_targets_outside_the_access_policy_are_rejected() {
-        let root = temp_dir("save-policy-root");
-        let outside = temp_dir("save-policy-outside");
+        let root = TempDir::new("save-policy-root");
+        let outside = TempDir::new("save-policy-outside");
         let http_path = root.join("t.http");
         let target = outside.join("leak.txt");
         let response = response_with("secret", &[]);
@@ -818,8 +829,8 @@ mod tests {
             extract: vec![],
         };
         let policy = FileAccessPolicy {
-            read_roots: vec![root.clone()],
-            write_roots: vec![root.clone()],
+            read_roots: vec![root.path().to_path_buf()],
+            write_roots: vec![root.path().to_path_buf()],
         };
 
         match save_targets(&request, &http_path, &response, Some(&policy)) {
@@ -837,7 +848,9 @@ mod tests {
     /// `YYYY-MM-DDTHHMMSS.<status>.<ext>` with digits only before the
     /// status segment (local wall clock, e.g. `2026-11-25T170253.200.json`).
     fn assert_auto_name(name: &str, status: &str, ext: &str) {
-        let stem = name.strip_suffix(ext).unwrap_or_else(|| panic!("ext: {name}"));
+        let stem = name
+            .strip_suffix(ext)
+            .unwrap_or_else(|| panic!("ext: {name}"));
         let (stamp, got_status) = stem
             .rsplit_once('.')
             .unwrap_or_else(|| panic!("status dot: {name}"));
@@ -1016,8 +1029,7 @@ mod tests {
         };
         let response = response_with(r#"{"data":{"token":"t-123"}}"#, &[]);
         let updates = chain.extract_updates(&request, &response).unwrap();
-        let session =
-            Session::update_and_save(&http_path, &chain.session_key(), &updates).unwrap();
+        let session = Session::update_and_save(&http_path, &chain.session_key(), &updates).unwrap();
         chain.session = session;
 
         let reloaded = Session::load(&http_path).unwrap();
@@ -1040,8 +1052,7 @@ mod tests {
     impl CookieServer {
         fn spawn() -> Self {
             use std::io::{Read, Write};
-            let listener =
-                std::net::TcpListener::bind("127.0.0.1:0").expect("bind cookie server");
+            let listener = std::net::TcpListener::bind("127.0.0.1:0").expect("bind cookie server");
             let port = listener.local_addr().expect("local addr").port();
             let handle = std::thread::spawn(move || {
                 for stream in listener.incoming() {
@@ -1116,7 +1127,7 @@ mod tests {
     #[tokio::test]
     async fn cookie_jar_is_shared_per_run_and_no_cookie_jar_opts_out() {
         let server = CookieServer::spawn();
-        let dir = temp_dir("cookies");
+        let dir = TempDir::new("cookies");
         let http_path = dir.join("c.http");
         let content = format!(
             "GET {set}\n\n\

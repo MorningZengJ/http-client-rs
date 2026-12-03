@@ -50,15 +50,7 @@ const EDITOR_OPTIONS: monaco.editor.IStandaloneEditorConstructionOptions = {
  * button stays disabled while a complete marker block remains (or the
  * user left malformed marker fragments behind).
  */
-export function MergePanel({
-  path,
-  base,
-  ours,
-  theirs,
-  busy,
-  onApply,
-  onCancel,
-}: MergePanelProps) {
+export function MergePanel({ path, base, ours, theirs, busy, onApply, onCancel }: MergePanelProps) {
   const { t } = useTranslation();
   const mineHost = useRef<HTMLDivElement | null>(null);
   const resultHost = useRef<HTMLDivElement | null>(null);
@@ -67,10 +59,8 @@ export function MergePanel({
   const analysis = useRef<MergeAnalysis | null>(null);
   const blocks = useRef<ConflictBlock[]>([]);
   const activeIndexRef = useRef(0);
-  const mineDecorations =
-    useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
-  const diskDecorations =
-    useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const mineDecorations = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
+  const diskDecorations = useRef<monaco.editor.IEditorDecorationsCollection | null>(null);
   const refreshRef = useRef<() => void>(() => undefined);
   const revealRef = useRef<(index: number) => void>(() => undefined);
 
@@ -91,8 +81,7 @@ export function MergePanel({
 
     const language = languageIdForPath(path);
     const session = `${Date.now()}-${Math.random().toString(36).slice(2)}`;
-    const uri = (pane: string) =>
-      monaco.Uri.parse(`inmemory://httpc-merge/${session}/${pane}`);
+    const uri = (pane: string) => monaco.Uri.parse(`inmemory://httpc-merge/${session}/${pane}`);
     const mineModel = monaco.editor.createModel(ours, language, uri("mine"));
     const diskModel = monaco.editor.createModel(theirs, language, uri("disk"));
     const merged = analyzeMerge(base, ours, theirs);
@@ -132,10 +121,7 @@ export function MergePanel({
       const sourceMax = Math.max(0, source.getScrollHeight() - viewport);
       const ratio = sourceMax > 0 ? source.getScrollTop() / sourceMax : 0;
       for (const target of targets) {
-        const max = Math.max(
-          0,
-          target.getScrollHeight() - target.getLayoutInfo().height,
-        );
+        const max = Math.max(0, target.getScrollHeight() - target.getLayoutInfo().height);
         target.setScrollTop(Math.round(ratio * max));
       }
       requestAnimationFrame(() => {
@@ -188,9 +174,7 @@ export function MergePanel({
       setUnresolved(blocks.current.length);
       setMarkerNoise(hasMarkerNoise(text));
       setActiveIndex((index) =>
-        blocks.current.length === 0
-          ? 0
-          : Math.min(index, blocks.current.length - 1),
+        blocks.current.length === 0 ? 0 : Math.min(index, blocks.current.length - 1),
       );
       applyDecorations();
     }
@@ -243,13 +227,11 @@ export function MergePanel({
 
   const currentBlock = blocks.current[activeIndex];
   const conflictCount = analysis.current?.conflicts.length ?? 0;
-  const canApply =
-    ready && !busy && unresolved === 0 && !markerNoise;
+  const canApply = ready && !busy && unresolved === 0 && !markerNoise;
 
   const move = (delta: number) => {
     if (blocks.current.length === 0) return;
-    const next =
-      (activeIndex + delta + blocks.current.length) % blocks.current.length;
+    const next = (activeIndex + delta + blocks.current.length) % blocks.current.length;
     setActiveIndex(next);
     revealRef.current(next);
   };
@@ -271,12 +253,7 @@ export function MergePanel({
         : new monaco.Position(endLine, model.getLineMaxColumn(endLine));
     editor.executeEdits("merge-resolve", [
       {
-        range: new monaco.Range(
-          startLine,
-          1,
-          end.lineNumber,
-          end.column,
-        ),
+        range: new monaco.Range(startLine, 1, end.lineNumber, end.column),
         text,
         forceMoveMarkers: true,
       },
@@ -291,11 +268,7 @@ export function MergePanel({
     if (!editor || !block || !conflict) return;
     // Use the original diff3 side (not the scanned block, which has a
     // synthetic EOL before the end marker at EOF).
-    replaceBlock(
-      editor,
-      block,
-      (side === "mine" ? conflict.a : conflict.b).join(""),
-    );
+    replaceBlock(editor, block, (side === "mine" ? conflict.a : conflict.b).join(""));
     requestAnimationFrame(() => revealRef.current(activeIndexRef.current));
   };
 

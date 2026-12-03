@@ -1,8 +1,4 @@
-import {
-  type ImportedRequest,
-  type ImportWarning,
-  warn,
-} from "./model";
+import { type ImportedRequest, type ImportWarning, warn } from "./model";
 
 /** `.http` append position (mirrors the persisted setting). */
 export type AppendPosition = "head" | "tail";
@@ -69,21 +65,14 @@ export function sanitizeFileStem(title: string | null | undefined): string {
 function uniqueNames(requests: ImportedRequest[]): string[] {
   const seen = new Map<string, number>();
   return requests.map((request) => {
-    const base = sanitizeRequestName(
-      request.name,
-      request.method,
-      request.url,
-    );
+    const base = sanitizeRequestName(request.name, request.method, request.url);
     const count = (seen.get(base) ?? 0) + 1;
     seen.set(base, count);
     return count === 1 ? base : `${base} (${count})`;
   });
 }
 
-function cleanHeaders(
-  request: ImportedRequest,
-  warnings: ImportWarning[],
-): [string, string][] {
+function cleanHeaders(request: ImportedRequest, warnings: ImportWarning[]): [string, string][] {
   const out: [string, string][] = [];
   for (const [rawName, rawValue] of request.headers) {
     const name = rawName.trim();
@@ -114,11 +103,7 @@ function cleanHeaders(
   return out;
 }
 
-function checkBody(
-  body: string,
-  request: ImportedRequest,
-  warnings: ImportWarning[],
-): string {
+function checkBody(body: string, request: ImportedRequest, warnings: ImportWarning[]): string {
   const normalized = body.replace(/\r\n|\r/g, "\n").replace(/\n+$/, "");
   const lines = normalized.split("\n");
   let firstContent = true;
@@ -191,9 +176,7 @@ export function renderImportedHttp(
     for (const [name, value] of cleanHeaders(request, warnings)) {
       lines.push(value === "" ? `${name}:` : `${name}: ${value}`);
     }
-    const body = request.body
-      ? checkBody(request.body, request, warnings)
-      : "";
+    const body = request.body ? checkBody(request.body, request, warnings) : "";
     let block = lines.join(eol);
     if (body !== "") {
       block += eol + eol + toEol(body, eol);

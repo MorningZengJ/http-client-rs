@@ -65,10 +65,7 @@ export function applySkin(skin: SkinKind): void {
 }
 
 /** Mantine color ramp per skin (colors reuse the app's existing hues). */
-const RAMPS: Record<
-  SkinKind,
-  { primary: string; colors: Record<string, MantineColorsTuple> }
-> = {
+const RAMPS: Record<SkinKind, { primary: string; colors: Record<string, MantineColorsTuple> }> = {
   console: {
     primary: "lamp",
     colors: {

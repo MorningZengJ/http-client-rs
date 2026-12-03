@@ -11,12 +11,7 @@ import {
 import { useTranslation } from "react-i18next";
 import type { TabDropTarget, TabsetNode } from "react-resizable-panels";
 import { workspaceBridge } from "../workspaceBridge";
-import {
-  findTabsetById,
-  firstTabsetExcept,
-  type SplitZone,
-  type TabData,
-} from "../workspaceModel";
+import { findTabsetById, firstTabsetExcept, type SplitZone, type TabData } from "../workspaceModel";
 
 /**
  * Split entry for one workspace tabset (IDEA's "Editor Split" menu),
@@ -26,8 +21,7 @@ import {
  */
 export function TabsetToolbar({ tabset }: { tabset: TabsetNode<TabData> }) {
   const { t } = useTranslation();
-  const selected =
-    tabset.tabs.find((tab) => tab.id === tabset.selectedId) ?? null;
+  const selected = tabset.tabs.find((tab) => tab.id === tabset.selectedId) ?? null;
   const model = workspaceBridge.getModel();
   const hasSibling = model !== null && firstTabsetExcept(model, tabset.id) !== null;
 
@@ -44,9 +38,7 @@ export function TabsetToolbar({ tabset }: { tabset: TabsetNode<TabData> }) {
     if (!model || selected === null) return;
     const targetId = workspaceBridge.getActiveTabsetId();
     const targetTabset =
-      (targetId &&
-        targetId !== tabset.id &&
-        findTabsetById(model, targetId)) ??
+      (targetId && targetId !== tabset.id && findTabsetById(model, targetId)) ??
       firstTabsetExcept(model, tabset.id);
     if (!targetTabset) return; // the only window: nothing to migrate to
     for (const tab of tabset.tabs) {

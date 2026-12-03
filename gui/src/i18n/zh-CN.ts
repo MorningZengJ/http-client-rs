@@ -230,8 +230,7 @@ const zhCN = {
   },
   conflict: {
     title: "文件已在磁盘上修改",
-    message:
-      "{{file}} 在磁盘上被其他程序修改，而编辑器里有未保存的修改。请选择处理方式。",
+    message: "{{file}} 在磁盘上被其他程序修改，而编辑器里有未保存的修改。请选择处理方式。",
     deletedMessage: "{{file}} 已从磁盘删除，而编辑器里仍有未保存的内容。",
     reload: "重新加载",
     keep: "保留修改",
@@ -364,11 +363,9 @@ const zhCN = {
   },
   requestList: {
     openFile: "打开一个 <b>.http</b> 文件以查看其中的请求。",
-    envFile:
-      "这是一个 <b>环境</b> 文件。编辑并保存它可更新 <b>.http</b> 文件中的变量。",
+    envFile: "这是一个 <b>环境</b> 文件。编辑并保存它可更新 <b>.http</b> 文件中的变量。",
     noRequests: "该文件没有请求列表。请求来自 <b>.http</b> 文件。",
-    empty:
-      "未找到请求。如果文件内容看似正确，请检查编辑器中的<b>错误</b>。",
+    empty: "未找到请求。如果文件内容看似正确，请检查编辑器中的<b>错误</b>。",
   },
   import: {
     button: "导入",
@@ -382,12 +379,10 @@ const zhCN = {
       openapi: "OpenAPI / Swagger",
       har: "HAR",
     },
-    apifoxHint:
-      "Apifox 通过其导出的 Postman v2.1 或 OpenAPI 文件接入（Apifox → 导出）。",
+    apifoxHint: "Apifox 通过其导出的 Postman v2.1 或 OpenAPI 文件接入（Apifox → 导出）。",
     curl: {
       label: "粘贴 cURL 命令",
-      placeholder:
-        "curl 'https://api.example.com' -H 'Accept: application/json'",
+      placeholder: "curl 'https://api.example.com' -H 'Accept: application/json'",
       parsing: "解析中…",
     },
     file: {
@@ -440,35 +435,28 @@ const zhCN = {
     previewRequired: "预览内容为空。",
     nameRequired: "请输入文件名。",
     envWarning: "请求已导入，但环境文件未更新：{{error}}",
-    envFileDirty:
-      "http-client.env.json 有未保存修改或已变化；请先保存后重试。",
+    envFileDirty: "http-client.env.json 有未保存修改或已变化；请先保存后重试。",
     warnings: {
       curlWarning: "cURL 转换提示",
       unsupportedAuth: "不支持的认证类型“{{type}}”，已跳过（{{request}}）。",
       scriptsIgnored: "已忽略 {{count}} 处 Postman 脚本/测试。",
-      multipartSkipped:
-        "暂不支持 multipart/form-data 请求体，已省略（{{request}}）。",
+      multipartSkipped: "暂不支持 multipart/form-data 请求体，已省略（{{request}}）。",
       fileBodySkipped: "暂不支持文件类型请求体，已省略（{{request}}）。",
       binaryBodySkipped: "暂不支持二进制请求体，已省略（{{request}}）。",
-      formValueAmpersand:
-        "表单值包含“&”，导入后的编码语义可能变化（{{request}}）。",
+      formValueAmpersand: "表单值包含“&”，导入后的编码语义可能变化（{{request}}）。",
       bodyDirectiveConflict:
         "请求体中以“{{token}}”开头的行会被 .http 解析器当作结构指令（{{request}}）。",
       secretVariables: "{{count}} 个 secret 变量将以明文写入环境文件。",
       externalRef: "无法解析外部 $ref：{{ref}}。",
       missingServer: "缺少 server/host，已使用 {{baseUrl}} 占位。",
-      securityPlaceholder:
-        "认证已用占位变量 {{name}} 表示，请在环境中配置（{{request}}）。",
+      securityPlaceholder: "认证已用占位变量 {{name}} 表示，请在环境中配置（{{request}}）。",
       deprecatedOperation: "已导入废弃接口：{{name}}。",
-      pathParameter:
-        "路径参数 {{name}} 没有示例值，已保留为 {{name}}。",
+      pathParameter: "路径参数 {{name}} 没有示例值，已保留为 {{name}}。",
       headerDropped: "已丢弃 header {{header}}（{{request}}）。",
       headerSanitized: "已清理 header {{header}} 的换行（{{request}}）。",
       emptyUrl: "请求 {{request}} 没有 URL，已跳过。",
-      unsupportedMedia:
-        "不支持的媒体类型 {{type}}，已省略请求体（{{request}}）。",
-      parameterStyle:
-        "参数序列化方式 {{style}} 支持有限，已使用默认方式（{{request}}）。",
+      unsupportedMedia: "不支持的媒体类型 {{type}}，已省略请求体（{{request}}）。",
+      parameterStyle: "参数序列化方式 {{style}} 支持有限，已使用默认方式（{{request}}）。",
     },
     errors: {
       emptyInput: "请先粘贴 cURL 命令或选择文件。",
@@ -491,12 +479,10 @@ const zhCN = {
     titleHttp: "新建文件",
     titleInterceptor: "新建拦截器",
     description: "创建于 {{dir}}",
-    interceptorDescription:
-      "{{dir}}；*.interceptor.js/ts 对该目录所有 .http 生效",
+    interceptorDescription: "{{dir}}；*.interceptor.js/ts 对该目录所有 .http 生效",
     headers: "请求头规则",
     titleHeaders: "新建请求头规则",
-    headersDescription:
-      "创建于 {{dir}}；.headers.* 为该目录及其子目录的所有 .http 添加请求头",
+    headersDescription: "创建于 {{dir}}；.headers.* 为该目录及其子目录的所有 .http 添加请求头",
     headersExists: "该目录已存在 {{name}}；同一目录只使用一个 .headers.* 文件",
     name: "名称",
   },
@@ -531,8 +517,7 @@ const zhCN = {
     addFolder: "添加文件夹",
     empty: "添加文件夹以浏览其中的请求与代码文件。",
     addFolderButton: "添加文件夹…",
-    noFiles:
-      "挂载的文件夹中没有受支持的文件。悬停文件夹并点击 ＋ 创建请求。",
+    noFiles: "挂载的文件夹中没有受支持的文件。悬停文件夹并点击 ＋ 创建请求。",
     selectionCount: "已选 {{count}} 项",
     deleteSelected: "删除选中的 {{count}} 项…",
     deleteTitle_one: "删除 {{count}} 项？",
@@ -545,10 +530,8 @@ const zhCN = {
     deleteMore: "另有 {{count}} 项",
     deleteTabsClosed_one: "{{count}} 个已打开文件将被关闭。",
     deleteTabsClosed_other: "{{count}} 个已打开文件将被关闭。",
-    deleteTabsDirty_one:
-      "{{count}} 个已打开文件将被关闭（未保存修改将丢弃）。",
-    deleteTabsDirty_other:
-      "{{count}} 个已打开文件将被关闭（未保存修改将丢弃）。",
+    deleteTabsDirty_one: "{{count}} 个已打开文件将被关闭（未保存修改将丢弃）。",
+    deleteTabsDirty_other: "{{count}} 个已打开文件将被关闭（未保存修改将丢弃）。",
     deleteFailedTitle: "删除失败",
     deleteFailedDetail: "{{path}}：{{error}}",
     movedToTrash_one: "已将 {{count}} 项移到回收站",
@@ -662,23 +645,20 @@ const zhCN = {
         title: "拦截器",
         hint: "目录内 *.interceptor.js/ts 在请求前后执行；关闭后完全不加载（连解析都不发生）。",
         enable: "启用目录拦截器",
-        enableDescription:
-          "受信任的本地脚本，可发起网络请求（fetch、在线模块导入）",
+        enableDescription: "受信任的本地脚本，可发起网络请求（fetch、在线模块导入）",
         scriptDebug: "脚本调试追踪",
         scriptDebugDescription:
           "记录每个 hook 的阶段、耗时与请求/响应快照，形成运行的执行时间线（脚本控制台）。",
       },
       cache: {
         title: "脚本缓存",
-        description:
-          "在线模块与 TS 转译结果的磁盘缓存；每天首次运行也会自动清一次",
+        description: "在线模块与 TS 转译结果的磁盘缓存；每天首次运行也会自动清一次",
         clear: "清除缓存",
         cleared: "已清除",
       },
       importAppend: {
         title: "导入追加位置",
-        hint:
-          "追加到当前 .http 文件时，导入的请求放在文件开头还是末尾（单请求导入，或多请求选择“追加”时）。",
+        hint: "追加到当前 .http 文件时，导入的请求放在文件开头还是末尾（单请求导入，或多请求选择“追加”时）。",
         tail: "文件末尾",
         head: "文件开头",
       },
@@ -785,11 +765,9 @@ const zhCN = {
         title: "响应输出",
         hint: "运行后保存的响应体（即 <> 引用的文件）。默认关闭：运行不写文件、不插入 <>。",
         enable: "保存响应体",
-        enableDescription:
-          "写入 YYYY-MM-DDTHHMMSS.<状态码>.<扩展名>，并在请求块内插入 <> 引用",
+        enableDescription: "写入 YYYY-MM-DDTHHMMSS.<状态码>.<扩展名>，并在请求块内插入 <> 引用",
         dirLabel: "默认输出目录",
-        dirDescription:
-          "留空 = 与 .http 同目录。可填绝对路径，或相对包含该文件的工作区根目录。",
+        dirDescription: "留空 = 与 .http 同目录。可填绝对路径，或相对包含该文件的工作区根目录。",
         placeholder: "D:/http-output 或 out",
         browse: "浏览…",
         clear: "清除",
@@ -933,8 +911,7 @@ const zhCN = {
       resetCommand: "恢复此命令的默认键位",
       resetAll: "全部恢复默认",
       recording: "录制中…",
-      invalidBinding:
-        "请使用 Ctrl、Alt 或 Meta（或功能键）；Tab 与 Esc 保持固定。",
+      invalidBinding: "请使用 Ctrl、Alt 或 Meta（或功能键）；Tab 与 Esc 保持固定。",
       conflictSummary: "请先解决快捷键冲突再保存",
       conflictDetail: "{{binding}} 同时绑定到 {{commands}}",
       fixed:

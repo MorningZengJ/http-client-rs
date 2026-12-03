@@ -7,15 +7,14 @@ function harFor(entries: unknown[]): string {
   });
 }
 
-const stub = (har: string, warnings: [string, string][] = []): CurlToHar =>
+const stub =
+  (har: string, warnings: [string, string][] = []): CurlToHar =>
   () => [har, warnings];
 
 describe("normalizeCurlInput", () => {
   it("normalizes CRLF and command continuations", () => {
     const input = "curl.exe 'https://x' ^\r\n -H 'A: b' ^\r\n";
-    expect(normalizeCurlInput(input)).toBe(
-      "curl 'https://x' \\\n -H 'A: b' \\\n",
-    );
+    expect(normalizeCurlInput(input)).toBe("curl 'https://x' \\\n -H 'A: b' \\\n");
   });
 
   it("normalizes PowerShell backtick continuations", () => {
@@ -48,10 +47,7 @@ describe("parseCurl", () => {
     expect(req.method).toBe("POST");
     expect(req.url).toBe("https://api.test/items?q=a%20b");
     expect(req.body).toBe('{\n  "k": 1\n}');
-    expect(req.headers).toContainEqual([
-      "Authorization",
-      "Basic Ym9iOnB3",
-    ]);
+    expect(req.headers).toContainEqual(["Authorization", "Basic Ym9iOnB3"]);
     expect(result.result.title).toBe("curl-import");
   });
 
@@ -149,10 +145,7 @@ describe("parseCurl", () => {
       context.skip();
       return;
     }
-    const result = await parseCurl(
-      "curl 'https://a.test/1'; curl 'https://b.test/2'",
-      converter,
-    );
+    const result = await parseCurl("curl 'https://a.test/1'; curl 'https://b.test/2'", converter);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.result.requests.map((req) => req.url)).toEqual([

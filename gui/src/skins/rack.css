@@ -10,9 +10,7 @@
   --lamp-dim: rgba(255, 159, 67, 0.16);
   --lamp-glow: rgba(255, 159, 67, 0.38);
 
-  --card-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 7%),
-    0 2px 6px rgb(0 0 0 / 45%);
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 7%), 0 2px 6px rgb(0 0 0 / 45%);
   --card-radius: 4px;
   --panel-pad: 22px;
   --st-radius: 6px;
@@ -27,9 +25,7 @@
   --lamp: #ff9f43;
   --lamp-dim: rgba(255, 159, 67, 0.16);
   --lamp-glow: rgba(255, 159, 67, 0.38);
-  --card-shadow:
-    inset 0 1px 0 rgb(255 255 255 / 7%),
-    0 2px 6px rgb(0 0 0 / 45%);
+  --card-shadow: inset 0 1px 0 rgb(255 255 255 / 7%), 0 2px 6px rgb(0 0 0 / 45%);
   --card-radius: 4px;
   --sel-dot: 1;
   --eyebrow-dot: 1;

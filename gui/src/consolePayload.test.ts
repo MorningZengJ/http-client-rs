@@ -54,10 +54,7 @@ describe("consoleRunsFromResults", () => {
       result({ name: "登录" }),
       result({ method: "POST", url: "http://target.test/login" }),
     ]);
-    expect(runs.map((run) => run.label)).toEqual([
-      "登录",
-      "POST http://target.test/login",
-    ]);
+    expect(runs.map((run) => run.label)).toEqual(["登录", "POST http://target.test/login"]);
   });
 
   it("carries the status, logs and per-run traces", () => {
@@ -65,9 +62,7 @@ describe("consoleRunsFromResults", () => {
     const traces: ScriptTrace[] = [
       { phase: "onRequest", file: null, status: "ok", elapsed_ms: 1, summary: null },
     ];
-    const runs = consoleRunsFromResults([
-      result({ status: 404, logs, traces }),
-    ]);
+    const runs = consoleRunsFromResults([result({ status: 404, logs, traces })]);
     expect(runs).toHaveLength(1);
     expect(runs[0].status).toBe(404);
     expect(runs[0].logs).toBe(logs);
@@ -97,9 +92,11 @@ describe("hasConsoleOutput", () => {
     expect(
       hasConsoleOutput(
         consoleRunsFromResults([
-          result({ traces: [
-            { phase: "load", file: null, status: "ok", elapsed_ms: 0, summary: null },
-          ] as ScriptTrace[] }),
+          result({
+            traces: [
+              { phase: "load", file: null, status: "ok", elapsed_ms: 0, summary: null },
+            ] as ScriptTrace[],
+          }),
         ]),
       ),
     ).toBe(true);

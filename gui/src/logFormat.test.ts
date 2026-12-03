@@ -69,9 +69,7 @@ describe("analyzeLogMessage", () => {
       const result = analyzeLogMessage('{"a":1}\n{"b":2}');
       expect(result.kind).toBe("ndjson");
       expect(result.language).toBe("json");
-      expect(result.formatted).toBe(
-        '{\n  "a": 1\n}\n\n{\n  "b": 2\n}',
-      );
+      expect(result.formatted).toBe('{\n  "a": 1\n}\n\n{\n  "b": 2\n}');
     });
 
     it("ignores blank lines and CRLF", () => {
@@ -115,20 +113,12 @@ describe("analyzeLogMessage", () => {
     });
 
     it("detects an XML declaration", () => {
-      expect(
-        analyzeLogMessage('<?xml version="1.0"?><root/>').kind,
-      ).toBe("xml");
+      expect(analyzeLogMessage('<?xml version="1.0"?><root/>').kind).toBe("xml");
     });
 
     it("detects HTML documents", () => {
-      expect(
-        analyzeLogMessage("<html><body>x</body></html>").kind,
-      ).toBe("html");
-      expect(
-        analyzeLogMessage(
-          "<!DOCTYPE html><html><body>x</body></html>",
-        ).kind,
-      ).toBe("html");
+      expect(analyzeLogMessage("<html><body>x</body></html>").kind).toBe("html");
+      expect(analyzeLogMessage("<!DOCTYPE html><html><body>x</body></html>").kind).toBe("html");
     });
 
     it("extracts a trailing element after a prefix", () => {
@@ -159,9 +149,7 @@ describe("analyzeLogMessage", () => {
     });
 
     it("decodes plus as space", () => {
-      expect(
-        analyzeLogMessage("name=Ada+Lovelace&role=admin").pairs,
-      ).toEqual([
+      expect(analyzeLogMessage("name=Ada+Lovelace&role=admin").pairs).toEqual([
         ["name", "Ada Lovelace"],
         ["role", "admin"],
       ]);
@@ -228,13 +216,9 @@ describe("analyzeLogMessage", () => {
     });
 
     it("keeps MIME parameters", () => {
-      const result = analyzeLogMessage(
-        "data:image/svg+xml;charset=utf-8;base64,AAAA",
-      );
+      const result = analyzeLogMessage("data:image/svg+xml;charset=utf-8;base64,AAAA");
       expect(result.kind).toBe("image");
-      expect(result.imageSrc).toBe(
-        "data:image/svg+xml;charset=utf-8;base64,AAAA",
-      );
+      expect(result.imageSrc).toBe("data:image/svg+xml;charset=utf-8;base64,AAAA");
     });
 
     it("strips whitespace from the payload", () => {
@@ -244,9 +228,7 @@ describe("analyzeLogMessage", () => {
     });
 
     it("ignores non-image data URIs", () => {
-      expect(
-        analyzeLogMessage("data:text/plain;base64,AAAA").kind,
-      ).toBe("text");
+      expect(analyzeLogMessage("data:text/plain;base64,AAAA").kind).toBe("text");
     });
 
     it("requires a payload", () => {

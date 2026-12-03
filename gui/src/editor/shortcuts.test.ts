@@ -49,9 +49,7 @@ describe("parseBinding / normalizeBinding", () => {
     expect(normalizeBinding("Control+Shift+F")).toBe(["ctrl", "shift", "f"].join("+"));
     expect(normalizeBinding("cmd+f")).toBe("meta+f");
     expect(normalizeBinding("meta+ctrl+alt+f")).toBe("ctrl+alt+meta+f");
-    expect(normalizeBinding("shift+alt+arrowdown")).toBe(
-      "alt+shift+arrowdown",
-    );
+    expect(normalizeBinding("shift+alt+arrowdown")).toBe("alt+shift+arrowdown");
   });
 
   it("maps space and named-key aliases", () => {
@@ -86,33 +84,20 @@ describe("bindingFromEvent", () => {
   });
 
   it("records the physical digit/slash when Alt changes the character", () => {
+    expect(bindingFromEvent(keyEvent({ key: "¡", code: "Digit1", altKey: true }))).toBe("alt+1");
     expect(
-      bindingFromEvent(
-        keyEvent({ key: "¡", code: "Digit1", altKey: true }),
-      ),
-    ).toBe("alt+1");
-    expect(
-      bindingFromEvent(
-        keyEvent({ key: "!", code: "Digit1", altKey: true, shiftKey: true }),
-      ),
+      bindingFromEvent(keyEvent({ key: "!", code: "Digit1", altKey: true, shiftKey: true })),
     ).toBe("alt+shift+1");
     // Letters keep character semantics (AZERTY KeyA yields "q").
-    expect(
-      bindingFromEvent(keyEvent({ key: "q", code: "KeyA", altKey: true })),
-    ).toBe("alt+q");
+    expect(bindingFromEvent(keyEvent({ key: "q", code: "KeyA", altKey: true }))).toBe("alt+q");
   });
 });
 
 describe("matchesBinding", () => {
   it("requires exact modifiers", () => {
+    expect(matchesBinding(keyEvent({ key: "Enter", ctrlKey: true }), "ctrl+enter")).toBe(true);
     expect(
-      matchesBinding(keyEvent({ key: "Enter", ctrlKey: true }), "ctrl+enter"),
-    ).toBe(true);
-    expect(
-      matchesBinding(
-        keyEvent({ key: "Enter", ctrlKey: true, shiftKey: true }),
-        "ctrl+enter",
-      ),
+      matchesBinding(keyEvent({ key: "Enter", ctrlKey: true, shiftKey: true }), "ctrl+enter"),
     ).toBe(false);
     expect(matchesBinding(keyEvent({ key: "Enter" }), "ctrl+enter")).toBe(false);
   });
@@ -120,35 +105,19 @@ describe("matchesBinding", () => {
   it("never matches empty bindings or IME composition", () => {
     expect(matchesBinding(keyEvent({ key: "Enter" }), "")).toBe(false);
     expect(
-      matchesBinding(
-        keyEvent({ key: "Enter", ctrlKey: true, isComposing: true }),
-        "ctrl+enter",
-      ),
+      matchesBinding(keyEvent({ key: "Enter", ctrlKey: true, isComposing: true }), "ctrl+enter"),
     ).toBe(false);
   });
 
   it("falls back to the physical digit/slash key for layout variants", () => {
     // macOS Option+1 reports event.key "¡".
-    expect(
-      matchesBinding(
-        keyEvent({ key: "¡", code: "Digit1", altKey: true }),
-        "alt+1",
-      ),
-    ).toBe(true);
+    expect(matchesBinding(keyEvent({ key: "¡", code: "Digit1", altKey: true }), "alt+1")).toBe(
+      true,
+    );
     // Alt+/ on layouts where the character is not "/".
-    expect(
-      matchesBinding(
-        keyEvent({ key: "÷", code: "Slash", altKey: true }),
-        "alt+/",
-      ),
-    ).toBe(true);
+    expect(matchesBinding(keyEvent({ key: "÷", code: "Slash", altKey: true }), "alt+/")).toBe(true);
     // Letters keep character semantics (AZERTY KeyA yields "q").
-    expect(
-      matchesBinding(
-        keyEvent({ key: "q", code: "KeyA", altKey: true }),
-        "alt+a",
-      ),
-    ).toBe(false);
+    expect(matchesBinding(keyEvent({ key: "q", code: "KeyA", altKey: true }), "alt+a")).toBe(false);
   });
 });
 

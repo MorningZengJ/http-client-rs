@@ -56,13 +56,7 @@ const ERROR_KIND_KEYS = {
  * The key remounts on each result so `readout-in` replays (reduced
  * motion is handled by the shared `.readout` guard in App.css).
  */
-export function ProbeInstrument({
-  probe,
-  mode,
-}: {
-  probe: ProbeState;
-  mode: ProxyMode;
-}) {
+export function ProbeInstrument({ probe, mode }: { probe: ProbeState; mode: ProxyMode }) {
   const { t } = useTranslation();
   const result = probe.result;
   const host = hostOf(probe.url);
@@ -73,8 +67,7 @@ export function ProbeInstrument({
         ? t("settings.proxy.mode.direct")
         : t("settings.proxy.mode.manual");
   const kindKey =
-    result?.error_kind != null &&
-    result.error_kind in ERROR_KIND_KEYS
+    result?.error_kind != null && result.error_kind in ERROR_KIND_KEYS
       ? ERROR_KIND_KEYS[result.error_kind as keyof typeof ERROR_KIND_KEYS]
       : ERROR_KIND_KEYS.unknown;
   return (
@@ -203,9 +196,7 @@ export function KeyBindingInput({
     <TextInput
       aria-label={label}
       {...(label ? { label } : {})}
-      description={
-        value ? undefined : t("settings.widgets.keyBindingDescription")
-      }
+      description={value ? undefined : t("settings.widgets.keyBindingDescription")}
       error={invalid}
       value={recording ? "" : formatBinding(value)}
       placeholder={t("settings.widgets.keyBindingPlaceholder")}

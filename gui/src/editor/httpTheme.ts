@@ -54,18 +54,14 @@ export function isValidHexColor(value: string): boolean {
   return HEX_COLOR_RE.test(value.trim());
 }
 
-const COLOR_KEYS = Object.keys(
-  DEFAULT_EDITOR_COLORS,
-) as (keyof EditorColorScheme)[];
+const COLOR_KEYS = Object.keys(DEFAULT_EDITOR_COLORS) as (keyof EditorColorScheme)[];
 
 /**
  * Merge user colors with defaults: invalid/empty/missing entries fall back
  * to the built-in palette. Always returns a fully-populated scheme so the
  * theme builder never sees a partial or corrupt settings table.
  */
-export function resolveEditorColors(
-  input?: Partial<EditorColorScheme> | null,
-): EditorColorScheme {
+export function resolveEditorColors(input?: Partial<EditorColorScheme> | null): EditorColorScheme {
   const resolved: EditorColorScheme = { ...DEFAULT_EDITOR_COLORS };
   if (!input) return resolved;
   for (const key of COLOR_KEYS) {
@@ -126,17 +122,13 @@ const CHROME_KEYS: readonly [keyof EditorColorScheme, string][] = [
 ];
 
 /** Build the Monaco theme definition from a resolved color scheme. */
-export function buildHttpTheme(
-  colors: EditorColorScheme,
-): Monaco.editor.IStandaloneThemeData {
-  const rules: Monaco.editor.ITokenThemeRule[] = TOKEN_RULES.map(
-    ({ field, token, fontStyle }) => ({
-      token,
-      // Monaco token rule foregrounds are bare hex, no `#`, no alpha.
-      foreground: colors[field].replace(/^#/, "").slice(0, 6),
-      ...(fontStyle ? { fontStyle } : {}),
-    }),
-  );
+export function buildHttpTheme(colors: EditorColorScheme): Monaco.editor.IStandaloneThemeData {
+  const rules: Monaco.editor.ITokenThemeRule[] = TOKEN_RULES.map(({ field, token, fontStyle }) => ({
+    token,
+    // Monaco token rule foregrounds are bare hex, no `#`, no alpha.
+    foreground: colors[field].replace(/^#/, "").slice(0, 6),
+    ...(fontStyle ? { fontStyle } : {}),
+  }));
   const themeColors: Record<string, string> = {};
   for (const [field, key] of CHROME_KEYS) {
     themeColors[key] = colors[field];

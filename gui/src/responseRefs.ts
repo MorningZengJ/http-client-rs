@@ -57,10 +57,7 @@ export interface InsertResult {
  * same filename is left untouched (same-second re-runs). Returns the
  * content unchanged (and no fold lines) when there is nothing to do.
  */
-export function insertResponseRefs(
-  content: string,
-  refs: ResponseRef[],
-): InsertResult {
+export function insertResponseRefs(content: string, refs: ResponseRef[]): InsertResult {
   if (refs.length === 0) return { content, foldLines: [] };
   const eol = content.includes("\r\n") ? "\r\n" : "\n";
   const lines = content.split(/\r?\n/);

@@ -61,11 +61,7 @@ describe("mergeImportEnvironment", () => {
     expect(doc.ok).toBe(false);
     if (!doc.ok) expect(doc.reason).toBe("invalidDocument");
 
-    const env = mergeImportEnvironment(
-      JSON.stringify({ dev: "not an object" }),
-      "dev",
-      { a: "1" },
-    );
+    const env = mergeImportEnvironment(JSON.stringify({ dev: "not an object" }), "dev", { a: "1" });
     expect(env.ok).toBe(false);
     if (!env.ok) expect(env.reason).toBe("invalidEnvironment");
   });

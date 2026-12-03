@@ -23,8 +23,16 @@ pub(crate) static PLACEHOLDER: LazyLock<Regex> =
 pub const DYNAMIC_COMPLETIONS: &[(&str, &str, &str)] = &[
     ("$uuid", "$uuid", "UUID-v4"),
     ("$random.uuid", "$random.uuid", "UUID-v4"),
-    ("$timestamp", "$timestamp", "current UNIX timestamp (seconds)"),
-    ("$isoTimestamp", "$isoTimestamp", "current time, ISO-8601 UTC"),
+    (
+        "$timestamp",
+        "$timestamp",
+        "current UNIX timestamp (seconds)",
+    ),
+    (
+        "$isoTimestamp",
+        "$isoTimestamp",
+        "current time, ISO-8601 UTC",
+    ),
     ("$randomInt", "$randomInt", "random integer 0..1000"),
     (
         "$random.integer",
@@ -204,8 +212,9 @@ pub fn resolve_dynamic(name: &str) -> std::result::Result<String, SubstError> {
     match name {
         "$uuid" | "$random.uuid" => Ok(uuid::Uuid::new_v4().to_string()),
         "$timestamp" => Ok(chrono::Utc::now().timestamp().to_string()),
-        "$isoTimestamp" => Ok(chrono::Utc::now()
-            .to_rfc3339_opts(chrono::SecondsFormat::Millis, true)),
+        "$isoTimestamp" => {
+            Ok(chrono::Utc::now().to_rfc3339_opts(chrono::SecondsFormat::Millis, true))
+        }
         "$randomInt" => Ok(rand::random_range(0..1000).to_string()),
         // Faker table first (parameterless paths like $random.name.lastName,
         // plus $random.email), then the parameterized $random.* functions.
@@ -368,7 +377,10 @@ mod tests {
     #[test]
     fn replaces_multiple_placeholders() {
         let v = vars(&[("a", "1"), ("b", "2")]);
-        assert_eq!(substitute("x={{a}}&y={{b}}&z={{a}}", &v).unwrap(), "x=1&y=2&z=1");
+        assert_eq!(
+            substitute("x={{a}}&y={{b}}&z={{a}}", &v).unwrap(),
+            "x=1&y=2&z=1"
+        );
     }
 
     #[test]
@@ -470,10 +482,7 @@ mod tests {
     #[test]
     fn random_int_range() {
         for _ in 0..50 {
-            let value: i64 = resolve_dynamic("$randomInt")
-                .unwrap()
-                .parse()
-                .unwrap();
+            let value: i64 = resolve_dynamic("$randomInt").unwrap().parse().unwrap();
             assert!((0..1000).contains(&value));
         }
     }
@@ -481,7 +490,10 @@ mod tests {
     #[test]
     fn random_integer_with_and_without_args() {
         for _ in 0..50 {
-            let default: i64 = resolve_dynamic("$random.integer()").unwrap().parse().unwrap();
+            let default: i64 = resolve_dynamic("$random.integer()")
+                .unwrap()
+                .parse()
+                .unwrap();
             assert!((0..1000).contains(&default));
             let custom: i64 = resolve_dynamic("$random.integer(10, 1000)")
                 .unwrap()

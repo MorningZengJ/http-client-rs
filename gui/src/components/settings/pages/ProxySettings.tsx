@@ -12,13 +12,7 @@ import {
 import { ProbeInstrument } from "../widgets";
 import type { SectionProps } from "./sectionProps";
 
-export function ProxySettings({
-  draft,
-  patchProxy,
-  probe,
-  setProbe,
-  runProbe,
-}: SectionProps) {
+export function ProxySettings({ draft, patchProxy, probe, setProbe, runProbe }: SectionProps) {
   const { t } = useTranslation();
   const manual = draft.proxy.manual;
   const patchManual = (next: Partial<typeof manual>) =>
@@ -26,10 +20,7 @@ export function ProxySettings({
 
   return (
     <>
-      <SettingsSection
-        title={t("settings.proxy.mode.title")}
-        hint={t("settings.proxy.mode.hint")}
-      >
+      <SettingsSection title={t("settings.proxy.mode.title")} hint={t("settings.proxy.mode.hint")}>
         <div className="settings-control-block">
           <SegmentedControl
             fullWidth
@@ -102,10 +93,7 @@ export function ProxySettings({
         </SettingsSection>
       )}
 
-      <SettingsSection
-        title={t("settings.proxy.test.title")}
-        hint={t("settings.proxy.test.hint")}
-      >
+      <SettingsSection title={t("settings.proxy.test.title")} hint={t("settings.proxy.test.hint")}>
         <ProbeInstrument probe={probe} mode={draft.proxy.mode} />
         <div className="probe-row">
           <TextInput
@@ -137,9 +125,7 @@ export function ProxySettings({
             onClick={() => void runProbe()}
           >
             <IconPlugConnected size={14} />
-            {probe.loading
-              ? t("settings.proxy.test.testing")
-              : t("settings.proxy.test.test")}
+            {probe.loading ? t("settings.proxy.test.testing") : t("settings.proxy.test.test")}
           </button>
         </div>
         {probe.error && <div className="probe-error">{probe.error}</div>}

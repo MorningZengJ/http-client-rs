@@ -72,7 +72,8 @@ fn scan_dir(
     budget: &mut usize,
     external_budget: &mut usize,
     ignored_dirs: &[String],
-) -> Option<Vec<ScanNode>> {    if depth > MAX_DEPTH || (*budget == 0 && *external_budget == 0) {
+) -> Option<Vec<ScanNode>> {
+    if depth > MAX_DEPTH || (*budget == 0 && *external_budget == 0) {
         return None;
     }
     let entries = std::fs::read_dir(dir).ok()?;
@@ -388,7 +389,12 @@ mod tests {
     #[test]
     fn header_rule_files_are_primary() {
         let root = temp_workspace("headers-primary");
-        for name in [".headers.yml", ".headers.yaml", ".headers.json", ".headers.toml"] {
+        for name in [
+            ".headers.yml",
+            ".headers.yaml",
+            ".headers.json",
+            ".headers.toml",
+        ] {
             fs::write(root.join(name), "").unwrap();
         }
         // An ordinary TOML/YAML file stays external: only the reserved
@@ -403,11 +409,22 @@ mod tests {
         let mut external_budget = 0;
         let children = scan_dir(&root, 1, &mut budget, &mut external_budget, &[]).unwrap();
         let names: Vec<&str> = children.iter().map(|n| n.name.as_str()).collect();
-        for name in [".headers.yml", ".headers.yaml", ".headers.json", ".headers.toml"] {
+        for name in [
+            ".headers.yml",
+            ".headers.yaml",
+            ".headers.json",
+            ".headers.toml",
+        ] {
             assert!(names.contains(&name), "{name} must be primary: {names:?}");
         }
-        assert!(!names.contains(&"Cargo.toml"), "plain toml is not a workspace file");
-        assert!(!names.contains(&"config.yaml"), "plain yaml needs external budget");
+        assert!(
+            !names.contains(&"Cargo.toml"),
+            "plain toml is not a workspace file"
+        );
+        assert!(
+            !names.contains(&"config.yaml"),
+            "plain yaml needs external budget"
+        );
         let _ = fs::remove_dir_all(&root);
     }
 

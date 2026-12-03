@@ -18,7 +18,9 @@ use std::sync::Arc;
 
 use rquickjs::loader::{ImportAttributes, Loader, Resolver};
 use rquickjs::{Ctx, Error as JsError, Module};
-use swc_next_type_strip::{Diagnostic, Lang, Options as StripOptions, Severity, SourceType, strip_types};
+use swc_next_type_strip::{
+    Diagnostic, Lang, Options as StripOptions, Severity, SourceType, strip_types,
+};
 
 use crate::intercept::fetcher::{FetchRequest, HttpFetcher, SharedFetcher};
 
@@ -238,7 +240,11 @@ fn normalize_path(path: &Path) -> PathBuf {
 pub(crate) fn resolve_specifier(base: &str, name: &str) -> rquickjs::Result<String> {
     if let Some(rest) = name.strip_prefix("npm:") {
         if rest.is_empty() {
-            return Err(JsError::new_resolving_message(base, name, "empty npm: specifier"));
+            return Err(JsError::new_resolving_message(
+                base,
+                name,
+                "empty npm: specifier",
+            ));
         }
         // esm.sh serves plain ESM; `target=es2020` keeps output
         // within QuickJS-NG's parseable syntax.
@@ -256,7 +262,9 @@ pub(crate) fn resolve_specifier(base: &str, name: &str) -> rquickjs::Result<Stri
         }
         let base_path = Path::new(base);
         let dir = base_path.parent().unwrap_or_else(|| Path::new("."));
-        return Ok(normalize_path(&dir.join(name)).to_string_lossy().into_owned());
+        return Ok(normalize_path(&dir.join(name))
+            .to_string_lossy()
+            .into_owned());
     }
     // Origin-relative against https modules (`/v135/mod.mjs`).
     if name.starts_with('/')
@@ -273,9 +281,7 @@ pub(crate) fn resolve_specifier(base: &str, name: &str) -> rquickjs::Result<Stri
     Err(JsError::new_resolving_message(
         base,
         name,
-        format!(
-            "bare import {name:?} is not supported; use npm:{name}, https://… or ./relative"
-        ),
+        format!("bare import {name:?} is not supported; use npm:{name}, https://… or ./relative"),
     ))
 }
 
@@ -337,8 +343,8 @@ impl InterceptorLoader {
     }
 
     fn load_local(&self, path: &Path) -> std::result::Result<String, String> {
-        let bytes = std::fs::read(path)
-            .map_err(|err| format!("cannot read {}: {err}", path.display()))?;
+        let bytes =
+            std::fs::read(path).map_err(|err| format!("cannot read {}: {err}", path.display()))?;
         let source = String::from_utf8(bytes)
             .map_err(|err| format!("{} is not valid UTF-8: {err}", path.display()))?;
         // Tolerate a BOM (editors write one on Windows).
@@ -383,62 +389,7 @@ impl Loader for InterceptorLoader {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::intercept::fetcher::{FetchRequest, FetchResponse, HttpFetcher};
-    use std::collections::HashMap;
-    use std::sync::Mutex;
-
-    /// Canned fetcher that records every request (count per URL) —
-    /// exercises the cache without touching the network.
-    #[derive(Default)]
-    pub struct MockFetcher {
-        pub responses: Mutex<HashMap<String, String>>,
-        pub calls: Mutex<Vec<String>>,
-    }
-
-    impl MockFetcher {
-        pub fn with(modules: &[(&str, &str)]) -> Self {
-            let mut responses = HashMap::new();
-            for (url, body) in modules {
-                responses.insert((*url).to_string(), (*body).to_string());
-            }
-            Self {
-                responses: Mutex::new(responses),
-                calls: Mutex::new(Vec::new()),
-            }
-        }
-    }
-
-    impl HttpFetcher for MockFetcher {
-        fn fetch(
-            &self,
-            request: FetchRequest,
-        ) -> std::result::Result<FetchResponse, String> {
-            self.calls.lock().unwrap().push(request.url.clone());
-            match self.responses.lock().unwrap().get(&request.url) {
-                Some(body) => Ok(FetchResponse {
-                    status: 200,
-                    status_text: "OK".into(),
-                    url: request.url,
-                    headers: vec![],
-                    body: body.clone(),
-                }),
-                None => Err(format!("mock has no {}", request.url)),
-            }
-        }
-    }
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "httpc-loader-test-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        std::fs::create_dir_all(&dir).unwrap();
-        dir
-    }
+    use crate::test_support::{MockFetcher, TempDir};
 
     #[test]
     fn npm_specifiers_map_to_esm_sh() {
@@ -501,7 +452,9 @@ mod tests {
 
         // Platform-absolute paths pass through untouched (bootstrap
         // imports depend on this).
-        let absolute = std::path::absolute(".").unwrap().join("entry.interceptor.js");
+        let absolute = std::path::absolute(".")
+            .unwrap()
+            .join("entry.interceptor.js");
         assert_eq!(
             PathBuf::from(
                 resolve_specifier("", &absolute.to_string_lossy()).expect("absolute passes")
@@ -512,7 +465,8 @@ mod tests {
 
     #[test]
     fn strip_preserves_lines_and_reports_unerasable_syntax() {
-        let source = "interface X { a: string }\nexport const v: number = 1;\nthrow new Error('boom');\n";
+        let source =
+            "interface X { a: string }\nexport const v: number = 1;\nthrow new Error('boom');\n";
         let stripped = strip_ts(source).expect("erasable syntax strips");
         let input_lines = source.lines().count();
         let output_lines = stripped.lines().count();
@@ -541,8 +495,8 @@ mod tests {
 
     #[test]
     fn cache_roundtrip_and_daily_clear() {
-        let root = temp_dir("cache");
-        let cache = DiskCache::new(root.clone());
+        let root = TempDir::new("cache");
+        let cache = DiskCache::new(root.path().to_path_buf());
 
         cache.ensure_fresh();
         cache.put_module("https://x.test/m.js", "export const a = 1;");
@@ -583,7 +537,7 @@ mod tests {
 
     #[test]
     fn stripped_output_is_served_from_cache_when_present() {
-        let root = temp_dir("stripcache");
+        let root = TempDir::new("stripcache");
         let path = root.join("x.interceptor.ts");
         let source = "const x: number = 1;\n";
         std::fs::write(&path, source).unwrap();
@@ -618,10 +572,10 @@ mod tests {
         );
 
         // A pre-salt entry (content-only key) is ignored after upgrade.
-        let root = temp_dir("stripsalt");
+        let root = TempDir::new("stripsalt");
         std::fs::create_dir_all(root.join("ts")).unwrap();
         std::fs::write(root.join("ts").join(cache_key(source)), "// old").unwrap();
-        let cache = DiskCache::new(root.clone());
+        let cache = DiskCache::new(root.path().to_path_buf());
         assert_eq!(cache.get_stripped(source), None);
         cache.put_stripped(source, "const x = 1;");
         assert_eq!(cache.get_stripped(source).as_deref(), Some("const x = 1;"));
@@ -631,13 +585,14 @@ mod tests {
 
     #[test]
     fn module_cache_avoids_second_download() {
-        let root = temp_dir("modcache");
-        let mock = Arc::new(MockFetcher::with(&[(
+        let root = TempDir::new("modcache");
+        let mock = Arc::new(MockFetcher::with_modules(&[(
             "https://x.test/m.js",
             "export const a = 1;",
         )]));
         let fetcher: SharedFetcher = mock.clone();
-        let loader = InterceptorLoader::new(fetcher, Some(DiskCache::new(root.clone())));
+        let loader =
+            InterceptorLoader::new(fetcher, Some(DiskCache::new(root.path().to_path_buf())));
 
         let first = loader.load_remote("https://x.test/m.js").unwrap();
         assert_eq!(first, "export const a = 1;");

@@ -1,9 +1,5 @@
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
-import {
-  IconAlertTriangle,
-  IconFileText,
-  IconFolder,
-} from "@tabler/icons-react";
+import { IconAlertTriangle, IconFileText, IconFolder } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 
 export interface DeleteCandidate {
@@ -69,9 +65,7 @@ export function DeleteConfirmDialog({
               )}
               <span className="delete-name">{item.name}</span>
               {item.isDir && (
-                <span className="delete-note">
-                  {t("workspace.deleteAllContents")}
-                </span>
+                <span className="delete-note">{t("workspace.deleteAllContents")}</span>
               )}
             </div>
           ))}
@@ -88,12 +82,9 @@ export function DeleteConfirmDialog({
           <div className="delete-warning">
             <IconAlertTriangle size={14} aria-hidden />
             <span>
-              {t(
-                dirtyCount > 0
-                  ? "workspace.deleteTabsDirty"
-                  : "workspace.deleteTabsClosed",
-                { count: affectedTabs.length },
-              )}
+              {t(dirtyCount > 0 ? "workspace.deleteTabsDirty" : "workspace.deleteTabsClosed", {
+                count: affectedTabs.length,
+              })}
             </span>
           </div>
         )}
@@ -105,12 +96,7 @@ export function DeleteConfirmDialog({
         )}
 
         <Group justify="flex-end" gap="xs">
-          <Button
-            variant="default"
-            onClick={onCancel}
-            disabled={busy}
-            data-autofocus
-          >
+          <Button variant="default" onClick={onCancel} disabled={busy} data-autofocus>
             {t("common.cancel")}
           </Button>
           <Button color="red" onClick={onConfirm} loading={busy}>

@@ -30,6 +30,7 @@
  *   --key <path>         default %USERPROFILE%\.tauri\httpc-updater.key
  *   --skip-bump          versions already bumped
  *   --skip-build         reuse the existing NSIS installer
+ *   --skip-checks        bypass fmt/clippy/tests/version consistency (resume only)
  *   --allow-dirty        allow a dirty working tree
  *   --no-prompt          require TAURI_SIGNING_PRIVATE_KEY_PASSWORD from env
  *   --publish            commit/tag/push and create the GitHub Release
@@ -89,6 +90,7 @@ function parseArgs(argv) {
     "key",
     "skip-bump",
     "skip-build",
+    "skip-checks",
     "allow-dirty",
     "no-prompt",
     "dry-run",
@@ -98,6 +100,7 @@ function parseArgs(argv) {
   const flags = new Set([
     "skip-bump",
     "skip-build",
+    "skip-checks",
     "allow-dirty",
     "no-prompt",
     "dry-run",
@@ -157,6 +160,43 @@ function spawnNpm(args, options = {}) {
     process.env.ComSpec || "cmd.exe",
     ["/d", "/s", "/c", npmCmd, ...args],
     options,
+  );
+}
+
+/**
+ * Local quality gate before the (slow) release build. CI is not configured,
+ * so this is the only place these checks are enforced. `--skip-checks` is an
+ * escape hatch for resuming a release whose checks already passed.
+ */
+function runPreflightChecks(version) {
+  console.log("\n==> Running preflight checks (pass --skip-checks to bypass)");
+  const inherit = { stdio: "inherit" };
+  spawn("cargo", ["fmt", "--all", "--check"], inherit);
+  spawn(
+    "cargo",
+    [
+      "clippy",
+      "--workspace",
+      "--all-targets",
+      "--all-features",
+      "--",
+      "-D",
+      "warnings",
+    ],
+    inherit,
+  );
+  spawn("cargo", ["test", "--workspace", "--all-targets"], inherit);
+  spawnNpm(["test"], { cwd: guiDir, ...inherit });
+  spawnNpm(["run", "lint"], { cwd: guiDir, ...inherit });
+  spawnNpm(["run", "format:check"], { cwd: guiDir, ...inherit });
+  spawn(
+    process.execPath,
+    [
+      path.join(root, "scripts", "check-version-consistency.mjs"),
+      "--version",
+      version,
+    ],
+    inherit,
   );
 }
 
@@ -866,6 +906,12 @@ async function main() {
   console.log(`  version:     ${pkg.version} -> ${version}`);
   console.log(`  signing key: ${keyLabel}`);
   console.log(`  artifacts:   release-artifacts/${tag}/`);
+
+  if (args.skipChecks) {
+    console.log("\nnote: --skip-checks set; skipping fmt/clippy/tests/version consistency.");
+  } else {
+    runPreflightChecks(version);
+  }
 
   if (args.dryRun) {
     if (pkg.version !== version || cargoVersion !== version) {

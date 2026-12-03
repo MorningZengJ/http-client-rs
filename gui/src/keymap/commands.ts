@@ -12,12 +12,7 @@ import { detectOs, type OsKind } from "./os";
 
 export type CommandScope = "global" | "editor";
 
-export type CommandGroup =
-  | "application"
-  | "workspace"
-  | "tools"
-  | "editor"
-  | "editing";
+export type CommandGroup = "application" | "workspace" | "tools" | "editor" | "editing";
 
 export interface CommandDef {
   id: string;
@@ -327,10 +322,7 @@ export const COMMAND_GROUPS = [
 ] as const satisfies readonly { id: CommandGroup; labelKey: string }[];
 
 /** Factory bindings for one command on a given OS. */
-export function defaultBindingsFor(
-  command: CommandDef,
-  os: OsKind = detectOs(),
-): string[] {
+export function defaultBindingsFor(command: CommandDef, os: OsKind = detectOs()): string[] {
   if (os === "mac" && command.osDefaults?.mac) return command.osDefaults.mac;
   if (os === "linux" && command.osDefaults?.linux) {
     return command.osDefaults.linux;
@@ -346,10 +338,7 @@ export function defaultKeymap(os: OsKind = detectOs()): Record<CommandId, string
 }
 
 /** Chords Monaco binds for a managed action, used to shadow them. */
-export function monacoDefaultsFor(
-  command: CommandDef,
-  os: OsKind = detectOs(),
-): string[] {
+export function monacoDefaultsFor(command: CommandDef, os: OsKind = detectOs()): string[] {
   if (os === "mac" && command.monacoDefaultsByOs?.mac) {
     return command.monacoDefaultsByOs.mac;
   }
@@ -364,14 +353,9 @@ export function monacoDefaultsFor(
  * deserialization compatibility; the keymap takes precedence).
  */
 export type LegacyBindingField =
-  | "run_request_key"
-  | "run_all_key"
-  | "trigger_suggest_key"
-  | "format_key";
+  "run_request_key" | "run_all_key" | "trigger_suggest_key" | "format_key";
 
-export const LEGACY_BINDING_FIELDS: Partial<
-  Record<CommandId, LegacyBindingField>
-> = {
+export const LEGACY_BINDING_FIELDS: Partial<Record<CommandId, LegacyBindingField>> = {
   run_request: "run_request_key",
   run_all: "run_all_key",
   trigger_suggest: "trigger_suggest_key",

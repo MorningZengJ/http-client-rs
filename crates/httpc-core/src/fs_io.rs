@@ -176,31 +176,8 @@ pub fn read_to_string_capped(path: &Path, max: u64) -> Result<String, ReadError>
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use std::fs;
-    use std::time::{SystemTime, UNIX_EPOCH};
-
-    struct TempDir(PathBuf);
-
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "httpc-fs-io-test-{}-{}",
-                std::process::id(),
-                SystemTime::now()
-                    .duration_since(UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-    }
-
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     fn temp_files(dir: &Path) -> Vec<String> {
         fs::read_dir(dir)
@@ -213,7 +190,7 @@ mod tests {
 
     #[test]
     fn write_atomic_replaces_existing_and_leaves_no_temp_file() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("a.txt");
         fs::write(&path, b"old").unwrap();
 
@@ -225,7 +202,7 @@ mod tests {
 
     #[test]
     fn write_atomic_creates_a_missing_file() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("new.txt");
 
         write_atomic(&path, "中文".as_bytes()).unwrap();
@@ -235,7 +212,7 @@ mod tests {
 
     #[test]
     fn write_atomic_reports_a_missing_parent_without_leaving_a_temp_file() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("missing").join("a.txt");
 
         assert!(write_atomic(&path, b"x").is_err());
@@ -244,7 +221,7 @@ mod tests {
 
     #[test]
     fn capped_read_rejects_oversized_files() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("large.txt");
         fs::write(&path, b"0123456789").unwrap();
 
@@ -259,7 +236,7 @@ mod tests {
 
     #[test]
     fn capped_read_reports_invalid_utf8() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("bad.txt");
         fs::write(&path, [0xff, 0xfe]).unwrap();
 
@@ -271,7 +248,7 @@ mod tests {
 
     #[test]
     fn capped_read_roundtrips_text() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("ok.txt");
         fs::write(&path, "hello 中文").unwrap();
 
@@ -280,7 +257,7 @@ mod tests {
 
     #[test]
     fn missing_file_is_identifiable_and_maps_to_io_error() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("missing.txt");
 
         let error = read_to_string_capped(&path, 100).unwrap_err();
@@ -290,7 +267,7 @@ mod tests {
 
     #[test]
     fn file_stamp_tracks_content_and_existence() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("fs-io");
         let path = dir.0.join("state.txt");
 
         assert_eq!(

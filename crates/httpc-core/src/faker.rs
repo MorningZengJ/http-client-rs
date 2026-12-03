@@ -5,6 +5,7 @@
 //! resolves it at run time and [`crate::analyze`] offers it as editor
 //! completions, so the two can never drift apart.
 
+use fake::Fake;
 use fake::faker::address;
 use fake::faker::boolean;
 use fake::faker::color;
@@ -15,7 +16,6 @@ use fake::faker::lorem;
 use fake::faker::name;
 use fake::faker::number;
 use fake::faker::phone_number;
-use fake::Fake;
 
 /// One faker entry: `(path after "$random.", completion detail, generator)`.
 pub type FakerMethod = (&'static str, &'static str, fn() -> String);
@@ -28,66 +28,64 @@ pub type FakerMethod = (&'static str, &'static str, fn() -> String);
 /// (`ipV4Address`, `userAgentAny`, `ChuckNorris.fact`).
 pub static FAKER_METHODS: &[FakerMethod] = &[
     // ---- name ----
-    ("name.firstName", "random first name", || name::en::FirstName().fake()),
-    ("name.lastName", "random last name", || name::en::LastName().fake()),
-    ("name.fullName", "random full name", || name::en::Name().fake()),
-    ("name.nameWithMiddle", "random full name with middle", || {
-        format!(
-            "{} {} {}",
-            name::en::FirstName().fake::<String>(),
-            name::en::FirstName().fake::<String>(),
-            name::en::LastName().fake::<String>()
-        )
+    ("name.firstName", "random first name", || {
+        name::en::FirstName().fake()
     }),
-    ("name.prefix", "name prefix (Mr., Dr.)", || name::en::Title().fake()),
-    ("name.suffix", "name suffix (Jr., PhD)", || name::en::Suffix().fake()),
+    ("name.lastName", "random last name", || {
+        name::en::LastName().fake()
+    }),
+    ("name.fullName", "random full name", || {
+        name::en::Name().fake()
+    }),
     (
-        "name.username",
-        "user name",
-        || internet::en::Username().fake(),
+        "name.nameWithMiddle",
+        "random full name with middle",
+        || {
+            format!(
+                "{} {} {}",
+                name::en::FirstName().fake::<String>(),
+                name::en::FirstName().fake::<String>(),
+                name::en::LastName().fake::<String>()
+            )
+        },
     ),
+    ("name.prefix", "name prefix (Mr., Dr.)", || {
+        name::en::Title().fake()
+    }),
+    ("name.suffix", "name suffix (Jr., PhD)", || {
+        name::en::Suffix().fake()
+    }),
+    ("name.username", "user name", || {
+        internet::en::Username().fake()
+    }),
     // ---- internet ----
-    (
-        "internet.emailAddress",
-        "email address",
-        || internet::en::FreeEmail().fake(),
-    ),
+    ("internet.emailAddress", "email address", || {
+        internet::en::FreeEmail().fake()
+    }),
     (
         "internet.safeEmailAddress",
         "example.org email address",
         || internet::en::SafeEmail().fake(),
     ),
-    (
-        "internet.freeEmail",
-        "free-provider email address",
-        || internet::en::FreeEmail().fake(),
-    ),
-    (
-        "internet.userName",
-        "user name",
-        || internet::en::Username().fake(),
-    ),
-    (
-        "internet.domainSuffix",
-        "domain suffix (com, org)",
-        || internet::en::DomainSuffix().fake(),
-    ),
-    (
-        "internet.domainWord",
-        "single domain-name word",
-        || lorem::en::Word().fake(),
-    ),
-    (
-        "internet.domainName",
-        "domain name (word.tld)",
-        || {
-            format!(
-                "{}.{}",
-                lorem::en::Word().fake::<String>(),
-                internet::en::DomainSuffix().fake::<String>()
-            )
-        }
-    ),
+    ("internet.freeEmail", "free-provider email address", || {
+        internet::en::FreeEmail().fake()
+    }),
+    ("internet.userName", "user name", || {
+        internet::en::Username().fake()
+    }),
+    ("internet.domainSuffix", "domain suffix (com, org)", || {
+        internet::en::DomainSuffix().fake()
+    }),
+    ("internet.domainWord", "single domain-name word", || {
+        lorem::en::Word().fake()
+    }),
+    ("internet.domainName", "domain name (word.tld)", || {
+        format!(
+            "{}.{}",
+            lorem::en::Word().fake::<String>(),
+            internet::en::DomainSuffix().fake::<String>()
+        )
+    }),
     ("internet.ipAddress", "IP address", || {
         internet::en::IP().fake()
     }),
@@ -100,57 +98,41 @@ pub static FAKER_METHODS: &[FakerMethod] = &[
     ("internet.macAddress", "MAC address", || {
         internet::en::MACAddress().fake()
     }),
-    (
-        "internet.userAgent",
-        "browser user agent",
-        || internet::en::UserAgent().fake(),
-    ),
-    (
-        "internet.userAgentAny",
-        "browser user agent",
-        || internet::en::UserAgent().fake(),
-    ),
+    ("internet.userAgent", "browser user agent", || {
+        internet::en::UserAgent().fake()
+    }),
+    ("internet.userAgentAny", "browser user agent", || {
+        internet::en::UserAgent().fake()
+    }),
     ("internet.image", "image URL", || {
         fake::faker::picsum::en::Image().fake()
     }),
     // ---- address ----
-    ("address.city", "city name", || address::en::CityName().fake()),
-    (
-        "address.cityPrefix",
-        "city prefix (North, Lake)",
-        || address::en::CityPrefix().fake(),
-    ),
-    (
-        "address.citySuffix",
-        "city suffix (ville, burgh)",
-        || address::en::CitySuffix().fake(),
-    ),
-    (
-        "address.streetName",
-        "street name",
-        || address::en::StreetName().fake(),
-    ),
-    (
-        "address.streetSuffix",
-        "street suffix (St, Ave)",
-        || address::en::StreetSuffix().fake(),
-    ),
-    (
-        "address.streetAddress",
-        "street address",
-        || {
-            format!(
-                "{} {}",
-                address::en::BuildingNumber().fake::<String>(),
-                address::en::StreetName().fake::<String>()
-            )
-        }
-    ),
-    (
-        "address.buildingNumber",
-        "building number",
-        || address::en::BuildingNumber().fake(),
-    ),
+    ("address.city", "city name", || {
+        address::en::CityName().fake()
+    }),
+    ("address.cityPrefix", "city prefix (North, Lake)", || {
+        address::en::CityPrefix().fake()
+    }),
+    ("address.citySuffix", "city suffix (ville, burgh)", || {
+        address::en::CitySuffix().fake()
+    }),
+    ("address.streetName", "street name", || {
+        address::en::StreetName().fake()
+    }),
+    ("address.streetSuffix", "street suffix (St, Ave)", || {
+        address::en::StreetSuffix().fake()
+    }),
+    ("address.streetAddress", "street address", || {
+        format!(
+            "{} {}",
+            address::en::BuildingNumber().fake::<String>(),
+            address::en::StreetName().fake::<String>()
+        )
+    }),
+    ("address.buildingNumber", "building number", || {
+        address::en::BuildingNumber().fake()
+    }),
     (
         "address.secondaryAddress",
         "secondary address (Apt, Suite)",
@@ -192,30 +174,22 @@ pub static FAKER_METHODS: &[FakerMethod] = &[
     ("company.name", "company name", || {
         company::en::CompanyName().fake()
     }),
-    (
-        "company.suffix",
-        "company suffix (LLC, Group)",
-        || company::en::CompanySuffix().fake(),
-    ),
-    (
-        "company.catchPhrase",
-        "company catch phrase",
-        || company::en::CatchPhrase().fake(),
-    ),
+    ("company.suffix", "company suffix (LLC, Group)", || {
+        company::en::CompanySuffix().fake()
+    }),
+    ("company.catchPhrase", "company catch phrase", || {
+        company::en::CatchPhrase().fake()
+    }),
     ("company.bs", "company buzzword phrase", || {
         company::en::Bs().fake()
     }),
     // ---- phone ----
-    (
-        "phoneNumber.phoneNumber",
-        "phone number",
-        || phone_number::en::PhoneNumber().fake(),
-    ),
-    (
-        "phoneNumber.cellPhone",
-        "cell phone number",
-        || phone_number::en::CellNumber().fake(),
-    ),
+    ("phoneNumber.phoneNumber", "phone number", || {
+        phone_number::en::PhoneNumber().fake()
+    }),
+    ("phoneNumber.cellPhone", "cell phone number", || {
+        phone_number::en::CellNumber().fake()
+    }),
     // ---- bool / color / number ----
     ("bool.bool", "random true/false", || {
         boolean::en::Boolean(50).fake::<bool>().to_string()
@@ -234,7 +208,9 @@ pub static FAKER_METHODS: &[FakerMethod] = &[
         job::en::Seniority().fake()
     }),
     ("job.field", "job field", || job::en::Field().fake()),
-    ("job.position", "job position", || job::en::Position().fake()),
+    ("job.position", "job position", || {
+        job::en::Position().fake()
+    }),
     // ---- core (documented outside the faker class list) ----
     ("email", "random email address", || {
         internet::en::FreeEmail().fake()
@@ -245,28 +221,9 @@ pub static FAKER_METHODS: &[FakerMethod] = &[
 /// this small hand list fills the gap for `$random.color.name`.
 fn color_name() -> String {
     const COLORS: &[&str] = &[
-        "red",
-        "orange",
-        "yellow",
-        "green",
-        "teal",
-        "blue",
-        "purple",
-        "pink",
-        "brown",
-        "black",
-        "white",
-        "gray",
-        "crimson",
-        "azure",
-        "ivory",
-        "khaki",
-        "lavender",
-        "maroon",
-        "navy",
-        "olive",
-        "silver",
-        "violet",
+        "red", "orange", "yellow", "green", "teal", "blue", "purple", "pink", "brown", "black",
+        "white", "gray", "crimson", "azure", "ivory", "khaki", "lavender", "maroon", "navy",
+        "olive", "silver", "violet",
     ];
     COLORS[rand::random_range(0..COLORS.len())].to_string()
 }

@@ -3,7 +3,7 @@
 use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn mutation_replacement_and_primitive_returns() {
-    let dir = temp_dir("mutate");
+    let dir = TempDir::new("mutate");
     write(
         &dir,
         "mut.interceptor.js",
@@ -54,7 +54,7 @@ async fn mutation_replacement_and_primitive_returns() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn no_exports_is_a_silent_passthrough() {
-    let dir = temp_dir("noop");
+    let dir = TempDir::new("noop");
     write(&dir, "noop.interceptor.js", "1 + 1;\n");
     let set = prepare_mock(&dir, &options(), Arc::new(MockFetcher::default()))
         .await
@@ -69,7 +69,7 @@ async fn no_exports_is_a_silent_passthrough() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn response_hooks_feed_extraction_sources() {
-    let dir = temp_dir("respextract");
+    let dir = TempDir::new("respextract");
     write(
         &dir,
         "shape.interceptor.ts",
@@ -105,7 +105,7 @@ async fn response_hooks_feed_extraction_sources() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn response_object_body_error_reports_field_phase_and_file() {
-    let dir = temp_dir("bodyobj");
+    let dir = TempDir::new("bodyobj");
     write(
         &dir,
         "bodyobj.interceptor.js",
@@ -144,7 +144,7 @@ async fn response_object_body_error_reports_field_phase_and_file() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn preview_runs_hooks_without_sending_the_request() {
-    let dir = temp_dir("preview-ok");
+    let dir = TempDir::new("preview-ok");
     let script = write(
         &dir,
         "p.interceptor.js",
@@ -174,7 +174,7 @@ async fn preview_runs_hooks_without_sending_the_request() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn preview_failure_carries_structured_error_and_logs() {
-    let dir = temp_dir("preview-err");
+    let dir = TempDir::new("preview-err");
     let script = write(
         &dir,
         "bad.interceptor.js",
@@ -200,7 +200,7 @@ async fn preview_failure_carries_structured_error_and_logs() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn preview_runs_on_response_with_synthetic_200() {
-    let dir = temp_dir("preview-res");
+    let dir = TempDir::new("preview-res");
     let script = write(
         &dir,
         "r.interceptor.js",
@@ -234,7 +234,7 @@ async fn preview_run_request_obeys_file_access_policy() {
     // A preview is still request-controlled content: nested
     // `runRequest` targets must be parsed under the caller's policy,
     // not the unrestricted core default.
-    let dir = temp_dir("preview-policy");
+    let dir = TempDir::new("preview-policy");
     let allowed = dir.join("workspace");
     std::fs::create_dir_all(&allowed).unwrap();
     write(&dir, "outside.txt", "secret");

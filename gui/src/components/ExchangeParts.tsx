@@ -45,12 +45,7 @@ interface TabRowProps<V extends string> {
 }
 
 /** `.resp-tab` row shared by both inspectors (active = lamp underline). */
-export function TabRow<V extends string>({
-  tabs,
-  value,
-  onChange,
-  label,
-}: TabRowProps<V>) {
+export function TabRow<V extends string>({ tabs, value, onChange, label }: TabRowProps<V>) {
   return (
     <div className="resp-tabs" role="tablist" aria-label={label}>
       {tabs.map((tab) => (
@@ -86,10 +81,7 @@ export function Pane({ active, children }: PaneProps) {
   }, [active]);
 
   return (
-    <div
-      className={active ? "resp-pane active" : "resp-pane"}
-      aria-hidden={!active}
-    >
+    <div className={active ? "resp-pane active" : "resp-pane"} aria-hidden={!active}>
       {everActive ? children : null}
     </div>
   );
@@ -106,11 +98,7 @@ interface HeaderTableProps {
  * Compact key-value header rows: name column, horizontally scrolling
  * value, sticky per-row copy (copies the real value even when masked).
  */
-export function HeaderTable({
-  headers,
-  emptyText,
-  mask = true,
-}: HeaderTableProps) {
+export function HeaderTable({ headers, emptyText, mask = true }: HeaderTableProps) {
   const { t } = useTranslation();
   const { copiedKey, copy } = useCopyFeedback();
 
@@ -129,11 +117,7 @@ export function HeaderTable({
             <span className="h-name" role="cell">
               {name}:
             </span>
-            <span
-              className="h-value"
-              role="cell"
-              title={sensitive ? t("exchange.masked") : value}
-            >
+            <span className="h-value" role="cell" title={sensitive ? t("exchange.masked") : value}>
               {shown}
             </span>
             <button
@@ -172,11 +156,7 @@ export function BodyView({ raw }: BodyViewProps) {
     <div className="body-view">
       <div className="body-tools">
         {ok && (
-          <div
-            className="body-seg"
-            role="group"
-            aria-label={t("exchange.bodyFormatAria")}
-          >
+          <div className="body-seg" role="group" aria-label={t("exchange.bodyFormatAria")}>
             <button
               type="button"
               className={showPretty ? "on" : ""}
@@ -199,9 +179,7 @@ export function BodyView({ raw }: BodyViewProps) {
         <button
           type="button"
           className={copiedKey === "body" ? "sec-btn copied" : "sec-btn"}
-          title={
-            copiedKey === "body" ? t("common.copied") : t("exchange.copyBody")
-          }
+          title={copiedKey === "body" ? t("common.copied") : t("exchange.copyBody")}
           aria-label={t("exchange.copyBody")}
           onClick={() => void copy(text, "body")}
         >
@@ -228,8 +206,6 @@ export function parseCookieHeader(headers: [string, string][]): [string, string]
     .filter(Boolean)
     .map((pair) => {
       const eq = pair.indexOf("=");
-      return eq >= 0
-        ? [pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()]
-        : [pair, ""];
+      return eq >= 0 ? [pair.slice(0, eq).trim(), pair.slice(eq + 1).trim()] : [pair, ""];
     });
 }

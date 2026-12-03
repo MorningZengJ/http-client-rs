@@ -14,10 +14,7 @@ export const MAX_TEXT_FORMAT_CHARS = 1024 * 1024;
 type XmlModule = typeof import("xml-formatter");
 let xmlModule: Promise<XmlModule> | null = null;
 
-export async function formatXmlText(
-  text: string,
-  eol: string,
-): Promise<BodyFormatResult> {
+export async function formatXmlText(text: string, eol: string): Promise<BodyFormatResult> {
   if (text.length > MAX_TEXT_FORMAT_CHARS) {
     return { ok: false, reason: i18n.t("editor.formatter.xmlTooLarge") };
   }
@@ -45,10 +42,7 @@ type PrettierModules = [
 ];
 let prettierModules: Promise<PrettierModules> | null = null;
 
-export async function formatMarkdownText(
-  text: string,
-  eol: string,
-): Promise<BodyFormatResult> {
+export async function formatMarkdownText(text: string, eol: string): Promise<BodyFormatResult> {
   if (text.length > MAX_TEXT_FORMAT_CHARS) {
     return { ok: false, reason: i18n.t("editor.formatter.markdownTooLarge") };
   }

@@ -1,9 +1,4 @@
-import {
-  useEffect,
-  useRef,
-  type ReactElement,
-  type UIEvent,
-} from "react";
+import { useEffect, useRef, type ReactElement, type UIEvent } from "react";
 import { IconTrash } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
@@ -78,9 +73,7 @@ export function ScriptConsole(): ReactElement {
         {entries.length === 0 ? (
           <div className="resp-empty">{t("console.empty")}</div>
         ) : (
-          entries.map((entry, index) => (
-            <ConsoleEntryBlock key={index} entry={entry} />
-          ))
+          entries.map((entry, index) => <ConsoleEntryBlock key={index} entry={entry} />)
         )}
       </div>
     </div>
@@ -99,14 +92,10 @@ function ConsoleEntryBlock({ entry }: { entry: ScriptConsoleEntry }): ReactEleme
         <span className="script-console-title" title={entry.title}>
           {entry.title}
         </span>
-        <span
-          className={`script-chip ${entry.error ? "script-chip-failed" : "script-chip-ok"}`}
-        >
+        <span className={`script-chip ${entry.error ? "script-chip-failed" : "script-chip-ok"}`}>
           {entry.error ? t("console.failed") : t("console.ok")}
         </span>
-        {entry.durationMs != null && (
-          <span className="script-meta">{entry.durationMs}ms</span>
-        )}
+        {entry.durationMs != null && <span className="script-meta">{entry.durationMs}ms</span>}
         <span className="script-meta">{time}</span>
       </div>
 
@@ -117,9 +106,7 @@ function ConsoleEntryBlock({ entry }: { entry: ScriptConsoleEntry }): ReactEleme
               <span className="script-run-label" title={run.label}>
                 {run.label}
               </span>
-              <span className={`sum-status ${statusClass(run.status)}`}>
-                {run.status}
-              </span>
+              <span className={`sum-status ${statusClass(run.status)}`}>{run.status}</span>
             </div>
             {run.traces.length > 0 && (
               <div className="script-section">
@@ -237,9 +224,7 @@ function TraceRow({ trace }: { trace: ScriptTrace }): ReactElement {
       <span className="trace-status">{t(statusKey[trace.status])}</span>
       <span className="trace-phase">{trace.phase}</span>
       {fileName && <span className="trace-file">{fileName}</span>}
-      {trace.elapsed_ms != null && (
-        <span className="trace-elapsed">{trace.elapsed_ms}ms</span>
-      )}
+      {trace.elapsed_ms != null && <span className="trace-elapsed">{trace.elapsed_ms}ms</span>}
       {summary && <span className="trace-summary">{summary}</span>}
     </div>
   );

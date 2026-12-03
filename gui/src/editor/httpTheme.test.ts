@@ -46,15 +46,9 @@ describe("editor color scheme", () => {
 
   it("builds the Monaco theme from the scheme", () => {
     const theme = buildHttpTheme(DEFAULT_EDITOR_COLORS);
-    const valueRule = theme.rules.find(
-      (rule) => rule.token === "attribute.value",
-    );
+    const valueRule = theme.rules.find((rule) => rule.token === "attribute.value");
     expect(valueRule?.foreground).toBe("E7E9EE");
-    expect(
-      theme.rules.every((rule) =>
-        /^[0-9A-Fa-f]{6}$/.test(rule.foreground ?? ""),
-      ),
-    ).toBe(true);
+    expect(theme.rules.every((rule) => /^[0-9A-Fa-f]{6}$/.test(rule.foreground ?? ""))).toBe(true);
 
     expect(theme.inherit).toBe(false);
     expect(theme.colors["editor.background"]).toBe("#0E1116");

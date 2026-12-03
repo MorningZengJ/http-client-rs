@@ -11,7 +11,12 @@
  *   - when docs/release-notes/<version>/<locale>.md exists, latest.json
  *     carries the same notes in `notes` (en) and `notes_i18n`
  *
- * Usage: node scripts/check-version-consistency.mjs
+ * Usage: node scripts/check-version-consistency.mjs [--version <x.y.z>]
+ *
+ * `--version` checks the release being prepared instead of the version
+ * currently recorded in gui/package.json. The release preflight uses it
+ * before bumping, so stale local artifacts for the previous release do not
+ * block a new one.
  */
 import { existsSync, readFileSync } from "node:fs";
 import path from "node:path";
@@ -54,12 +59,31 @@ function readRepository(cargo) {
   return match?.[1] ?? null;
 }
 
+/** Target release version (`--version`), or null to use gui/package.json. */
+function parseArgs(argv) {
+  let version = null;
+  for (let i = 0; i < argv.length; i += 1) {
+    const arg = argv[i];
+    if (arg !== "--version") throw new Error(`unknown argument: ${arg}`);
+    version = argv[i + 1];
+    if (!version || version.startsWith("--")) {
+      throw new Error("--version requires a value");
+    }
+    if (!/^\d+\.\d+\.\d+$/.test(version)) {
+      throw new Error(`invalid version: ${version}`);
+    }
+    i += 1;
+  }
+  return version;
+}
+
 function main() {
   const cargo = readText("Cargo.toml");
   const pkg = readJson("gui/package.json");
   const conf = readJson("gui/src-tauri/tauri.conf.json");
   const cargoVersion = readCargoWorkspaceVersion(cargo);
   const repo = readRepository(cargo);
+  const targetVersion = parseArgs(process.argv.slice(2)) ?? pkg.version;
   const issues = [];
 
   if (pkg.version !== cargoVersion) {
@@ -95,7 +119,7 @@ function main() {
     issues.push(`plugins.updater.endpoints must include ${expectedEndpoint}`);
   }
 
-  const localizedDir = notesDirFor(root, pkg.version);
+  const localizedDir = notesDirFor(root, targetVersion);
   let localizedNotes = null;
   if (existsSync(localizedDir)) {
     try {
@@ -105,15 +129,15 @@ function main() {
     }
   }
 
-  const outDir = path.join(root, "release-artifacts", `v${pkg.version}`);
+  const outDir = path.join(root, "release-artifacts", `v${targetVersion}`);
   const latestPath = path.join(outDir, "latest.json");
   let latestStatus = "not present (skipped)";
   if (existsSync(latestPath)) {
     try {
       const latest = JSON.parse(readFileSync(latestPath, "utf8"));
-      if (latest.version !== pkg.version) {
+      if (latest.version !== targetVersion) {
         issues.push(
-          `latest.json version ${latest.version} does not match ${pkg.version}`,
+          `latest.json version ${latest.version} does not match ${targetVersion}`,
         );
       }
       if (localizedNotes) {
@@ -165,9 +189,9 @@ function main() {
       if (!entry?.signature) {
         issues.push("latest.json windows-x86_64 entry is missing signature");
       }
-      if (!entry?.url || !entry.url.includes(`/v${pkg.version}/`)) {
+      if (!entry?.url || !entry.url.includes(`/v${targetVersion}/`)) {
         issues.push(
-          `latest.json windows-x86_64 url does not reference /v${pkg.version}/`,
+          `latest.json windows-x86_64 url does not reference /v${targetVersion}/`,
         );
       } else {
         const asset = path.basename(decodeURIComponent(entry.url));
@@ -195,6 +219,9 @@ function main() {
   console.log("\n=== httpc version consistency ===\n");
   console.log(`${"gui/package.json".padEnd(24)} ${pkg.version}`);
   console.log(`${"Cargo.toml".padEnd(24)} ${cargoVersion}`);
+  if (targetVersion !== pkg.version) {
+    console.log(`${"target version".padEnd(24)} ${targetVersion}`);
+  }
   console.log(`${"tauri.conf version".padEnd(24)} ${tauriVersion}`);
   console.log(`${"updater pubkey".padEnd(24)} ${pubkey ? "configured" : "missing"}`);
   console.log(`${"updater endpoint".padEnd(24)} ${endpoints[0] ?? "missing"}`);

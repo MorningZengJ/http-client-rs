@@ -4,7 +4,7 @@
 use super::*;
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn fetch_global_resolves_and_rejects_as_promised() {
-    let dir = temp_dir("fetchok");
+    let dir = TempDir::new("fetchok");
     write(
         &dir,
         "fetcher.interceptor.js",
@@ -25,7 +25,7 @@ async fn fetch_global_resolves_and_rejects_as_promised() {
 
     // Rejection inside a hook surfaces as a blocking error with the
     // interceptor file attached.
-    let dir = temp_dir("fetchfail");
+    let dir = TempDir::new("fetchfail");
     write(
         &dir,
         "fetchfail.interceptor.js",
@@ -302,7 +302,7 @@ fn local_options() -> RunOptions {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_request_by_name_index_and_default() {
     let server = TestServer::spawn();
-    let dir = temp_dir("runreq");
+    let dir = TempDir::new("runreq");
     write(
         &dir,
         "auth.http",
@@ -351,7 +351,7 @@ async fn run_request_by_name_index_and_default() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_request_resolves_relative_and_absolute_paths() {
     let server = TestServer::spawn();
-    let dir = temp_dir("runrel");
+    let dir = TempDir::new("runrel");
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     write(
         &dir.join("sub"),
@@ -394,7 +394,7 @@ async fn run_request_resolves_relative_and_absolute_paths() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_request_missing_file_blocks() {
-    let dir = temp_dir("runmiss");
+    let dir = TempDir::new("runmiss");
     write(
         &dir,
         "caller.interceptor.js",
@@ -421,7 +421,7 @@ async fn run_request_missing_file_blocks() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_request_missing_request_blocks() {
-    let dir = temp_dir("runnoreq");
+    let dir = TempDir::new("runnoreq");
     write(&dir, "auth.http", "GET http://target.test/\n");
 
     // By name.
@@ -469,7 +469,7 @@ async fn run_request_missing_request_blocks() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_request_unresolvable_var_blocks() {
-    let dir = temp_dir("runvar");
+    let dir = TempDir::new("runvar");
     write(&dir, "auth.http", "GET http://127.0.0.1:1/{{missing}}\n");
     write(
         &dir,
@@ -496,7 +496,7 @@ async fn run_request_unresolvable_var_blocks() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn run_request_bad_selector_type_blocks() {
-    let dir = temp_dir("runsel");
+    let dir = TempDir::new("runsel");
     write(&dir, "auth.http", "GET http://target.test/\n");
     write(
         &dir,
@@ -523,7 +523,7 @@ async fn run_request_bad_selector_type_blocks() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_request_skips_target_interceptors_and_side_effects() {
     let server = TestServer::spawn();
-    let dir = temp_dir("runevil");
+    let dir = TempDir::new("runevil");
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     // Target request carries both side-effect directives; its own
     // directory holds an interceptor that throws if ever loaded.
@@ -577,7 +577,7 @@ async fn run_request_skips_target_interceptors_and_side_effects() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_request_sees_live_chain_vars_mid_run_all() {
     let server = TestServer::spawn();
-    let dir = temp_dir("runchain");
+    let dir = TempDir::new("runchain");
     write(
         &dir,
         "main.http",
@@ -629,7 +629,7 @@ async fn run_request_sees_live_chain_vars_mid_run_all() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_request_applies_target_directory_header_rules() {
     let server = RetryServer::spawn();
-    let dir = temp_dir("runheaders");
+    let dir = TempDir::new("runheaders");
     // `/api/data` answers 401 unless the request carries `Bearer t-42`.
     // The credential lives in a header-rule file next to the TARGET
     // file, in a subdirectory the caller never looks at.
@@ -692,7 +692,7 @@ async fn run_request_without_header_file_gets_401() {
     // Control for the test above: same layout, no `.headers.yml` — the
     // nested request must fail the server's credential check.
     let server = RetryServer::spawn();
-    let dir = temp_dir("runnoheaders");
+    let dir = TempDir::new("runnoheaders");
     std::fs::create_dir_all(dir.join("sub")).unwrap();
     write(
         &dir.join("sub"),
@@ -732,7 +732,7 @@ async fn run_request_without_header_file_gets_401() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn console_lines_buffer_with_file_phase_and_formatting() {
-    let dir = temp_dir("console");
+    let dir = TempDir::new("console");
     write(
         &dir,
         "log.interceptor.js",
@@ -785,7 +785,7 @@ async fn console_lines_buffer_with_file_phase_and_formatting() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn run_result_carries_console_logs() {
     let server = TestServer::spawn();
-    let dir = temp_dir("runlog");
+    let dir = TempDir::new("runlog");
     write(
         &dir,
         "demo.http",
@@ -822,7 +822,7 @@ async fn run_result_carries_console_logs() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resend_request_sends_arbitrary_object_and_returns_response() {
     let server = RetryServer::spawn();
-    let dir = temp_dir("resend-obj");
+    let dir = TempDir::new("resend-obj");
     write(
         &dir,
         "caller.interceptor.js",
@@ -865,7 +865,7 @@ async fn resend_request_sends_arbitrary_object_and_returns_response() {
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resend_request_retry_after_login_replaces_response_and_feeds_pipeline() {
     let server = RetryServer::spawn();
-    let dir = temp_dir("resend-retry");
+    let dir = TempDir::new("resend-retry");
     write(
         &dir,
         "auth.http",
@@ -929,7 +929,7 @@ export async function onResponse(response, request) {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 4)]
 async fn resend_request_invalid_object_blocks_with_file_and_phase() {
-    let dir1 = temp_dir("resend-bad-shape");
+    let dir1 = TempDir::new("resend-bad-shape");
     write(
         &dir1,
         "auth.interceptor.js",
@@ -951,7 +951,7 @@ async fn resend_request_invalid_object_blocks_with_file_and_phase() {
     assert!(text.contains("resendRequest:"), "{text}");
     assert!(text.contains("`url` is required"), "{text}");
 
-    let dir2 = temp_dir("resend-non-object");
+    let dir2 = TempDir::new("resend-non-object");
     write(
         &dir2,
         "auth.interceptor.js",
@@ -992,7 +992,7 @@ fn script_log_deserializes_without_position_fields() {
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn console_lines_carry_call_site_positions() {
-    let dir = temp_dir("console-pos");
+    let dir = TempDir::new("console-pos");
     write(
         &dir,
         "log.interceptor.js",

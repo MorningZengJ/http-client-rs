@@ -26,9 +26,7 @@ describe("parseOpenApi — OpenAPI 3", () => {
     },
     paths: {
       "/pets/{id}": {
-        parameters: [
-          { name: "id", in: "path", required: true, schema: { type: "string" } },
-        ],
+        parameters: [{ name: "id", in: "path", required: true, schema: { type: "string" } }],
         get: {
           tags: ["Pets"],
           summary: "Get pet",
@@ -87,9 +85,7 @@ describe("parseOpenApi — OpenAPI 3", () => {
     const codes = result.result.warnings.map((warning) => warning.code);
     expect(codes).toContain("pathParameter");
     expect(codes).toContain("securityPlaceholder");
-    expect(result.result.variableRefs).toEqual(
-      expect.arrayContaining(["id", "X-Trace", "token"]),
-    );
+    expect(result.result.variableRefs).toEqual(expect.arrayContaining(["id", "X-Trace", "token"]));
   });
 
   it("falls back to {{baseUrl}} when no server is declared", async () => {
@@ -103,9 +99,7 @@ describe("parseOpenApi — OpenAPI 3", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     expect(result.result.requests[0].url).toBe("{{baseUrl}}/ping");
-    expect(result.result.warnings.map((warning) => warning.code)).toContain(
-      "missingServer",
-    );
+    expect(result.result.warnings.map((warning) => warning.code)).toContain("missingServer");
   });
 
   it("parses YAML documents", async () => {
@@ -164,9 +158,7 @@ paths:
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.result.requests[0].body).toBe(
-      '{\n  "id": 0,\n  "name": "string"\n}',
-    );
+    expect(result.result.requests[0].body).toBe('{\n  "id": 0,\n  "name": "string"\n}');
   });
 
   it("warns about external refs instead of throwing", async () => {
@@ -190,15 +182,11 @@ paths:
     );
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.result.warnings.map((warning) => warning.code)).toContain(
-      "externalRef",
-    );
+    expect(result.result.warnings.map((warning) => warning.code)).toContain("externalRef");
   });
 
   it("reports a source mismatch for Postman collections", async () => {
-    const result = await parseOpenApi(
-      JSON.stringify({ info: { name: "P" }, item: [] }),
-    );
+    const result = await parseOpenApi(JSON.stringify({ info: { name: "P" }, item: [] }));
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe("sourceMismatch");
@@ -259,9 +247,7 @@ describe("parseOpenApi — Swagger 2.0", () => {
     expect(req.url).toBe("https://api.old/v2/items/42");
     expect(req.body).toBe('{\n  "name": "string"\n}');
     expect(req.headers).toContainEqual(["X-Key", "{{api_key}}"]);
-    expect(result.result.warnings.map((warning) => warning.code)).toContain(
-      "securityPlaceholder",
-    );
+    expect(result.result.warnings.map((warning) => warning.code)).toContain("securityPlaceholder");
   });
 
   it("maps formData parameters to a form body", async () => {
@@ -315,8 +301,6 @@ describe("parseOpenApi — Swagger 2.0", () => {
     const result = await parseOpenApi(JSON.stringify(spec));
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.result.requests[0].url).toBe(
-      "https://api.old/items?ids=a%2Cb",
-    );
+    expect(result.result.requests[0].url).toBe("https://api.old/items?ids=a%2Cb");
   });
 });

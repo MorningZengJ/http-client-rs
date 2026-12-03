@@ -2,9 +2,13 @@
 name = "httpc-gui"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "httpc desktop GUI (Tauri)"
 repository.workspace = true
+
+[lints]
+workspace = true
 
 [lib]
 # The `_lib` suffix keeps the lib name unique and avoids conflicts with
@@ -16,22 +20,24 @@ name = "httpc_gui_lib"
 crate-type = ["rlib"]
 
 [build-dependencies]
-tauri-build = { version = "2", features = [] }
+tauri-build = { workspace = true, features = [] }
 
 [dependencies]
 httpc-core = { path = "../../crates/httpc-core" }
-tauri = { version = "2", features = [] }
-tauri-plugin-opener = "2"
-tauri-plugin-dialog = "2"
-tauri-plugin-clipboard-manager = "2"
-tauri-plugin-updater = "2"
-tauri-plugin-process = "2"
+tauri = { workspace = true, features = [] }
+tauri-plugin-opener = { workspace = true }
+tauri-plugin-dialog = { workspace = true }
+tauri-plugin-clipboard-manager = { workspace = true }
+tauri-plugin-updater = { workspace = true }
+tauri-plugin-process = { workspace = true }
 serde = { workspace = true }
+# `tauri::generate_context!` expands to code that references `serde_json`
+# unqualified, so it must stay a direct dependency even though the hand-written
+# source only uses it in tests.
 serde_json = { workspace = true }
 thiserror = { workspace = true }
 tokio = { workspace = true }
 toml = { workspace = true }
-trash = "5.2"
-# Official debounced watcher companion; re-exports the matching notify.
-notify-debouncer-full = "0.8"
-sys-locale = "0.3"
+trash = { workspace = true }
+notify-debouncer-full = { workspace = true }
+sys-locale = { workspace = true }

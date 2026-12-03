@@ -66,19 +66,11 @@ function fileNameOf(path: string): string {
  * active one. Parsing lives in `src/import/`; this component only owns UI,
  * target selection and writing.
  */
-export function ImportDialog({
-  opened,
-  onClose,
-}: {
-  opened: boolean;
-  onClose: () => void;
-}) {
+export function ImportDialog({ opened, onClose }: { opened: boolean; onClose: () => void }) {
   const { t } = useTranslation();
   const tab = useStore(activeTab);
   const settings = useStore((s) => s.settings);
-  const createHttpFileWithContent = useStore(
-    (s) => s.createHttpFileWithContent,
-  );
+  const createHttpFileWithContent = useStore((s) => s.createHttpFileWithContent);
   const writeImportEnvironment = useStore((s) => s.writeImportEnvironment);
   const setContent = useStore((s) => s.setContent);
   const save = useStore((s) => s.save);
@@ -99,12 +91,9 @@ export function ImportDialog({
   const [envName, setEnvName] = useState("");
   const parseSeq = useRef(0);
 
-  const position: AppendPosition =
-    settings?.import_append_position ?? "tail";
+  const position: AppendPosition = settings?.import_append_position ?? "tail";
   const positionLabel =
-    position === "head"
-      ? t("import.target.positionHead")
-      : t("import.target.positionTail");
+    position === "head" ? t("import.target.positionHead") : t("import.target.positionTail");
 
   const resetResult = () => {
     parseSeq.current += 1;
@@ -136,11 +125,7 @@ export function ImportDialog({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [opened]);
 
-  const runParse = async (
-    text: string,
-    file: string | null,
-    src: ImportSource,
-  ) => {
+  const runParse = async (text: string, file: string | null, src: ImportSource) => {
     const seq = ++parseSeq.current;
     setParsing(true);
     setActionError(null);
@@ -267,33 +252,19 @@ export function ImportDialog({
       return;
     }
     const content = `${preview.trimEnd()}\n`;
-    const values = chooseResult.variables.filter(
-      (variable) => variable.value !== "",
-    );
-    const envVars = Object.fromEntries(
-      values.map((variable) => [variable.name, variable.value]),
-    );
-    const envDir =
-      single || targetMode === "append" ? parentDir(tab.path) : targetDir;
+    const values = chooseResult.variables.filter((variable) => variable.value !== "");
+    const envVars = Object.fromEntries(values.map((variable) => [variable.name, variable.value]));
+    const envDir = single || targetMode === "append" ? parentDir(tab.path) : targetDir;
     const name = envName.trim() || "imported";
     setBusy(true);
     setActionError(null);
 
     if (single || targetMode === "append") {
-      const next = appendHttpText(
-        tab.content,
-        content,
-        position,
-        detectEol(tab.content),
-      );
+      const next = appendHttpText(tab.content, content, position, detectEol(tab.content));
       setContent(next);
       await save();
     } else {
-      const failure = await createHttpFileWithContent(
-        targetDir,
-        targetName,
-        content,
-      );
+      const failure = await createHttpFileWithContent(targetDir, targetName, content);
       if (failure) {
         setBusy(false);
         setActionError(failure);
@@ -306,13 +277,7 @@ export function ImportDialog({
     if (writeEnv && values.length > 0) {
       envError = await writeImportEnvironment(envDir, name, envVars);
     }
-    if (
-      !single &&
-      targetMode === "new" &&
-      writeEnv &&
-      values.length > 0 &&
-      envError === null
-    ) {
+    if (!single && targetMode === "new" && writeEnv && values.length > 0 && envError === null) {
       const current = activeTab(useStore.getState());
       if (current?.environments.includes(name)) setActiveEnv(name);
     }
@@ -321,9 +286,7 @@ export function ImportDialog({
     notify({
       level: envError ? "warning" : "success",
       title: t("import.success", { count: requestCount }),
-      detail: envError
-        ? t("import.envWarning", { error: envError })
-        : undefined,
+      detail: envError ? t("import.envWarning", { error: envError }) : undefined,
       source: t("source.import"),
     });
     onClose();
@@ -331,14 +294,10 @@ export function ImportDialog({
 
   const warnings = chooseResult?.warnings ?? [];
   const refs = chooseResult?.variableRefs ?? [];
-  const values = chooseResult?.variables.filter(
-    (variable) => variable.value !== "",
-  ) ?? [];
+  const values = chooseResult?.variables.filter((variable) => variable.value !== "") ?? [];
   const hasSecrets = values.some((variable) => variable.secret);
   const shownRefs =
-    refs.length > 12
-      ? `${refs.slice(0, 12).join(", ")} +${refs.length - 12}`
-      : refs.join(", ");
+    refs.length > 12 ? `${refs.slice(0, 12).join(", ")} +${refs.length - 12}` : refs.join(", ");
   const parseError = parsed && !parsed.ok ? parsed.error : null;
 
   return (
@@ -395,9 +354,7 @@ export function ImportDialog({
               {t("import.file.choose")}
             </Button>
             <Text size="xs" c="dimmed" className="import-file" title={pickedFile ?? ""}>
-              {pickedFile
-                ? t("import.file.chosen", { file: fileNameOf(pickedFile) })
-                : ""}
+              {pickedFile ? t("import.file.chosen", { file: fileNameOf(pickedFile) }) : ""}
             </Text>
           </Group>
         )}
@@ -418,12 +375,11 @@ export function ImportDialog({
                 detail: parseError.detail ?? "",
               })}
             </Text>
-            {parseError.detail &&
-              parseError.code !== "sourceMismatch" && (
-                <Text size="xs" c="dimmed" className="import-warning-detail">
-                  {parseError.detail}
-                </Text>
-              )}
+            {parseError.detail && parseError.code !== "sourceMismatch" && (
+              <Text size="xs" c="dimmed" className="import-warning-detail">
+                {parseError.detail}
+              </Text>
+            )}
           </div>
         )}
 
@@ -466,9 +422,7 @@ export function ImportDialog({
                     }}
                   />
                 ) : (
-                  <div className="import-preview-empty">
-                    {t("import.preview.empty")}
-                  </div>
+                  <div className="import-preview-empty">{t("import.preview.empty")}</div>
                 )}
               </div>
             </div>
@@ -484,17 +438,12 @@ export function ImportDialog({
                       warning.code === "curlWarning" && warning.detail
                         ? warning.detail
                         : t(WARNING_KEYS[warning.code], warning.params ?? {});
-                    const secondary =
-                      warning.code === "curlWarning" ? null : warning.detail;
+                    const secondary = warning.code === "curlWarning" ? null : warning.detail;
                     return (
                       <li key={`${warning.code}-${index}`}>
                         <Text size="xs">{primary}</Text>
                         {secondary && (
-                          <Text
-                            size="xs"
-                            c="dimmed"
-                            className="import-warning-detail"
-                          >
+                          <Text size="xs" c="dimmed" className="import-warning-detail">
                             {secondary}
                           </Text>
                         )}
@@ -533,9 +482,7 @@ export function ImportDialog({
                   <Checkbox
                     label={t("import.variables.write")}
                     checked={writeEnv}
-                    onChange={(event) =>
-                      setWriteEnv(event.currentTarget.checked)
-                    }
+                    onChange={(event) => setWriteEnv(event.currentTarget.checked)}
                   />
                   {writeEnv && (
                     <Stack gap={4} className="import-env-fields">
@@ -543,9 +490,7 @@ export function ImportDialog({
                         size="xs"
                         label={t("import.variables.envName")}
                         value={envName}
-                        onChange={(event) =>
-                          setEnvName(event.currentTarget.value)
-                        }
+                        onChange={(event) => setEnvName(event.currentTarget.value)}
                       />
                       {hasSecrets && (
                         <Text size="xs" c="dimmed">
@@ -575,19 +520,11 @@ export function ImportDialog({
               ) : (
                 <Radio.Group
                   value={targetMode}
-                  onChange={(value) =>
-                    setTargetMode(value as "new" | "append")
-                  }
+                  onChange={(value) => setTargetMode(value as "new" | "append")}
                 >
                   <Group gap="lg">
-                    <Radio
-                      value="new"
-                      label={t("import.target.newFile")}
-                    />
-                    <Radio
-                      value="append"
-                      label={t("import.target.append")}
-                    />
+                    <Radio value="new" label={t("import.target.newFile")} />
+                    <Radio value="append" label={t("import.target.append")} />
                   </Group>
                 </Radio.Group>
               )}
@@ -599,11 +536,7 @@ export function ImportDialog({
                       <Text size="xs" c="dimmed">
                         {t("import.target.dir")}
                       </Text>
-                      <Text
-                        size="xs"
-                        className="import-dir"
-                        title={targetDir}
-                      >
+                      <Text size="xs" className="import-dir" title={targetDir}>
                         {targetDir || "—"}
                       </Text>
                     </div>
@@ -619,9 +552,7 @@ export function ImportDialog({
                     size="xs"
                     label={t("import.target.fileName")}
                     value={targetName}
-                    onChange={(event) =>
-                      setTargetName(event.currentTarget.value)
-                    }
+                    onChange={(event) => setTargetName(event.currentTarget.value)}
                   />
                 </Stack>
               )}
@@ -636,11 +567,7 @@ export function ImportDialog({
         )}
 
         <Group justify="flex-end" gap="xs" className="import-actions">
-          <Button
-            variant="default"
-            onClick={onClose}
-            disabled={busy}
-          >
+          <Button variant="default" onClick={onClose} disabled={busy}>
             {t("import.actions.cancel")}
           </Button>
           <Button
@@ -649,9 +576,7 @@ export function ImportDialog({
             loading={busy}
             disabled={!canImport}
           >
-            {busy
-              ? t("import.actions.importing")
-              : t("import.actions.run")}
+            {busy ? t("import.actions.importing") : t("import.actions.run")}
           </Button>
         </Group>
       </div>

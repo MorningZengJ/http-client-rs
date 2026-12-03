@@ -30,11 +30,7 @@ import { notify } from "./notifications";
 import { useLayout } from "./layout";
 import { basename, isPathWithin, normalizePath, parentDir, samePath } from "./path";
 import { describeRunError } from "./scriptDebug";
-import {
-  collectResponseRefs,
-  insertResponseRefs,
-  responseRefSignature,
-} from "./responseRefs";
+import { collectResponseRefs, insertResponseRefs, responseRefSignature } from "./responseRefs";
 import { applySkin } from "./skins";
 import { workspaceBridge } from "./workspaceBridge";
 import { SETTINGS_TAB_ID } from "./workspaceModel";
@@ -136,13 +132,7 @@ export interface FileConflict {
 }
 
 /** Outcome of one save attempt; callers treat "saved"/"clean" as success. */
-export type SaveResult =
-  | "saved"
-  | "clean"
-  | "conflict"
-  | "failed"
-  | "blocked"
-  | "closed";
+export type SaveResult = "saved" | "clean" | "conflict" | "failed" | "blocked" | "closed";
 
 /** Payload shown in the script console tool window: a standalone
  *  preview run, the buffered output of a failed `.http` run, or the
@@ -326,11 +316,7 @@ export interface AppState {
    *  `\`) to create intermediate directories; the canonical extension
    *  is appended to the final segment when missing. Returns an error
    *  message for inline display, or null on success. */
-  createNewFile: (
-    kind: NewFileKind,
-    dir: string,
-    fileName: string,
-  ) => Promise<string | null>;
+  createNewFile: (kind: NewFileKind, dir: string, fileName: string) => Promise<string | null>;
   /** Create a `.http` file from imported text, refresh the tree and open
    *  it. Returns an error message for inline display, or null on success. */
   createHttpFileWithContent: (
@@ -396,12 +382,7 @@ export interface AppState {
   requestFold: (path: string, lines: number[], content: string) => void;
 }
 
-export type MergeApplyResult =
-  | "applied"
-  | "buffer-changed"
-  | "disk-changed"
-  | "failed"
-  | "missing";
+export type MergeApplyResult = "applied" | "buffer-changed" | "disk-changed" | "failed" | "missing";
 
 /** Selector: the visible tab, or `null`. */
 export function activeTab(state: AppState): OpenTab | null {
@@ -456,9 +437,7 @@ function isAutoSaveBlocked(path: string): boolean {
 }
 
 function hasPendingConflict(path: string): boolean {
-  return useStore
-    .getState()
-    .conflicts.some((conflict) => samePath(conflict.path, path));
+  return useStore.getState().conflicts.some((conflict) => samePath(conflict.path, path));
 }
 
 function isSaveBlocked(path: string): boolean {
@@ -532,11 +511,7 @@ function resolveNewFilePath(
   const raw = fileName.trim();
   if (!raw) return { error: i18n.t("store.fileNameRequired") };
   const segments = raw.split(/[\\/]/).map((segment) => segment.trim());
-  if (
-    segments.some(
-      (segment) => segment === "" || segment === "." || segment === "..",
-    )
-  ) {
+  if (segments.some((segment) => segment === "" || segment === "." || segment === "..")) {
     return { error: i18n.t("store.fileNameInvalid") };
   }
   const lastRaw = segments.pop();
@@ -544,10 +519,7 @@ function resolveNewFilePath(
     return { error: i18n.t("store.fileNameInvalid") };
   }
   const last = normalizeNewFileName(kind, lastRaw);
-  const nestedDir = segments.reduce(
-    (acc, segment) => joinPath(acc, segment),
-    dir,
-  );
+  const nestedDir = segments.reduce((acc, segment) => joinPath(acc, segment), dir);
   return { path: joinPath(nestedDir, last) };
 }
 
@@ -566,9 +538,7 @@ function templateForNewFile(kind: NewFileKind, path: string): string {
       return headersTemplate(headersExtensionOf(path) ?? "yml");
     default:
       // The extension is already normalized: *.interceptor.js|ts.
-      return /\.ts$/i.test(path)
-        ? INTERCEPTOR_TEMPLATE_TS
-        : INTERCEPTOR_TEMPLATE_JS;
+      return /\.ts$/i.test(path) ? INTERCEPTOR_TEMPLATE_TS : INTERCEPTOR_TEMPLATE_JS;
   }
 }
 
@@ -578,10 +548,7 @@ function templateForNewFile(kind: NewFileKind, path: string): string {
  * is the file about to be created; an existing file there is left to
  * `createFile` to report as a normal "already exists" collision.
  */
-async function findExistingHeadersFile(
-  dir: string,
-  exceptPath: string,
-): Promise<string | null> {
+async function findExistingHeadersFile(dir: string, exceptPath: string): Promise<string | null> {
   for (const ext of HEADERS_EXTENSIONS) {
     const candidate = joinPath(dir, headersFileName(ext));
     if (samePath(candidate, exceptPath)) continue;
@@ -689,9 +656,7 @@ export const useStore = create<AppState>((set, get) => {
 
   function patchTab(path: string, patch: Partial<OpenTab>): void {
     set({
-      tabs: get().tabs.map((tab) =>
-        tab.path === path ? { ...tab, ...patch } : tab,
-      ),
+      tabs: get().tabs.map((tab) => (tab.path === path ? { ...tab, ...patch } : tab)),
     });
   }
 
@@ -783,11 +748,7 @@ export const useStore = create<AppState>((set, get) => {
       // diagnostics below explain what is wrong.
     }
     try {
-      const diagnostics = await api.diagnostics(
-        path,
-        tab.content,
-        tab.activeEnv,
-      );
+      const diagnostics = await api.diagnostics(path, tab.content, tab.activeEnv);
       patchTab(path, { diagnostics });
     } catch {
       patchTab(path, { diagnostics: [] });
@@ -827,9 +788,7 @@ export const useStore = create<AppState>((set, get) => {
    *  past the version check. */
   function saveTab(path: string): Promise<SaveResult> {
     const previous = inFlightSaves.get(path);
-    const run = (previous ?? Promise.resolve<SaveResult>("clean")).then(() =>
-      saveTabInner(path),
-    );
+    const run = (previous ?? Promise.resolve<SaveResult>("clean")).then(() => saveTabInner(path));
     inFlightSaves.set(path, run);
     void run.finally(() => {
       if (inFlightSaves.get(path) === run) inFlightSaves.delete(path);
@@ -1035,31 +994,20 @@ export const useStore = create<AppState>((set, get) => {
         notify({
           level: "warning",
           title: i18n.t("store.autoSaveFailedTitle"),
-          detail:
-            saveErrors.length > 3
-              ? `${shown}\n… (+${saveErrors.length - 3})`
-              : shown,
+          detail: saveErrors.length > 3 ? `${shown}\n… (+${saveErrors.length - 3})` : shown,
           source: i18n.t("source.run"),
         });
       }
       // New bodies may not have produced a new `<>` line (same-second
       // rerun); index them now so the click target is available before
       // the debounced refresh lands.
-      if (
-        results.some((result) => result.auto_saved) &&
-        get().activePath === path
-      ) {
+      if (results.some((result) => result.auto_saved) && get().activePath === path) {
         void refreshResponseRefIndex();
       }
       // Record into the global history (one row per request block: a
       // `###` name, else method+URL as sent) and point the
       // Request/Response panels at this batch.
-      const { next, selectedId } = upsertHistory(
-        get().history,
-        path,
-        basename(path),
-        results,
-      );
+      const { next, selectedId } = upsertHistory(get().history, path, basename(path), results);
       set({ history: next, selectedHistoryId: selectedId });
       persistHistory(next);
       // `>>` files and session values may have changed; re-analyze.
@@ -1129,8 +1077,7 @@ export const useStore = create<AppState>((set, get) => {
       // with an open sibling tab (saved first: the backend reads
       // disk) so hooks see real variables and the selected request.
       const sibling = get().tabs.find(
-        (t) =>
-          t.kind === "http" && samePath(parentDir(t.path), parentDir(fresh.path)),
+        (t) => t.kind === "http" && samePath(parentDir(t.path), parentDir(fresh.path)),
       );
       if (sibling?.dirty) {
         const saved = await saveTab(sibling.path);
@@ -1141,10 +1088,7 @@ export const useStore = create<AppState>((set, get) => {
       const report = await api.runScript({
         scriptPath: fresh.path,
         httpPath: context?.path ?? null,
-        requestName:
-          context && index != null
-            ? (context.requests[index]?.name ?? null)
-            : null,
+        requestName: context && index != null ? (context.requests[index]?.name ?? null) : null,
         requestIndex: context ? index : null,
         environment: context?.activeEnv ?? null,
         syntheticResponse: true,
@@ -1232,9 +1176,7 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
-  function warnWatcherFailure(
-    failures: { path: string; error: string }[],
-  ): void {
+  function warnWatcherFailure(failures: { path: string; error: string }[]): void {
     if (watchWarned) return;
     watchWarned = true;
     const first = failures[0];
@@ -1292,8 +1234,7 @@ export const useStore = create<AppState>((set, get) => {
    */
   function forceCloseTabsUnder(prefixes: string[]): void {
     if (prefixes.length === 0) return;
-    const affected = (path: string) =>
-      prefixes.some((prefix) => isPathWithin(path, prefix));
+    const affected = (path: string) => prefixes.some((prefix) => isPathWithin(path, prefix));
     const oldTabs = get().tabs;
     const remaining = oldTabs.filter((tab) => !affected(tab.path));
     if (remaining.length === oldTabs.length) return;
@@ -1312,17 +1253,14 @@ export const useStore = create<AppState>((set, get) => {
     let activePath = get().activePath;
     if (activePath && affected(activePath)) {
       const closedIndex = oldTabs.findIndex((tab) => tab.path === activePath);
-      activePath =
-        remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
+      activePath = remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
     }
     set({
       tabs: remaining,
       activePath,
       pendingReveal: reveal && affected(reveal.path) ? null : reveal,
       pendingFold: fold && affected(fold.path) ? null : fold,
-      conflicts: get().conflicts.filter(
-        (conflict) => !affected(conflict.path),
-      ),
+      conflicts: get().conflicts.filter((conflict) => !affected(conflict.path)),
     });
     persistTabs();
     // Drop the deleted files from the editor layout (imperative close,
@@ -1341,9 +1279,7 @@ export const useStore = create<AppState>((set, get) => {
       notify({
         level: "success",
         title: i18n.t("workspace.movedToTrash", { count }),
-        detail: undoable
-          ? i18n.t("workspace.undoHint")
-          : i18n.t("workspace.undoUnavailable"),
+        detail: undoable ? i18n.t("workspace.undoHint") : i18n.t("workspace.undoUnavailable"),
         source: i18n.t("source.workspace"),
       });
     }
@@ -1382,9 +1318,7 @@ export const useStore = create<AppState>((set, get) => {
     if (!tab) return;
     cancelIdleSave(path);
     const info = conflictMergeInfo(tab, disk);
-    const existing = get().conflicts.find((conflict) =>
-      samePath(conflict.path, path),
-    );
+    const existing = get().conflicts.find((conflict) => samePath(conflict.path, path));
     if (existing) {
       set({
         conflicts: get().conflicts.map((conflict) =>
@@ -1419,17 +1353,13 @@ export const useStore = create<AppState>((set, get) => {
   function updateConflict(path: string, patch: Partial<FileConflict>): void {
     set({
       conflicts: get().conflicts.map((conflict) =>
-        samePath(conflict.path, path)
-          ? { ...conflict, ...patch }
-          : conflict,
+        samePath(conflict.path, path) ? { ...conflict, ...patch } : conflict,
       ),
     });
   }
 
   function removeConflict(path: string): void {
-    const next = get().conflicts.filter(
-      (conflict) => !samePath(conflict.path, path),
-    );
+    const next = get().conflicts.filter((conflict) => !samePath(conflict.path, path));
     if (next.length !== get().conflicts.length) set({ conflicts: next });
   }
 
@@ -1472,10 +1402,7 @@ export const useStore = create<AppState>((set, get) => {
     }
   }
 
-  async function applyDiskContentInner(
-    path: string,
-    disk: string,
-  ): Promise<void> {
+  async function applyDiskContentInner(path: string, disk: string): Promise<void> {
     const tab = tabByPath(path);
     if (!tab) return;
     let actual = disk;
@@ -1507,8 +1434,7 @@ export const useStore = create<AppState>((set, get) => {
       current.kind === "http"
         ? requests.length === 0
           ? null
-          : current.selectedIndex !== null &&
-              current.selectedIndex < requests.length
+          : current.selectedIndex !== null && current.selectedIndex < requests.length
             ? current.selectedIndex
             : 0
         : current.selectedIndex;
@@ -1618,8 +1544,7 @@ export const useStore = create<AppState>((set, get) => {
         if (!get().tabs.some((tab) => tab.dirty)) break;
         if (!(await saveAllDirty())) return false;
       }
-      return get().conflicts.length === 0
-        && !get().tabs.some((tab) => tab.dirty);
+      return get().conflicts.length === 0 && !get().tabs.some((tab) => tab.dirty);
     })();
     closingFlush = run;
     try {
@@ -1642,15 +1567,12 @@ export const useStore = create<AppState>((set, get) => {
     const remaining = oldTabs.filter((_, index) => index !== closedIndex);
     let activePath = get().activePath;
     if (activePath === tab.path) {
-      activePath =
-        remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
+      activePath = remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
     }
     set({
       tabs: remaining,
       activePath,
-      conflicts: get().conflicts.filter(
-        (conflict) => !samePath(conflict.path, tab.path),
-      ),
+      conflicts: get().conflicts.filter((conflict) => !samePath(conflict.path, tab.path)),
     });
     persistTabs();
     // Drop the closed file from the editor layout; an emptied window is
@@ -1659,9 +1581,7 @@ export const useStore = create<AppState>((set, get) => {
   }
 
   async function reloadConflict(path: string): Promise<void> {
-    const conflict = get().conflicts.find((entry) =>
-      samePath(entry.path, path),
-    );
+    const conflict = get().conflicts.find((entry) => samePath(entry.path, path));
     const tab = tabByPath(path);
     if (!conflict) return;
     if (!tab) {
@@ -1689,9 +1609,7 @@ export const useStore = create<AppState>((set, get) => {
   }
 
   function keepConflict(path: string): void {
-    const conflict = get().conflicts.find((entry) =>
-      samePath(entry.path, path),
-    );
+    const conflict = get().conflicts.find((entry) => samePath(entry.path, path));
     if (!conflict) return;
     // Accept the observed disk version as the save expectation: the next
     // protected save may deliberately overwrite it with the buffer.
@@ -1706,13 +1624,8 @@ export const useStore = create<AppState>((set, get) => {
     removeTab(path);
   }
 
-  async function applyMerged(
-    path: string,
-    merged: string,
-  ): Promise<MergeApplyResult> {
-    const conflict = get().conflicts.find((entry) =>
-      samePath(entry.path, path),
-    );
+  async function applyMerged(path: string, merged: string): Promise<MergeApplyResult> {
+    const conflict = get().conflicts.find((entry) => samePath(entry.path, path));
     const tab = tabByPath(path);
     if (!conflict || !tab) return "missing";
     if (tab.content !== conflict.bufferContent) {
@@ -1742,11 +1655,7 @@ export const useStore = create<AppState>((set, get) => {
     patchTab(path, { content: merged, dirty: true });
     scheduleRefresh(path);
     try {
-      const outcome = await api.saveFile(
-        path,
-        merged,
-        conflict.diskContent,
-      );
+      const outcome = await api.saveFile(path, merged, conflict.diskContent);
       if (outcome.status === "conflict") {
         const current = tabByPath(path);
         if (current) {
@@ -1984,9 +1893,7 @@ export const useStore = create<AppState>((set, get) => {
         // settings.toml is the source of truth over localStorage.
         applySkin(settings.skin);
         const osLocale =
-          settings.language === "auto"
-            ? await api.systemLocale().catch(() => null)
-            : null;
+          settings.language === "auto" ? await api.systemLocale().catch(() => null) : null;
         rememberSystemLocale(osLocale);
         applyLanguage(settings.language, osLocale);
       } catch {
@@ -2017,9 +1924,7 @@ export const useStore = create<AppState>((set, get) => {
           if (rawRoots) {
             const parsed: unknown = JSON.parse(rawRoots);
             if (Array.isArray(parsed)) {
-              const legacy = parsed.filter(
-                (r): r is string => typeof r === "string",
-              );
+              const legacy = parsed.filter((r): r is string => typeof r === "string");
               if (legacy.length > 0) {
                 roots = await api.migrateWorkspaceRoots(legacy);
               }
@@ -2039,9 +1944,7 @@ export const useStore = create<AppState>((set, get) => {
         if (rawTabs) {
           const parsed: unknown = JSON.parse(rawTabs);
           if (Array.isArray(parsed)) {
-            paths = parsed.filter(
-              (p): p is string => typeof p === "string",
-            );
+            paths = parsed.filter((p): p is string => typeof p === "string");
           }
         } else {
           const lastFile = localStorage.getItem(LS_LAST_FILE);
@@ -2055,9 +1958,7 @@ export const useStore = create<AppState>((set, get) => {
         // Prefer the remembered active tab, else the last one opened.
         const remembered = localStorage.getItem(LS_ACTIVE);
         const target =
-          remembered && paths.includes(remembered)
-            ? remembered
-            : paths[paths.length - 1];
+          remembered && paths.includes(remembered) ? remembered : paths[paths.length - 1];
         if (target) {
           const match = get().tabs.find((tab) => tab.path === target);
           if (match) {
@@ -2103,16 +2004,13 @@ export const useStore = create<AppState>((set, get) => {
           mergeBase: opened.content,
           lastDiskContent: opened.content,
           requests: kind === "http" ? opened.requests : [],
-          selectedIndex:
-            kind === "http" && opened.requests.length > 0 ? 0 : null,
-          environments:
-            kind === "http" || kind === "env" ? opened.environments : [],
+          selectedIndex: kind === "http" && opened.requests.length > 0 ? 0 : null,
+          environments: kind === "http" || kind === "env" ? opened.environments : [],
           // Remembered per-file choice wins over the backend auto-select;
           // a stale name (env removed from the file) falls back to it.
           activeEnv:
             kind === "http" || kind === "env"
-              ? envByFile[opened.path] &&
-                opened.environments.includes(envByFile[opened.path])
+              ? envByFile[opened.path] && opened.environments.includes(envByFile[opened.path])
                 ? envByFile[opened.path]
                 : opened.active_environment
               : null,
@@ -2167,18 +2065,15 @@ export const useStore = create<AppState>((set, get) => {
       suspendedSavePaths.add(key);
       try {
         if (tab.dirty) {
-          const choice = await message(
-            i18n.t("store.closeTabMessage", { file: tab.fileName }),
-            {
-              title: i18n.t("store.closeTabTitle"),
-              kind: "warning",
-              buttons: {
-                yes: i18n.t("store.closeTabSave"),
-                no: i18n.t("store.closeTabDiscard"),
-                cancel: i18n.t("store.closeTabCancel"),
-              },
+          const choice = await message(i18n.t("store.closeTabMessage", { file: tab.fileName }), {
+            title: i18n.t("store.closeTabTitle"),
+            kind: "warning",
+            buttons: {
+              yes: i18n.t("store.closeTabSave"),
+              no: i18n.t("store.closeTabDiscard"),
+              cancel: i18n.t("store.closeTabCancel"),
             },
-          );
+          });
           if (choice !== "Save" && choice !== "Discard") {
             // Cancelled: resume the normal idle-save cadence.
             if (tabByPath(path)?.dirty) scheduleIdleSave(path);
@@ -2243,11 +2138,7 @@ export const useStore = create<AppState>((set, get) => {
       } catch (error) {
         return String(error);
       }
-      const merged = mergeImportEnvironment(
-        existing,
-        envName.trim() || "imported",
-        variables,
-      );
+      const merged = mergeImportEnvironment(existing, envName.trim() || "imported", variables);
       if (!merged.ok) {
         const key = {
           invalidJson: "import.errors.invalidJson",
@@ -2275,11 +2166,7 @@ export const useStore = create<AppState>((set, get) => {
 
     async newEnvironmentFile(dir) {
       const path = joinPath(dir, "http-client.env.json");
-      const failure = await get().createNewFile(
-        "env",
-        dir,
-        "http-client.env.json",
-      );
+      const failure = await get().createNewFile("env", dir, "http-client.env.json");
       // Second click: the file is already there — opening it fulfills
       // "create and open" instead of erroring. The message wording is
       // anchored by the Rust test in commands.rs.
@@ -2320,9 +2207,7 @@ export const useStore = create<AppState>((set, get) => {
 
     async addFolder() {
       try {
-        const roots = await api.pickWorkspaceRoot(
-          i18n.t("store.addFolderDialogTitle"),
-        );
+        const roots = await api.pickWorkspaceRoot(i18n.t("store.addFolderDialogTitle"));
         if (!roots) return;
         applyRoots(roots);
         await rescan();
@@ -2362,9 +2247,7 @@ export const useStore = create<AppState>((set, get) => {
         throw new Error(i18n.t("workspace.nothingToDelete"));
       }
       const roots = [...get().workspaceRoots];
-      const affectedTabs = get().tabs.filter(
-        (tab) => pathsTouchedBy([tab.path], paths).length > 0,
-      );
+      const affectedTabs = get().tabs.filter((tab) => pathsTouchedBy([tab.path], paths).length > 0);
       const previousBlocked = autoSaveBlocked;
       // Bar both scheduled and already-running autosaves until the
       // trash operation finishes: save_file creates missing files.
@@ -2382,10 +2265,7 @@ export const useStore = create<AppState>((set, get) => {
         if (deletedPaths.length > 0) {
           forceCloseTabsUnder(deletedPaths);
           const remainingRoots = get().workspaceRoots.filter(
-            (root) =>
-              !outcome.removed_roots.some((removed) =>
-                samePath(root, removed),
-              ),
+            (root) => !outcome.removed_roots.some((removed) => samePath(root, removed)),
           );
           if (remainingRoots.length !== get().workspaceRoots.length) {
             applyRoots(remainingRoots);
@@ -2475,8 +2355,7 @@ export const useStore = create<AppState>((set, get) => {
     async redoWorkspaceDelete() {
       const prefixes = [...lastUndoRestored];
       const dirty = get().tabs.filter(
-        (tab) =>
-          tab.dirty && pathsTouchedBy([tab.path], prefixes).length > 0,
+        (tab) => tab.dirty && pathsTouchedBy([tab.path], prefixes).length > 0,
       );
       if (dirty.length > 0) {
         // Re-tashing now would silently drop edits made after the undo.
@@ -2511,10 +2390,7 @@ export const useStore = create<AppState>((set, get) => {
         if (deletedPaths.length > 0) {
           forceCloseTabsUnder(deletedPaths);
           const remainingRoots = get().workspaceRoots.filter(
-            (root) =>
-              !outcome.removed_roots.some((removed) =>
-                samePath(root, removed),
-              ),
+            (root) => !outcome.removed_roots.some((removed) => samePath(root, removed)),
           );
           if (remainingRoots.length !== get().workspaceRoots.length) {
             applyRoots(remainingRoots);
@@ -2588,8 +2464,7 @@ export const useStore = create<AppState>((set, get) => {
       const next = get().history.filter((entry) => entry.id !== id);
       set({
         history: next,
-        selectedHistoryId:
-          get().selectedHistoryId === id ? null : get().selectedHistoryId,
+        selectedHistoryId: get().selectedHistoryId === id ? null : get().selectedHistoryId,
       });
       persistHistory(next);
     },
@@ -2608,9 +2483,7 @@ export const useStore = create<AppState>((set, get) => {
         return execute({ all: false });
       }
       const selected = tab.requests[tab.selectedIndex];
-      return selected
-        ? execute({ index: selected.index, all: false })
-        : execute({ all: false });
+      return selected ? execute({ index: selected.index, all: false }) : execute({ all: false });
     },
 
     runAll() {
@@ -2766,19 +2639,12 @@ useStore.subscribe((state, prev) => {
   const pathChanged = state.activePath !== prev.activePath;
   const rootsChanged = state.workspaceRoots !== prev.workspaceRoots;
   const settingsChanged = state.settings !== prev.settings;
-  if (
-    !pathChanged &&
-    !rootsChanged &&
-    !settingsChanged &&
-    state.tabs === prev.tabs
-  ) {
+  if (!pathChanged && !rootsChanged && !settingsChanged && state.tabs === prev.tabs) {
     return;
   }
   const tab = activeTab(state);
   const isHttp = tab?.kind === "http";
-  const outputKey = settingsChanged
-    ? outputSettingsKey(state.settings)
-    : refIndexOutputKey;
+  const outputKey = settingsChanged ? outputSettingsKey(state.settings) : refIndexOutputKey;
 
   if (pathChanged) {
     if (refIndexTimer !== null) {
@@ -2796,9 +2662,7 @@ useStore.subscribe((state, prev) => {
   // buffer's content changed (not for results/diagnostics patches).
   const contentChanged = tab?.content !== activeTab(prev)?.content;
   const signature =
-    isHttp && tab && contentChanged
-      ? responseRefSignature(tab.content)
-      : refIndexSignature;
+    isHttp && tab && contentChanged ? responseRefSignature(tab.content) : refIndexSignature;
   const refsChanged = signature !== refIndexSignature;
   const outputChanged = outputKey !== refIndexOutputKey;
   refIndexSignature = signature;
@@ -2811,6 +2675,5 @@ useStore.subscribe((state, prev) => {
 // Dev-only escape hatch mirroring `window.__monaco`: CDP probes drive
 // store actions (save/flush/check) without depending on layout details.
 if (import.meta.env.DEV) {
-  (window as unknown as { __httpcStore?: typeof useStore }).__httpcStore =
-    useStore;
+  (window as unknown as { __httpcStore?: typeof useStore }).__httpcStore = useStore;
 }

@@ -61,10 +61,7 @@ export function WorkspaceSettings({
         />
       </SettingsSection>
 
-      <SettingsSection
-        title={t("settings.workspace.title")}
-        hint={t("settings.workspace.hint")}
-      >
+      <SettingsSection title={t("settings.workspace.title")} hint={t("settings.workspace.hint")}>
         <Textarea
           rows={6}
           value={ignoredText}

@@ -44,10 +44,7 @@ export function LogsView({ logs }: { logs: ScriptLog[] }) {
 
 function LogEntry({ entry }: { entry: ScriptLog }) {
   const { t } = useTranslation();
-  const analysis = useMemo(
-    () => analyzeLogMessage(entry.message),
-    [entry.message],
-  );
+  const analysis = useMemo(() => analyzeLogMessage(entry.message), [entry.message]);
   const [showFormatted, setShowFormatted] = useState(true);
   const [expanded, setExpanded] = useState(true);
   const { copiedKey, copy } = useCopyFeedback();
@@ -67,17 +64,13 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
   };
 
   return (
-    <div
-      className={`log-entry log-${entry.level}${expanded ? "" : " collapsed"}`}
-    >
+    <div className={`log-entry log-${entry.level}${expanded ? "" : " collapsed"}`}>
       <div className="log-head" onClick={onHeadClick}>
         <button
           type="button"
           className="log-chevron"
           aria-expanded={expanded}
-          aria-label={
-            expanded ? t("logs.collapseAria") : t("logs.expandAria")
-          }
+          aria-label={expanded ? t("logs.collapseAria") : t("logs.expandAria")}
           title={expanded ? t("common.collapse") : t("common.expand")}
           onClick={toggleExpanded}
         >
@@ -90,16 +83,10 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
             {entry.phase ? ` · ${entry.phase}` : ""}
           </span>
         )}
-        {analysis.kind !== "text" && (
-          <span className="log-kind">{KIND_LABEL[analysis.kind]}</span>
-        )}
+        {analysis.kind !== "text" && <span className="log-kind">{KIND_LABEL[analysis.kind]}</span>}
         <span className="toolbar-spacer" />
         {analysis.canToggle && (
-          <div
-            className="body-seg"
-            role="group"
-            aria-label={t("logs.formatAria")}
-          >
+          <div className="body-seg" role="group" aria-label={t("logs.formatAria")}>
             <button
               type="button"
               className={showFormatted ? "on" : ""}
@@ -125,11 +112,7 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
           aria-label={t("logs.copyRaw")}
           onClick={() => void copy(entry.message, "log")}
         >
-          {copiedKey === "log" ? (
-            <IconCheck size={13} />
-          ) : (
-            <IconCopy size={13} />
-          )}
+          {copiedKey === "log" ? <IconCheck size={13} /> : <IconCopy size={13} />}
         </button>
       </div>
 
@@ -154,10 +137,7 @@ function LogEntry({ entry }: { entry: ScriptLog }) {
         ) : analysis.kind === "image" && analysis.imageSrc ? (
           <ImagePreview src={analysis.imageSrc} />
         ) : analysis.formatted !== "" && analysis.language ? (
-          <HighlightedCode
-            text={analysis.formatted}
-            language={analysis.language}
-          />
+          <HighlightedCode text={analysis.formatted} language={analysis.language} />
         ) : (
           <RawText text={entry.message} />
         )}
@@ -208,9 +188,7 @@ function HighlightedCode({ text, language }: HighlightedCodeProps) {
   const html = rendered?.key === key ? rendered.html : null;
   const gutter = useMemo(() => {
     const lines = text.split(/\r\n|\r|\n/).length;
-    return Array.from({ length: lines }, (_, index) => String(index + 1)).join(
-      "\n",
-    );
+    return Array.from({ length: lines }, (_, index) => String(index + 1)).join("\n");
   }, [text]);
 
   return (

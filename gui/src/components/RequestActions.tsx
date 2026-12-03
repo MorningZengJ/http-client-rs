@@ -1,10 +1,5 @@
 import { Menu } from "@mantine/core";
-import {
-  IconArrowUpRight,
-  IconCopy,
-  IconPlayerPlay,
-  IconTerminal,
-} from "@tabler/icons-react";
+import { IconArrowUpRight, IconCopy, IconPlayerPlay, IconTerminal } from "@tabler/icons-react";
 import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { toCurl } from "../curl";
@@ -64,10 +59,7 @@ export function RequestActionItems({ entry }: { entry: HistoryEntry }): ReactNod
       >
         {t("requestActions.copyCurl")}
       </Menu.Item>
-      <Menu.Item
-        leftSection={<IconCopy size={14} />}
-        onClick={() => void copyText(request.url)}
-      >
+      <Menu.Item leftSection={<IconCopy size={14} />} onClick={() => void copyText(request.url)}>
         {t("requestActions.copyUrl")}
       </Menu.Item>
     </>

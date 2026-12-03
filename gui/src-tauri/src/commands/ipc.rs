@@ -220,11 +220,9 @@ pub(super) fn validate_output_changes(
             // Relative output dirs resolve under a configured root.
             return Ok(());
         }
-        policy
-            .ensure(path, &roots, "write")
-            .map_err(|error| {
-                IpcError::new("file_access_denied", format!("{label}: {error}")).with_path(new)
-            })
+        policy.ensure(path, &roots, "write").map_err(|error| {
+            IpcError::new("file_access_denied", format!("{label}: {error}")).with_path(new)
+        })
     };
     check(
         &current.response_output.dir,

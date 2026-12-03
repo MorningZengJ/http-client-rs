@@ -1,15 +1,8 @@
 import { useMemo, useState } from "react";
 import { ActionIcon, Button, Text, TextInput, Tooltip } from "@mantine/core";
-import {
-  IconArrowBackUp,
-  IconPlus,
-  IconSearch,
-} from "@tabler/icons-react";
+import { IconArrowBackUp, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
-import {
-  formatBinding,
-  normalizeBinding,
-} from "../../../editor/shortcuts";
+import { formatBinding, normalizeBinding } from "../../../editor/shortcuts";
 import {
   COMMANDS,
   COMMANDS_BY_ID,
@@ -24,12 +17,7 @@ import {
   resolveKeymap,
 } from "../../../keymap/keymap";
 import { detectOs } from "../../../keymap/os";
-import {
-  SettingsRow,
-  SettingsSection,
-  SettingsStatus,
-  stField,
-} from "../primitives";
+import { SettingsRow, SettingsSection, SettingsStatus, stField } from "../primitives";
 import { KeyBindingInput } from "../widgets";
 import type { SectionProps } from "./sectionProps";
 
@@ -120,15 +108,9 @@ export function ShortcutSettings({ draft, patch }: SectionProps) {
               const isDefault =
                 JSON.stringify(bindings.map(normalizeBinding)) ===
                 JSON.stringify(defaults.map(normalizeBinding));
-              const rowConflicts = conflicts.filter((conflict) =>
-                conflict.commandIds.includes(id),
-              );
+              const rowConflicts = conflicts.filter((conflict) => conflict.commandIds.includes(id));
               return (
-                <SettingsRow
-                  key={id}
-                  label={t(command.labelKey)}
-                  description={t(command.descKey)}
-                >
+                <SettingsRow key={id} label={t(command.labelKey)} description={t(command.descKey)}>
                   <div className="kb-control">
                     {bindings.map((binding, index) => (
                       <KeyBindingInput
@@ -146,9 +128,7 @@ export function ShortcutSettings({ draft, patch }: SectionProps) {
                           }
                           setBindings(
                             id,
-                            bindings.map((value, position) =>
-                              position === index ? next : value,
-                            ),
+                            bindings.map((value, position) => (position === index ? next : value)),
                           );
                         }}
                       />
@@ -202,9 +182,7 @@ export function ShortcutSettings({ draft, patch }: SectionProps) {
                         <SettingsStatus tone="error">
                           {t("settings.shortcuts.conflictDetail", {
                             binding: formatBinding(conflict.binding),
-                            commands: conflict.commandIds
-                              .map(labelFor)
-                              .join(" / "),
+                            commands: conflict.commandIds.map(labelFor).join(" / "),
                           })}
                         </SettingsStatus>
                       </div>

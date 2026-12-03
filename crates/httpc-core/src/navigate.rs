@@ -90,19 +90,11 @@ pub fn variable_definition(
 /// against the `.http` file's directory, substituting `{{…}}` from the
 /// given variables. `None` when substitution fails or the file is
 /// missing — no jump rather than a dead link.
-pub fn resolve_file_reference(
-    http_path: &Path,
-    reference: &str,
-    vars: &VarMap,
-) -> Option<PathBuf> {
+pub fn resolve_file_reference(http_path: &Path, reference: &str, vars: &VarMap) -> Option<PathBuf> {
     let expanded = vars::substitute(reference, vars).ok()?;
     let base = http_path.parent().unwrap_or_else(|| Path::new("."));
     let path = base.join(expanded.trim());
-    if path.is_file() {
-        Some(path)
-    } else {
-        None
-    }
+    if path.is_file() { Some(path) } else { None }
 }
 
 /// Line/column of `"name"` as a key inside one block of the session
@@ -190,8 +182,8 @@ mod tests {
         );
         let content = fs::read_to_string(&http).unwrap();
 
-        let def = variable_definition(&http, &content, "token", Some("dev"))
-            .expect("definition exists");
+        let def =
+            variable_definition(&http, &content, "token", Some("dev")).expect("definition exists");
         assert_eq!(def.file, http, "in-file rule beats the env file");
         assert_eq!(def.line, 1, "0-based line of the `> token` rule");
         assert!(def.column > 0);

@@ -85,14 +85,8 @@ export function locateHistoryRequest(
     return summaries.find((summary) => summary.name === name);
   }
   return (
-    summaries.find(
-      (summary) =>
-        summary.method === request.method && summary.url === request.url,
-    ) ??
-    summaries.find(
-      (summary) =>
-        summary.method === request.method && summary.line === request.line,
-    )
+    summaries.find((summary) => summary.method === request.method && summary.url === request.url) ??
+    summaries.find((summary) => summary.method === request.method && summary.line === request.line)
   );
 }
 

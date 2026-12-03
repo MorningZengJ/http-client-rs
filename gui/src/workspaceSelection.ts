@@ -10,10 +10,7 @@ export interface FlatNode {
 }
 
 /** Depth-first rows, only descending into expanded directories. */
-export function flattenVisible(
-  nodes: WorkspaceNode[],
-  expanded: ReadonlySet<string>,
-): FlatNode[] {
+export function flattenVisible(nodes: WorkspaceNode[], expanded: ReadonlySet<string>): FlatNode[] {
   const out: FlatNode[] = [];
   const walk = (list: WorkspaceNode[], depth: number) => {
     for (const node of list) {
@@ -33,11 +30,7 @@ export function flattenVisible(
 }
 
 /** Inclusive visible range between two rows, regardless of direction. */
-export function rangePaths(
-  flat: FlatNode[],
-  anchor: string,
-  target: string,
-): string[] | null {
+export function rangePaths(flat: FlatNode[], anchor: string, target: string): string[] | null {
   const a = flat.findIndex((node) => node.path === anchor);
   const b = flat.findIndex((node) => node.path === target);
   if (a < 0 || b < 0) return null;
@@ -59,17 +52,12 @@ export function topmostPaths(paths: Iterable<string>): string[] {
     unique.push(path);
   }
   return unique.filter(
-    (path) =>
-      !unique.some(
-        (other) => other !== path && isPathWithin(path, other),
-      ),
+    (path) => !unique.some((other) => other !== path && isPathWithin(path, other)),
   );
 }
 
 /** Every node in the full tree (collapsed subtrees included), by path. */
-export function indexNodes(
-  nodes: WorkspaceNode[],
-): Map<string, WorkspaceNode> {
+export function indexNodes(nodes: WorkspaceNode[]): Map<string, WorkspaceNode> {
   const map = new Map<string, WorkspaceNode>();
   const walk = (list: WorkspaceNode[]) => {
     for (const node of list) {
@@ -93,13 +81,8 @@ export interface RootEntry {
  * order, tolerates case/separator differences, and flags stale roots
  * (`node === null`) so the tree can show them for removal.
  */
-export function rootEntries(
-  roots: string[],
-  nodes: WorkspaceNode[],
-): RootEntry[] {
-  const scanned = new Map(
-    nodes.map((node) => [normalizePath(node.path), node]),
-  );
+export function rootEntries(roots: string[], nodes: WorkspaceNode[]): RootEntry[] {
+  const scanned = new Map(nodes.map((node) => [normalizePath(node.path), node]));
   return roots.map((root) => ({
     root,
     node: scanned.get(normalizePath(root)) ?? null,
@@ -120,11 +103,6 @@ export function collapseSelection(
 }
 
 /** Subset of `paths` that lives under one of the `prefixes`. */
-export function pathsTouchedBy(
-  paths: string[],
-  prefixes: string[],
-): string[] {
-  return paths.filter((path) =>
-    prefixes.some((prefix) => isPathWithin(path, prefix)),
-  );
+export function pathsTouchedBy(paths: string[], prefixes: string[]): string[] {
+  return paths.filter((path) => prefixes.some((prefix) => isPathWithin(path, prefix)));
 }

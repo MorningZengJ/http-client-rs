@@ -1,12 +1,5 @@
 import type { ReactNode } from "react";
-import {
-  Button,
-  ColorInput,
-  NumberInput,
-  Select,
-  Switch,
-  TextInput,
-} from "@mantine/core";
+import { Button, ColorInput, NumberInput, Select, Switch, TextInput } from "@mantine/core";
 import { IconFolderOpen } from "@tabler/icons-react";
 import { api } from "../../api";
 
@@ -87,9 +80,7 @@ export function SettingsRow({
     <div className={stacked ? "settings-row stacked" : "settings-row"}>
       <div className="settings-row-info">
         <div className="settings-row-label">{label}</div>
-        {description ? (
-          <div className="settings-row-desc">{description}</div>
-        ) : null}
+        {description ? <div className="settings-row-desc">{description}</div> : null}
       </div>
       <div className="settings-row-control">{children}</div>
     </div>
@@ -201,11 +192,7 @@ export function SettingsColorInput({
  * Mantine v9 dropped `clampOnBlur`, so range validation lives here
  * (typing stays free; the value settles before it can be saved).
  */
-export function clampOnBlur(
-  min: number,
-  max: number,
-  apply: (value: number) => void,
-) {
+export function clampOnBlur(min: number, max: number, apply: (value: number) => void) {
   return (event: { currentTarget: { value: string } }) => {
     const parsed = Number(event.currentTarget.value);
     const value = Number.isFinite(parsed) ? Math.round(parsed) : min;
@@ -322,12 +309,7 @@ export function SettingsPathPicker({
       >
         {browseLabel}
       </Button>
-      <Button
-        size="xs"
-        variant="subtle"
-        disabled={value === ""}
-        onClick={() => onChange("")}
-      >
+      <Button size="xs" variant="subtle" disabled={value === ""} onClick={() => onChange("")}>
         {clearLabel}
       </Button>
     </div>
@@ -342,7 +324,5 @@ export function SettingsStatus({
   tone?: "muted" | "success" | "error" | "warning";
   children: ReactNode;
 }) {
-  return (
-    <div className={`settings-status settings-status--${tone}`}>{children}</div>
-  );
+  return <div className={`settings-status settings-status--${tone}`}>{children}</div>;
 }

@@ -2057,7 +2057,6 @@ dependencies = [
  "clap",
  "colored",
  "httpc-core",
- "serde_json",
  "tokio",
 ]
 

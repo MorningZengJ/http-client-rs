@@ -20,28 +20,21 @@ export function describeRunError(error: RunErrorDto): string {
 /** One stack line: `    at fn (file:line:col)` / file-only variant. */
 export function formatFrame(frame: ScriptFrame): string {
   const location = `${frame.file}:${frame.line}:${frame.column}`;
-  return frame.function
-    ? `    at ${frame.function} (${location})`
-    : `    at ${location}`;
+  return frame.function ? `    at ${frame.function} (${location})` : `    at ${location}`;
 }
 
 /** Internal/remote frames have no editor to jump to. */
 export function isLocalFrame(frame: ScriptFrame): boolean {
   const file = frame.file;
   return (
-    file !== "eval_script" &&
-    !file.includes("<") &&
-    !file.includes(">") &&
-    !/^https?:/i.test(file)
+    file !== "eval_script" && !file.includes("<") && !file.includes(">") && !/^https?:/i.test(file)
   );
 }
 
 /** `GET url (3 headers, 128 B)` / `200 url (…)` for a trace summary;
  *  `null` when the summary carries nothing to show. */
 export function traceSummaryText(summary: TraceSummary): string | null {
-  const head =
-    summary.method ??
-    (summary.status != null ? String(summary.status) : "");
+  const head = summary.method ?? (summary.status != null ? String(summary.status) : "");
   const url = summary.url ?? "";
   if (!head && !url) return null;
   const coords = `${head} ${url}`.trim();

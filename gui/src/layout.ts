@@ -15,20 +15,10 @@ import {
  * The editor is always the center; the status bar is fixed chrome.
  */
 
-export type ToolId =
-  | "workspace"
-  | "requests"
-  | "response"
-  | "notifications"
-  | "console";
+export type ToolId = "workspace" | "requests" | "response" | "notifications" | "console";
 export type EdgeId = "left" | "right" | "bottom";
 export type ZoneId =
-  | "leftTop"
-  | "leftBottom"
-  | "rightTop"
-  | "rightBottom"
-  | "bottomLeft"
-  | "bottomRight";
+  "leftTop" | "leftBottom" | "rightTop" | "rightBottom" | "bottomLeft" | "bottomRight";
 
 export const ZONES: ZoneId[] = [
   "leftTop",
@@ -123,10 +113,7 @@ export const TOOLS = {
     icon: IconTerminal,
     defaultZone: "bottomRight",
   },
-} as const satisfies Record<
-  ToolId,
-  { titleKey: string; icon: TablerIcon; defaultZone: ZoneId }
->;
+} as const satisfies Record<ToolId, { titleKey: string; icon: TablerIcon; defaultZone: ZoneId }>;
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
 
@@ -242,9 +229,7 @@ const isToolId = (v: unknown): v is ToolId => typeof v === "string" && v in TOOL
 const finite = (v: unknown, fallback: number) =>
   typeof v === "number" && Number.isFinite(v) && v > 0 ? v : fallback;
 const oneOf = <T extends string>(v: unknown, allowed: readonly T[], fallback: T): T =>
-  typeof v === "string" && (allowed as readonly string[]).includes(v)
-    ? (v as T)
-    : fallback;
+  typeof v === "string" && (allowed as readonly string[]).includes(v) ? (v as T) : fallback;
 const sanitizeExpandedPaths = (v: unknown): string[] =>
   Array.isArray(v)
     ? [...new Set(v.filter((x): x is string => typeof x === "string" && x.length > 0))].sort()
@@ -310,86 +295,6 @@ function migrateLegacy(base: LayoutPersist): LayoutPersist {
 }
 
 /**
- * Convert the never-shipped v1 payload (3 edges, one stack each) into
- * the six-zone model: first tool of an edge → its top/left zone, the
- * rest → bottom/right zone. Keeps any arrangement the user already made.
- */
-export function fromV1(parsed: Record<string, unknown>): LayoutPersist | null {
-  const raw = parsed.edges;
-  if (typeof raw !== "object" || raw === null) return null;
-  const take = (v: unknown): ToolId[] =>
-    Array.isArray(v) ? v.filter(isToolId) : [];
-  const l = take((raw as Record<string, unknown>).left);
-  const r = take((raw as Record<string, unknown>).right);
-  const b = take((raw as Record<string, unknown>).bottom);
-
-  const zones = {} as Record<ZoneId, ToolId[]>;
-  const seen = new Set<ToolId>();
-  const unique = (list: ToolId[]) => {
-    const out: ToolId[] = [];
-    for (const id of list) {
-      if (!seen.has(id)) {
-        seen.add(id);
-        out.push(id);
-      }
-    }
-    return out;
-  };
-  const lu = unique(l);
-  const ru = unique(r);
-  const bu = unique(b);
-  zones.leftTop = lu.slice(0, 1);
-  zones.leftBottom = lu.slice(1);
-  zones.rightTop = ru.slice(0, 1);
-  zones.rightBottom = ru.slice(1);
-  zones.bottomLeft = bu.slice(0, 1);
-  zones.bottomRight = bu.slice(1);
-  for (const id of TOOL_IDS) {
-    if (!seen.has(id)) zones[TOOLS[id].defaultZone].push(id);
-  }
-
-  const visible = {} as Record<ToolId, boolean>;
-  for (const id of TOOL_IDS) {
-    const v = (parsed.visible as Record<string, unknown> | undefined)?.[id];
-    visible[id] = typeof v === "boolean" ? v : isDefaultVisible(id);
-  }
-
-  const es = parsed.edgeSize as Record<string, unknown> | undefined;
-  const edgeSize = {
-    left: finite(es?.left, EDGE_DEFAULTS.left),
-    right: finite(es?.right, EDGE_DEFAULTS.right),
-    bottom:
-      typeof es?.bottom === "number" && Number.isFinite(es.bottom) && es.bottom > 0
-        ? es.bottom
-        : null,
-  };
-
-  const stackSize: Partial<Record<ToolId, number>> = {};
-  const ss = parsed.stackSize as Record<string, unknown> | undefined;
-  if (typeof ss === "object" && ss !== null) {
-    for (const id of TOOL_IDS) {
-      const n = ss[id];
-      if (typeof n === "number" && Number.isFinite(n) && n > 0) stackSize[id] = n;
-    }
-  }
-  return {
-    v: 2,
-    zones,
-    visible,
-    edgeSize,
-    zoneSize: { left: null, right: null, bottom: null },
-    stackSize,
-    expandedPaths: [],
-    respView: "body",
-    reqView: "headers",
-    reqCollapsed: false,
-    respCollapsed: false,
-    sectionSize: null,
-    historySize: null,
-  };
-}
-
-/**
  * Validate a payload. A tool listed on two zones is repaired by keeping
  * the first occurrence and re-homing the duplicate to its default zone.
  * Anything unusable falls back to defaults — silent, per store.ts policy.
@@ -398,7 +303,6 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
   if (typeof parsed !== "object" || parsed === null) return null;
   const p = parsed as Partial<LayoutPersist> & Record<string, unknown>;
   const v = p.v as unknown;
-  if (v === 1) return sanitize(fromV1(p));
   if (v !== 2 || typeof p.zones !== "object" || p.zones === null) return null;
 
   const zones = {} as Record<ZoneId, ToolId[]>;
@@ -426,7 +330,6 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
   const rawVisible = p.visible as Record<string, unknown> | undefined;
   const legacyReqVisible = rawVisible?.request === true;
   const legacyHistVisible = rawVisible?.history === true;
-  // (v1 never shipped, so fromV1's payload skips this OR — accepted.)
   // Tools absent from the payload (vanished, or introduced by an app
   // upgrade) return to their default zone.
   const introduced: ToolId[] = [];
@@ -450,10 +353,7 @@ export function sanitize(parsed: unknown): LayoutPersist | null {
 
   const visible = {} as Record<ToolId, boolean>;
   for (const id of TOOL_IDS) {
-    visible[id] =
-      typeof p.visible?.[id] === "boolean"
-        ? p.visible[id]
-        : isDefaultVisible(id);
+    visible[id] = typeof p.visible?.[id] === "boolean" ? p.visible[id] : isDefaultVisible(id);
   }
   // An introduced tool never steals its zone from a tool the payload
   // already shows there — it lands hidden until toggled (Alt+N / stripe).
@@ -565,10 +465,7 @@ function loadLayout(): LayoutPersist {
 }
 
 /** Tools assigned to an edge (both zones), in top→bottom order. */
-export function edgeTools(
-  layout: Pick<LayoutPersist, "zones">,
-  edge: EdgeId,
-): ToolId[] {
+export function edgeTools(layout: Pick<LayoutPersist, "zones">, edge: EdgeId): ToolId[] {
   const [a, b] = EDGE_ZONES[edge];
   return [...layout.zones[a], ...layout.zones[b]];
 }
@@ -613,11 +510,7 @@ function reclampSizes(p: LayoutPersist): LayoutPersist {
     const h = out.edgeSize.bottom ?? BOTTOM_DEFAULT;
     out.edgeSize.bottom = clamp(h, 140, Math.max(140, vh - 160));
     if (out.zoneSize.bottom != null) {
-      out.zoneSize.bottom = clamp(
-        out.zoneSize.bottom,
-        160,
-        Math.max(160, vw - 160),
-      );
+      out.zoneSize.bottom = clamp(out.zoneSize.bottom, 160, Math.max(160, vw - 160));
     }
   }
   if (out.zoneSize.left != null) {
@@ -648,10 +541,7 @@ export function persistOf(
 ): LayoutPersist {
   return {
     v: 2,
-    zones: Object.fromEntries(ZONES.map((z) => [z, [...p.zones[z]]])) as Record<
-      ZoneId,
-      ToolId[]
-    >,
+    zones: Object.fromEntries(ZONES.map((z) => [z, [...p.zones[z]]])) as Record<ZoneId, ToolId[]>,
     visible: { ...p.visible },
     edgeSize: { ...p.edgeSize },
     zoneSize: { ...p.zoneSize },
@@ -825,11 +715,9 @@ export const useLayout = create<LayoutState>((set, get) => {
         apply({ respCollapsed: next, reqCollapsed: next ? false : reqCollapsed });
       }
     },
-    setSectionSize: (size, persist = true) =>
-      apply({ sectionSize: Math.round(size) }, persist),
+    setSectionSize: (size, persist = true) => apply({ sectionSize: Math.round(size) }, persist),
     clearSectionSize: () => apply({ sectionSize: null }),
-    setHistorySize: (size, persist = true) =>
-      apply({ historySize: Math.round(size) }, persist),
+    setHistorySize: (size, persist = true) => apply({ historySize: Math.round(size) }, persist),
     clearHistorySize: () => apply({ historySize: null }),
 
     beginDrag: (id, x, y) => {
@@ -894,9 +782,7 @@ export function dropZoneRects(
       const hi = edge === "bottom" ? body.right - 80 : bottomY - 40;
       if (c > lo && c < hi) return c;
     }
-    return edge === "bottom"
-      ? body.left + body.width / 2
-      : body.top + sideH / 2;
+    return edge === "bottom" ? body.left + body.width / 2 : body.top + sideH / 2;
   };
 
   const ls = splitOf("left");
@@ -914,8 +800,7 @@ export function dropZoneRects(
 
 /** Bottom strip owns the corners; then left, then right (old zoneAt order). */
 function hitZone(rects: DropRects, x: number, y: number): ZoneId | null {
-  const inside = (r: ZoneRect) =>
-    x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
+  const inside = (r: ZoneRect) => x >= r.x && x < r.x + r.w && y >= r.y && y < r.y + r.h;
   for (const z of EDGE_ZONES.bottom) if (inside(rects[z])) return z;
   for (const z of EDGE_ZONES.left) if (inside(rects[z])) return z;
   for (const z of EDGE_ZONES.right) if (inside(rects[z])) return z;

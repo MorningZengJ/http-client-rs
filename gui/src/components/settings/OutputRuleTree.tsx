@@ -1,10 +1,4 @@
-import {
-  Fragment,
-  useEffect,
-  useMemo,
-  useState,
-  type ReactNode,
-} from "react";
+import { Fragment, useEffect, useMemo, useState, type ReactNode } from "react";
 import { ActionIcon, Button, Group, Text, TextInput } from "@mantine/core";
 import { isTauri } from "@tauri-apps/api/core";
 import {
@@ -87,10 +81,7 @@ export function OutputRuleTree({
   }, [rootsKey, reloadSeq]);
 
   const index = useMemo(() => indexWorkspaceDirs(dirs ?? []), [dirs]);
-  const analysis = useMemo(
-    () => analyzeOutputRules(rules, roots, index),
-    [rules, roots, index],
-  );
+  const analysis = useMemo(() => analyzeOutputRules(rules, roots, index), [rules, roots, index]);
 
   // Start with the roots expanded so their first-level folders are
   // visible; deeper levels open on demand.
@@ -127,16 +118,8 @@ export function OutputRuleTree({
     const isExpanded = expanded.has(nodeKey);
     const explicit = analysis.explicit.get(nodeKey);
     const isOverride = explicit !== undefined;
-    const inherited = effectiveOutputPath(
-      analysis,
-      index,
-      defaultDir,
-      nodeKey,
-    );
-    const inheritedText =
-      inherited === ""
-        ? t("settings.workspace.rules.besideFile")
-        : inherited;
+    const inherited = effectiveOutputPath(analysis, index, defaultDir, nodeKey);
+    const inheritedText = inherited === "" ? t("settings.workspace.rules.besideFile") : inherited;
 
     return (
       <Fragment key={`${node.path}\u0000${depth}`}>
@@ -156,11 +139,7 @@ export function OutputRuleTree({
               }
               onClick={() => toggle(nodeKey)}
             >
-              {isExpanded ? (
-                <IconChevronDown size={14} />
-              ) : (
-                <IconChevronRight size={14} />
-              )}
+              {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
             </button>
           ) : (
             <span className="out-rule-chevron" />
@@ -186,13 +165,7 @@ export function OutputRuleTree({
             style={{ flex: 1, minWidth: 0 }}
             onChange={(event) =>
               onChange(
-                updateNodeOverride(
-                  rules,
-                  roots,
-                  index,
-                  node.path,
-                  event.currentTarget.value,
-                ),
+                updateNodeOverride(rules, roots, index, node.path, event.currentTarget.value),
               )
             }
           />
@@ -213,9 +186,7 @@ export function OutputRuleTree({
             disabled={!isOverride}
             title={t("settings.workspace.rules.reset")}
             aria-label={t("settings.workspace.rules.reset")}
-            onClick={() =>
-              onChange(updateNodeOverride(rules, roots, index, node.path, ""))
-            }
+            onClick={() => onChange(updateNodeOverride(rules, roots, index, node.path, ""))}
           >
             <IconArrowBackUp size={15} />
           </ActionIcon>
@@ -260,11 +231,7 @@ export function OutputRuleTree({
           <Text size="xs" c="red" style={{ flex: 1 }}>
             {t("settings.workspace.rules.loadFailed", { error: loadError })}
           </Text>
-          <Button
-            size="xs"
-            variant="subtle"
-            onClick={() => setReloadSeq((value) => value + 1)}
-          >
+          <Button size="xs" variant="subtle" onClick={() => setReloadSeq((value) => value + 1)}>
             {t("settings.workspace.rules.retry")}
           </Button>
         </Group>
@@ -274,10 +241,7 @@ export function OutputRuleTree({
           {t("settings.workspace.rules.noWorkspace")}
         </Text>
       ) : null}
-      {!loading &&
-      !loadError &&
-      roots.length > 0 &&
-      (dirs?.length ?? 0) === 0 ? (
+      {!loading && !loadError && roots.length > 0 && (dirs?.length ?? 0) === 0 ? (
         <Text size="xs" c="dimmed">
           {t("settings.workspace.rules.noDirs")}
         </Text>
@@ -288,12 +252,8 @@ export function OutputRuleTree({
           <div className="out-rule-head">
             <span className="out-rule-chevron" />
             <span className="out-rule-folder" />
-            <span className="out-rule-name">
-              {t("settings.workspace.rules.dirColumn")}
-            </span>
-            <span className="out-rule-path-head">
-              {t("settings.workspace.rules.pathColumn")}
-            </span>
+            <span className="out-rule-name">{t("settings.workspace.rules.dirColumn")}</span>
+            <span className="out-rule-path-head">{t("settings.workspace.rules.pathColumn")}</span>
             <span className="out-rule-icon-spacer" />
             <span className="out-rule-icon-spacer" />
           </div>

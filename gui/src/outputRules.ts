@@ -25,11 +25,7 @@ export type DirIndex = Map<string, DirIndexEntry>;
 /** Index every directory node by its normalized path. */
 export function indexWorkspaceDirs(dirs: WorkspaceNode[]): DirIndex {
   const index: DirIndex = new Map();
-  const walk = (
-    nodes: WorkspaceNode[],
-    parentKey: string | null,
-    depth: number,
-  ) => {
+  const walk = (nodes: WorkspaceNode[], parentKey: string | null, depth: number) => {
     for (const node of nodes) {
       if (!node.is_dir) continue;
       const key = normalizePath(node.path);
@@ -65,11 +61,7 @@ function joinUnderRoot(root: string, dir: string): string {
  * node; a relative dir is resolved under every mounted root. Rules that
  * match no listed directory are "unmanaged" and preserved verbatim.
  */
-export function ruleTargetKeys(
-  rule: OutputRule,
-  roots: string[],
-  index: DirIndex,
-): string[] {
+export function ruleTargetKeys(rule: OutputRule, roots: string[], index: DirIndex): string[] {
   const dir = trimConfigValue(rule.dir);
   if (dir === "") return [];
   const candidates = isAbsoluteConfigPath(dir)

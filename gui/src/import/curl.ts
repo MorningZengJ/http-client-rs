@@ -1,18 +1,11 @@
-import {
-  finishImport,
-  type ImportParseResult,
-  type ImportWarning,
-  warn,
-} from "./model";
+import { finishImport, type ImportParseResult, type ImportWarning, warn } from "./model";
 import { harEntriesToRequests } from "./har";
 
 /** `[code, message]` pairs returned by curlconverter. */
 export type CurlWarnings = [string, string][];
 
 /** Injectable curlconverter facade (tests pass a stub). */
-export type CurlToHar = (
-  input: string,
-) => [harJson: string, warnings: CurlWarnings];
+export type CurlToHar = (input: string) => [harJson: string, warnings: CurlWarnings];
 
 /** The WASM parser could not be loaded (missing assets / unsupported env). */
 class CurlRuntimeError extends Error {}
@@ -36,14 +29,16 @@ async function defaultConverter(): Promise<CurlToHar> {
  * parsed exclusively by curlconverter.
  */
 export function normalizeCurlInput(text: string): string {
-  return text
-    .replace(/^\uFEFF/, "")
-    .replace(/\r\n?/g, "\n")
-    // cmd.exe line continuation (`^`) and PowerShell's backtick.
-    .replace(/\^[ \t]*\n/g, "\\\n")
-    .replace(/`[ \t]*\n/g, "\\\n")
-    // Windows uses curl.exe; the Bash parser looks for `curl`.
-    .replace(/(^|[\n;&|])([ \t]*)curl\.exe\b/gi, "$1$2curl");
+  return (
+    text
+      .replace(/^\uFEFF/, "")
+      .replace(/\r\n?/g, "\n")
+      // cmd.exe line continuation (`^`) and PowerShell's backtick.
+      .replace(/\^[ \t]*\n/g, "\\\n")
+      .replace(/`[ \t]*\n/g, "\\\n")
+      // Windows uses curl.exe; the Bash parser looks for `curl`.
+      .replace(/(^|[\n;&|])([ \t]*)curl\.exe\b/gi, "$1$2curl")
+  );
 }
 
 function libraryWarnings(pairs: CurlWarnings, warnings: ImportWarning[]): void {
@@ -61,10 +56,7 @@ function libraryWarnings(pairs: CurlWarnings, warnings: ImportWarning[]): void {
  * multiple commands / `--next` / multiple URLs work without a custom
  * splitter.
  */
-export async function parseCurl(
-  text: string,
-  converter?: CurlToHar,
-): Promise<ImportParseResult> {
+export async function parseCurl(text: string, converter?: CurlToHar): Promise<ImportParseResult> {
   const input = text.replace(/^\uFEFF/, "").trim();
   if (input === "") {
     return { ok: false, error: { code: "emptyInput" } };

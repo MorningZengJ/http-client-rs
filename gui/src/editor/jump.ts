@@ -76,9 +76,5 @@ export function isResponseReferenceLine(line: string): boolean {
 
 /** The token under 0-based `column`, or `null`. */
 export function tokenAt(line: string, column: number): JumpToken | null {
-  return (
-    tokensInLine(line).find(
-      (token) => column >= token.start && column < token.end,
-    ) ?? null
-  );
+  return tokensInLine(line).find((token) => column >= token.start && column < token.end) ?? null;
 }

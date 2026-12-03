@@ -1,7 +1,4 @@
-import type {
-  ImportErrorCode,
-  ImportWarningCode,
-} from "./model";
+import type { ImportErrorCode, ImportWarningCode } from "./model";
 
 /**
  * Translation keys for converter warnings/errors. Converters emit codes

@@ -4,14 +4,10 @@
  * environment name → variable map; unrelated environments are preserved.
  */
 
-export type EnvMergeFailure =
-  | "invalidJson"
-  | "invalidDocument"
-  | "invalidEnvironment";
+export type EnvMergeFailure = "invalidJson" | "invalidDocument" | "invalidEnvironment";
 
 export type EnvMergeResult =
-  | { ok: true; text: string }
-  | { ok: false; reason: EnvMergeFailure; detail?: string };
+  { ok: true; text: string } | { ok: false; reason: EnvMergeFailure; detail?: string };
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value);

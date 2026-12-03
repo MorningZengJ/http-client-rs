@@ -85,8 +85,7 @@ export interface ImportResult {
 }
 
 export type ImportParseResult =
-  | { ok: true; result: ImportResult }
-  | { ok: false; error: ImportError };
+  { ok: true; result: ImportResult } | { ok: false; error: ImportError };
 
 const VARIABLE_RE = /\{\{\s*([^{}]+?)\s*\}\}/g;
 
@@ -110,11 +109,7 @@ export function collectVariableRefs(requests: ImportedRequest[]): string[] {
 }
 
 function warningKey(warning: ImportWarning): string {
-  return JSON.stringify([
-    warning.code,
-    warning.params ?? {},
-    warning.detail ?? "",
-  ]);
+  return JSON.stringify([warning.code, warning.params ?? {}, warning.detail ?? ""]);
 }
 
 /** Deduplicate warnings while keeping their original order. */

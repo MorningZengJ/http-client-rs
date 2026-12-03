@@ -208,7 +208,11 @@ fn json_defines(json: &Value, name: &str, environment: Option<&str>) -> bool {
         None => obj
             .iter()
             .filter(|(key, _)| *key != EXPOSE_TO_KEY)
-            .any(|(_, value)| value.as_object().is_some_and(|vars| vars.contains_key(name))),
+            .any(|(_, value)| {
+                value
+                    .as_object()
+                    .is_some_and(|vars| vars.contains_key(name))
+            }),
     }
 }
 
@@ -287,9 +291,9 @@ static EMPTY_VARS: LazyLock<VarMap> = LazyLock::new(VarMap::new);
 pub fn parse_var_assignments(assignments: &[String]) -> Result<VarMap> {
     let mut map = VarMap::new();
     for assignment in assignments {
-        let (key, value) = assignment.split_once('=').ok_or_else(|| {
-            HttpcError::InvalidVarAssignment(assignment.clone())
-        })?;
+        let (key, value) = assignment
+            .split_once('=')
+            .ok_or_else(|| HttpcError::InvalidVarAssignment(assignment.clone()))?;
         let key = key.trim();
         if key.is_empty() {
             return Err(HttpcError::InvalidVarAssignment(assignment.clone()));
@@ -455,10 +459,7 @@ mod tests {
 
         let envs = load_environments(&http).unwrap();
         let (_, vars) = resolve_environment(&envs, Some("dev")).unwrap();
-        assert_eq!(
-            vars.get("token").map(String::as_str),
-            Some("shared-secret")
-        );
+        assert_eq!(vars.get("token").map(String::as_str), Some("shared-secret"));
     }
 
     #[test]
@@ -507,10 +508,7 @@ mod tests {
         let (_, vars) = resolve_environment(&envs, Some("dev")).unwrap();
         // Shared key survives, private key wins the conflict.
         assert_eq!(vars.get("host").map(String::as_str), Some("http://shared"));
-        assert_eq!(
-            vars.get("token").map(String::as_str),
-            Some("private-token")
-        );
+        assert_eq!(vars.get("token").map(String::as_str), Some("private-token"));
     }
 
     #[test]
@@ -542,10 +540,7 @@ mod tests {
     #[test]
     fn multiple_environments_require_explicit_selection() {
         let ws = TempWorkspace::new();
-        ws.write(
-            SHARED_ENV_FILE,
-            r#"{"dev":{"h":"1"},"prod":{"h":"2"}}"#,
-        );
+        ws.write(SHARED_ENV_FILE, r#"{"dev":{"h":"1"},"prod":{"h":"2"}}"#);
         let http = ws.write("list.http", "GET http://x/\n");
         let envs = load_environments(&http).unwrap();
         assert!(matches!(
@@ -646,10 +641,7 @@ mod tests {
         let http = ws.write("api/nested/inner.http", "GET {{host}}/\n");
 
         let src = find_variable_source(&http, "host", None).expect("found");
-        assert_eq!(
-            src.file,
-            ws.root.join("api/nested/http-client.env.json")
-        );
+        assert_eq!(src.file, ws.root.join("api/nested/http-client.env.json"));
     }
 
     #[test]
@@ -688,10 +680,7 @@ mod tests {
     fn variable_source_skips_key_shaped_values() {
         let ws = TempWorkspace::new();
         // "host" appears as a VALUE first; the key is what must be found.
-        ws.write(
-            SHARED_ENV_FILE,
-            r#"{"dev":{"note":"host","host":"real"}}"#,
-        );
+        ws.write(SHARED_ENV_FILE, r#"{"dev":{"note":"host","host":"real"}}"#);
         let http = ws.write("list.http", "GET http://x/\n");
 
         let src = find_variable_source(&http, "host", Some("dev")).expect("found");
@@ -718,8 +707,7 @@ mod tests {
         let http = ws.write("list.http", "GET http://x/\n");
         assert!(find_variable_source(&http, "nope", None).is_none());
         assert!(
-            find_variable_source(&http, "expose-to", Some("dev")).is_none()
-                || true,
+            find_variable_source(&http, "expose-to", Some("dev")).is_none() || true,
             "reserved key lookup is not a jump target anyway"
         );
     }

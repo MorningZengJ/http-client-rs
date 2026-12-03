@@ -1,21 +1,12 @@
 import { monaco } from "./setup";
-import {
-  HTTP_THEME_ID,
-  buildHttpTheme,
-  resolveEditorColors,
-} from "./httpTheme";
+import { HTTP_THEME_ID, buildHttpTheme, resolveEditorColors } from "./httpTheme";
 import type { EditorColorScheme } from "../types";
 
 let themeDefined = false;
 
 /** Define/refresh the theme without touching live editors. */
-export function defineHttpTheme(
-  colors?: Partial<EditorColorScheme> | null,
-): void {
-  monaco.editor.defineTheme(
-    HTTP_THEME_ID,
-    buildHttpTheme(resolveEditorColors(colors)),
-  );
+export function defineHttpTheme(colors?: Partial<EditorColorScheme> | null): void {
+  monaco.editor.defineTheme(HTTP_THEME_ID, buildHttpTheme(resolveEditorColors(colors)));
   themeDefined = true;
 }
 
@@ -32,9 +23,7 @@ export function ensureDefaultHttpTheme(): void {
  * calls `setTheme` when the `theme` prop string changes, so a same-name
  * redefinition needs this explicit call to refresh every editor surface.
  */
-export function applyHttpTheme(
-  colors?: Partial<EditorColorScheme> | null,
-): void {
+export function applyHttpTheme(colors?: Partial<EditorColorScheme> | null): void {
   defineHttpTheme(colors);
   monaco.editor.setTheme(HTTP_THEME_ID);
 }

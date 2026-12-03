@@ -29,9 +29,7 @@ function lookup(resource: unknown, path: string): unknown {
     .split(".")
     .reduce<unknown>(
       (value, key) =>
-        value && typeof value === "object"
-          ? (value as Record<string, unknown>)[key]
-          : undefined,
+        value && typeof value === "object" ? (value as Record<string, unknown>)[key] : undefined,
       resource,
     );
 }
@@ -119,17 +117,11 @@ describe("resolveKeymap", () => {
 
   it("keeps both redo bindings by default", () => {
     const keymap = resolveKeymap(settings(), "windows");
-    expect(keymap.workspace_redo_delete).toEqual([
-      "ctrl+y",
-      ["ctrl", "shift", "z"].join("+"),
-    ]);
+    expect(keymap.workspace_redo_delete).toEqual(["ctrl+y", ["ctrl", "shift", "z"].join("+")]);
   });
 
   it("falls back to the legacy single-string fields", () => {
-    const keymap = resolveKeymap(
-      settings({ run_request_key: "f5", format_key: "" }),
-      "windows",
-    );
+    const keymap = resolveKeymap(settings({ run_request_key: "f5", format_key: "" }), "windows");
     expect(keymap.run_request).toEqual(["f5"]);
     expect(keymap.format).toEqual([]);
   });
@@ -160,9 +152,7 @@ describe("resolveKeymap", () => {
       }),
       "windows",
     );
-    expect(keymap.run_request).toEqual([
-      ["ctrl", "shift", "f"].join("+"),
-    ]);
+    expect(keymap.run_request).toEqual([["ctrl", "shift", "f"].join("+")]);
     expect(keymap).not.toHaveProperty("unknown_command");
   });
 
@@ -171,10 +161,7 @@ describe("resolveKeymap", () => {
     expect(mac.editor_find).toEqual(["meta+f"]);
     expect(mac.save).toEqual(["meta+s"]);
     expect(mac.workspace_undo_delete).toEqual(["meta+z"]);
-    expect(mac.workspace_redo_delete).toEqual([
-      "meta+y",
-      ["meta", "shift", "z"].join("+"),
-    ]);
+    expect(mac.workspace_redo_delete).toEqual(["meta+y", ["meta", "shift", "z"].join("+")]);
     const linux = resolveKeymap(settings(), "linux");
     expect(linux.editor_toggle_block_comment).toEqual(["ctrl+shift+a"]);
   });
@@ -183,16 +170,7 @@ describe("resolveKeymap", () => {
 describe("normalizeBindings", () => {
   it("drops invalid/empty/unbindable entries and dedupes", () => {
     expect(
-      normalizeBindings([
-        "Ctrl+F",
-        "ctrl+f",
-        "",
-        "ctrl+shift",
-        3,
-        "F3",
-        "a",
-        "escape",
-      ]),
+      normalizeBindings(["Ctrl+F", "ctrl+f", "", "ctrl+shift", 3, "F3", "a", "escape"]),
     ).toEqual(["ctrl+f", "f3"]);
   });
 });
@@ -204,9 +182,7 @@ describe("conflicts", () => {
     const conflicts = keymapConflicts(keymap);
     expect(conflicts).toHaveLength(1);
     expect(conflicts[0].commandIds).toEqual(["run_request", "editor_find"]);
-    expect(conflictingCommandIds(conflicts)).toEqual(
-      new Set(["run_request", "editor_find"]),
-    );
+    expect(conflictingCommandIds(conflicts)).toEqual(new Set(["run_request", "editor_find"]));
   });
 
   it("ignores empty bindings and duplicates within one command", () => {
@@ -224,46 +200,32 @@ describe("matchCommand", () => {
     expect(
       matchCommand(keyEvent({ key: "5", code: "Digit5", altKey: true }), "global", keymap),
     ).toBe("tool_console");
+    expect(matchCommand(keyEvent({ key: "y", ctrlKey: true }), "global", keymap)).toBe(
+      "workspace_redo_delete",
+    );
     expect(
-      matchCommand(keyEvent({ key: "y", ctrlKey: true }), "global", keymap),
-    ).toBe("workspace_redo_delete");
-    expect(
-      matchCommand(
-        keyEvent({ key: "z", ctrlKey: true, shiftKey: true }),
-        "global",
-        keymap,
-      ),
+      matchCommand(keyEvent({ key: "z", ctrlKey: true, shiftKey: true }), "global", keymap),
     ).toBe("workspace_redo_delete");
   });
 
   it("matches editor commands with exact modifiers only", () => {
+    expect(matchCommand(keyEvent({ key: "Enter", ctrlKey: true }), "editor", keymap)).toBe(
+      "run_request",
+    );
     expect(
-      matchCommand(keyEvent({ key: "Enter", ctrlKey: true }), "editor", keymap),
-    ).toBe("run_request");
-    expect(
-      matchCommand(
-        keyEvent({ key: "Enter", ctrlKey: true, shiftKey: true }),
-        "editor",
-        keymap,
-      ),
+      matchCommand(keyEvent({ key: "Enter", ctrlKey: true, shiftKey: true }), "editor", keymap),
     ).toBeNull();
   });
 
   it("binds Alt+Enter to the request intention menu", () => {
-    expect(
-      matchCommand(keyEvent({ key: "Enter", altKey: true }), "editor", keymap),
-    ).toBe("request_intention");
+    expect(matchCommand(keyEvent({ key: "Enter", altKey: true }), "editor", keymap)).toBe(
+      "request_intention",
+    );
     // Plain Enter must keep typing newlines, and the sibling Enter
     // chords must stay with their own commands.
+    expect(matchCommand(keyEvent({ key: "Enter" }), "editor", keymap)).toBeNull();
     expect(
-      matchCommand(keyEvent({ key: "Enter" }), "editor", keymap),
-    ).toBeNull();
-    expect(
-      matchCommand(
-        keyEvent({ key: "Enter", altKey: true, ctrlKey: true }),
-        "editor",
-        keymap,
-      ),
+      matchCommand(keyEvent({ key: "Enter", altKey: true, ctrlKey: true }), "editor", keymap),
     ).toBe("run_all");
   });
 
@@ -275,21 +237,13 @@ describe("matchCommand", () => {
   });
 
   it("does not match a command from another scope", () => {
-    expect(
-      matchCommand(keyEvent({ key: "s", ctrlKey: true }), "editor", keymap),
-    ).toBeNull();
-    expect(
-      matchCommand(keyEvent({ key: "f", ctrlKey: true }), "global", keymap),
-    ).toBeNull();
+    expect(matchCommand(keyEvent({ key: "s", ctrlKey: true }), "editor", keymap)).toBeNull();
+    expect(matchCommand(keyEvent({ key: "f", ctrlKey: true }), "global", keymap)).toBeNull();
   });
 
   it("ignores IME composition", () => {
     expect(
-      matchCommand(
-        keyEvent({ key: "Enter", ctrlKey: true, isComposing: true }),
-        "editor",
-        keymap,
-      ),
+      matchCommand(keyEvent({ key: "Enter", ctrlKey: true, isComposing: true }), "editor", keymap),
     ).toBeNull();
   });
 });
@@ -300,24 +254,12 @@ describe("search", () => {
     const description = "Search inside the current file";
     const id = "editor_find";
     const bindings = ["ctrl+f"];
-    expect(matchesCommandSearch("find", label, description, id, bindings)).toBe(
-      true,
-    );
-    expect(
-      matchesCommandSearch("search inside", label, description, id, bindings),
-    ).toBe(true);
-    expect(matchesCommandSearch("editor_find", label, description, id, bindings)).toBe(
-      true,
-    );
-    expect(matchesCommandSearch("ctrl+f", label, description, id, bindings)).toBe(
-      true,
-    );
-    expect(
-      matchesCommandSearch("Ctrl + F", label, description, id, bindings),
-    ).toBe(true);
-    expect(matchesCommandSearch("replace", label, description, id, bindings)).toBe(
-      false,
-    );
+    expect(matchesCommandSearch("find", label, description, id, bindings)).toBe(true);
+    expect(matchesCommandSearch("search inside", label, description, id, bindings)).toBe(true);
+    expect(matchesCommandSearch("editor_find", label, description, id, bindings)).toBe(true);
+    expect(matchesCommandSearch("ctrl+f", label, description, id, bindings)).toBe(true);
+    expect(matchesCommandSearch("Ctrl + F", label, description, id, bindings)).toBe(true);
+    expect(matchesCommandSearch("replace", label, description, id, bindings)).toBe(false);
   });
 });
 

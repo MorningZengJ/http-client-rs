@@ -29,8 +29,8 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::error::{HttpcError, Result};
 use crate::FileAccessPolicy;
+use crate::error::{HttpcError, Result};
 
 /// Per-request flags parsed from `# @name` directive comments.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, serde::Serialize)]
@@ -321,7 +321,10 @@ fn parse_block(
     // Trailing blank lines are structural (file ending, blank line before
     // the next `###`), not body content — drop them. Internal blank lines
     // are preserved.
-    while body_lines.last().is_some_and(|(_, line)| line.trim().is_empty()) {
+    while body_lines
+        .last()
+        .is_some_and(|(_, line)| line.trim().is_empty())
+    {
         body_lines.pop();
     }
     let body = if in_body && !body_lines.is_empty() {
@@ -524,7 +527,11 @@ fn file_ref_target(line: &str) -> Option<&str> {
         return None;
     }
     let target = rest.trim();
-    if target.is_empty() { None } else { Some(target) }
+    if target.is_empty() {
+        None
+    } else {
+        Some(target)
+    }
 }
 
 fn read_file_ref(
@@ -600,36 +607,10 @@ fn strip_ascii_suffix<'a>(text: &'a str, suffix: &str) -> Option<&'a str> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::fs;
+    use crate::test_support::TempDir;
 
     fn parse(content: &str) -> HttpFile {
         parse_str(content, "test.http").expect("parse should succeed")
-    }
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "httpc-parser-test-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-        fn write(&self, name: &str, content: &str) -> PathBuf {
-            let path = self.0.join(name);
-            fs::write(&path, content).unwrap();
-            path
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
     }
 
     #[test]
@@ -693,10 +674,7 @@ mod tests {
         );
         let req = &file.requests[0];
         assert_eq!(req.headers, vec![("X-A".to_string(), "1".to_string())]);
-        assert_eq!(
-            req.body.as_deref(),
-            Some("body line\n// kept inside body")
-        );
+        assert_eq!(req.body.as_deref(), Some("body line\n// kept inside body"));
     }
 
     #[test]
@@ -714,8 +692,14 @@ mod tests {
         assert_eq!(
             req.save_targets,
             vec![
-                SaveTarget { path: "out.json".into(), force: false },
-                SaveTarget { path: "forced.json".into(), force: true },
+                SaveTarget {
+                    path: "out.json".into(),
+                    force: false
+                },
+                SaveTarget {
+                    path: "forced.json".into(),
+                    force: true
+                },
             ],
             "a <> line is a response reference, never a save target"
         );
@@ -784,8 +768,14 @@ mod tests {
         assert_eq!(
             req.extract,
             vec![
-                ExtractRule { name: "token".into(), source: "json.data.token".into() },
-                ExtractRule { name: "raw".into(), source: "body".into() },
+                ExtractRule {
+                    name: "token".into(),
+                    source: "json.data.token".into()
+                },
+                ExtractRule {
+                    name: "raw".into(),
+                    source: "body".into()
+                },
             ]
         );
         assert_eq!(req.body.as_deref(), Some("body"));
@@ -815,7 +805,7 @@ mod tests {
 
     #[test]
     fn whole_body_file_reference_is_expanded() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("parser");
         dir.write("payload.json", "{\"from\":\"file\"}");
         let http = dir.write(
             "test.http",
@@ -830,7 +820,7 @@ mod tests {
 
     #[test]
     fn line_level_file_reference_is_spliced() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("parser");
         dir.write("part.txt", "line-from-file\nsecond\n");
         let http = dir.write(
             "test.http",
@@ -845,7 +835,7 @@ mod tests {
 
     #[test]
     fn missing_file_reference_reports_line() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("parser");
         let http = dir.write("test.http", "POST http://a/\n\n< ./missing.txt\n");
         match parse_file(&http) {
             Err(HttpcError::Parse { line, message, .. }) => {
@@ -858,7 +848,7 @@ mod tests {
 
     #[test]
     fn file_reference_inside_the_access_policy_is_allowed() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("parser");
         dir.write("payload.json", "{\"from\":\"file\"}");
         let http = dir.write(
             "test.http",
@@ -878,8 +868,8 @@ mod tests {
 
     #[test]
     fn file_reference_outside_the_access_policy_is_rejected() {
-        let dir = TempDir::new();
-        let outside = TempDir::new();
+        let dir = TempDir::new("parser");
+        let outside = TempDir::new("parser");
         let secret = outside.write("secret.txt", "top-secret");
         let content = format!("POST http://a/\n\n< {}\n", secret.display());
         let http = dir.write("test.http", &content);
@@ -902,7 +892,7 @@ mod tests {
 
     #[test]
     fn xml_like_lines_are_not_file_references() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("parser");
         let http = dir.write(
             "test.http",
             "POST http://a/\nContent-Type: application/xml\n\n<root><child>x</child></root>\n",
@@ -960,10 +950,7 @@ mod tests {
         let file = parse("GET http://a/\nCookie: sid=1; t=12:30:00\n");
         assert_eq!(
             file.requests[0].headers,
-            vec![(
-                "Cookie".to_string(),
-                "sid=1; t=12:30:00".to_string()
-            )]
+            vec![("Cookie".to_string(), "sid=1; t=12:30:00".to_string())]
         );
     }
 
@@ -1004,10 +991,7 @@ mod tests {
     #[test]
     fn select_by_name_index_and_default() {
         let file = parse("### one\nGET http://a/\n### two\nGET http://b/\n");
-        assert_eq!(
-            file.select(Some("two"), None).unwrap().url,
-            "http://b/"
-        );
+        assert_eq!(file.select(Some("two"), None).unwrap().url, "http://b/");
         assert_eq!(file.select(None, Some(0)).unwrap().url, "http://a/");
         assert_eq!(file.select(None, None).unwrap().url, "http://a/");
         assert!(file.select(Some("missing"), None).is_err());

@@ -3,13 +3,7 @@ import { IconSend, IconSparkles } from "@tabler/icons-react";
 import { Trans, useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
-import {
-  BodyView,
-  HeaderTable,
-  Pane,
-  TabRow,
-  parseCookieHeader,
-} from "./ExchangeParts";
+import { BodyView, HeaderTable, Pane, TabRow, parseCookieHeader } from "./ExchangeParts";
 import type { RunResult } from "../types";
 
 interface TabsProps {
@@ -42,10 +36,7 @@ function RequestTabs({ result, running }: TabsProps) {
       />
       <div className="resp-panes">
         <Pane active={view === "headers"}>
-          <HeaderTable
-            headers={request.headers}
-            emptyText={t("requestPanel.noHeaders")}
-          />
+          <HeaderTable headers={request.headers} emptyText={t("requestPanel.noHeaders")} />
         </Pane>
         <Pane active={view === "body"}>
           {request.body == null || request.body === "" ? (
@@ -82,9 +73,7 @@ function RequestTabs({ result, running }: TabsProps) {
  */
 export function RequestPanel() {
   const { t } = useTranslation();
-  const entry = useStore((s) =>
-    s.history.find((h) => h.id === s.selectedHistoryId),
-  );
+  const entry = useStore((s) => s.history.find((h) => h.id === s.selectedHistoryId));
   const running = useStore((s) => s.running);
   const setView = useLayout((s) => s.setReqView);
 
@@ -117,10 +106,7 @@ export function RequestPanel() {
             <IconSend size={56} strokeWidth={1.25} />
             <IconSparkles size={18} className="spark" />
           </div>
-          <Trans
-            i18nKey="requestPanel.selectHistory"
-            components={{ k: <span className="k" /> }}
-          />
+          <Trans i18nKey="requestPanel.selectHistory" components={{ k: <span className="k" /> }} />
         </div>
       )}
     </aside>

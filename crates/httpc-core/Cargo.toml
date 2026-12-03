@@ -2,9 +2,13 @@
 name = "httpc-core"
 version.workspace = true
 edition.workspace = true
+rust-version.workspace = true
 license.workspace = true
 description = "Parse and execute IDEA-style .http request files"
 repository.workspace = true
+
+[lints]
+workspace = true
 
 [dependencies]
 reqwest = { workspace = true }
@@ -27,4 +31,4 @@ serde-saphyr = { workspace = true }
 
 # Windows system proxy lookup (`Internet Settings` registry values).
 [target.'cfg(windows)'.dependencies]
-winreg = "0.56"
+winreg = { workspace = true }

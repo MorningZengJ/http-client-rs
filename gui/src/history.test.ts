@@ -35,9 +35,7 @@ const baseResult = {
 };
 
 function raw(result: object): string {
-  return JSON.stringify([
-    { path: "/w/a.http", fileName: "a.http", ranAt: 1, result },
-  ]);
+  return JSON.stringify([{ path: "/w/a.http", fileName: "a.http", ranAt: 1, result }]);
 }
 
 /** Fully typed request fixture for the pure helpers. */
@@ -185,9 +183,7 @@ describe("upsertHistory", () => {
   });
 
   it("caps the list at HISTORY_CAP", () => {
-    const results = Array.from({ length: HISTORY_CAP + 5 }, (_, i) =>
-      runResult({ name: `r${i}` }),
-    );
+    const results = Array.from({ length: HISTORY_CAP + 5 }, (_, i) => runResult({ name: `r${i}` }));
     const { next } = upsertHistory([], "/w/a.http", "a.http", results, 100);
     expect(next).toHaveLength(HISTORY_CAP);
   });
@@ -291,28 +287,22 @@ describe("locateHistoryRequest", () => {
 
   it("finds an unnamed request by method and URL even after it moved", () => {
     const summaries = [summary({ index: 0, line: 5 })];
-    expect(
-      locateHistoryRequest(summaries, request({ line: 1, url: "http://x.test/" })),
-    ).toBe(summaries[0]);
+    expect(locateHistoryRequest(summaries, request({ line: 1, url: "http://x.test/" }))).toBe(
+      summaries[0],
+    );
   });
 
   it("falls back to the recorded line when the URL is templated", () => {
     const summaries = [summary({ index: 0, url: "{{host}}/x", line: 4 })];
     expect(
-      locateHistoryRequest(
-        summaries,
-        request({ line: 4, method: "GET", url: "http://w.test/x" }),
-      ),
+      locateHistoryRequest(summaries, request({ line: 4, method: "GET", url: "http://w.test/x" })),
     ).toBe(summaries[0]);
   });
 
   it("does not hit a moved line when the method changed", () => {
     const summaries = [summary({ index: 0, url: "{{host}}/x", method: "POST", line: 4 })];
     expect(
-      locateHistoryRequest(
-        summaries,
-        request({ line: 4, method: "GET", url: "http://w.test/x" }),
-      ),
+      locateHistoryRequest(summaries, request({ line: 4, method: "GET", url: "http://w.test/x" })),
     ).toBeUndefined();
   });
 

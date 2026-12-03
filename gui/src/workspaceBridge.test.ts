@@ -24,12 +24,7 @@ const {
   schedulePersist,
 } = await import("./workspaceBridge");
 import type { WorkspaceModel } from "react-resizable-panels";
-import {
-  SETTINGS_TAB_ID,
-  buildDefaultModel,
-  fileTabNode,
-  type TabData,
-} from "./workspaceModel";
+import { SETTINGS_TAB_ID, buildDefaultModel, fileTabNode, type TabData } from "./workspaceModel";
 
 /** Two side-by-side panes: "a" and "b". */
 function splitModel(): WorkspaceModel<TabData> {
@@ -321,9 +316,7 @@ describe("workspaceBridge", () => {
       expect(storage.get("httpc.workspace")).toBe('{"version":1}');
 
       vi.advanceTimersByTime(300);
-      expect(storage.get("httpc.workspace")).toBe(
-        JSON.stringify(model),
-      );
+      expect(storage.get("httpc.workspace")).toBe(JSON.stringify(model));
     });
 
     it("returns null when nothing is persisted", () => {

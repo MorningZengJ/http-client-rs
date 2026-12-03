@@ -84,19 +84,19 @@ impl Session {
             })?;
         let object = value.as_object().ok_or_else(|| HttpcError::SessionParse {
             path: path.to_path_buf(),
-            source: serde_json::Error::custom(
-                "top-level value must be an object of environments",
-            ),
+            source: serde_json::Error::custom("top-level value must be an object of environments"),
         })?;
 
         let mut environments = BTreeMap::new();
         for (env_name, env_value) in object {
-            let vars = env_value.as_object().ok_or_else(|| HttpcError::SessionParse {
-                path: path.to_path_buf(),
-                source: serde_json::Error::custom(format!(
-                    "environment {env_name:?} must be an object of variables"
-                )),
-            })?;
+            let vars = env_value
+                .as_object()
+                .ok_or_else(|| HttpcError::SessionParse {
+                    path: path.to_path_buf(),
+                    source: serde_json::Error::custom(format!(
+                        "environment {env_name:?} must be an object of variables"
+                    )),
+                })?;
             let mut map = VarMap::new();
             for (key, value) in vars {
                 // Scalars keep their natural text and objects/arrays stay
@@ -223,51 +223,40 @@ pub fn env_key(environment: Option<&str>) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use std::fs;
-
-    struct TempDir(PathBuf);
-    impl TempDir {
-        fn new() -> Self {
-            let dir = std::env::temp_dir().join(format!(
-                "httpc-session-test-{}-{}",
-                std::process::id(),
-                std::time::SystemTime::now()
-                    .duration_since(std::time::UNIX_EPOCH)
-                    .unwrap()
-                    .as_nanos()
-            ));
-            fs::create_dir_all(&dir).unwrap();
-            Self(dir)
-        }
-        fn http_path(&self) -> PathBuf {
-            self.0.join("api.http")
-        }
-    }
-    impl Drop for TempDir {
-        fn drop(&mut self) {
-            let _ = fs::remove_dir_all(&self.0);
-        }
-    }
 
     #[test]
     fn missing_file_loads_empty_session() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("session");
         let session = Session::load(&dir.http_path()).unwrap();
         assert!(session.values("dev").is_empty());
     }
 
     #[test]
     fn save_and_load_roundtrip_per_environment() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("session");
         let http = dir.http_path();
         let mut session = Session::default();
-        session.update("dev", &VarMap::from([("token".to_string(), "abc".to_string())]));
-        session.update("prod", &VarMap::from([("token".to_string(), "xyz".to_string())]));
+        session.update(
+            "dev",
+            &VarMap::from([("token".to_string(), "abc".to_string())]),
+        );
+        session.update(
+            "prod",
+            &VarMap::from([("token".to_string(), "xyz".to_string())]),
+        );
         session.save_to(&Session::path_for(&http)).unwrap();
 
         let loaded = Session::load(&http).unwrap();
-        assert_eq!(loaded.values("dev").get("token").map(String::as_str), Some("abc"));
-        assert_eq!(loaded.values("prod").get("token").map(String::as_str), Some("xyz"));
+        assert_eq!(
+            loaded.values("dev").get("token").map(String::as_str),
+            Some("abc")
+        );
+        assert_eq!(
+            loaded.values("prod").get("token").map(String::as_str),
+            Some("xyz")
+        );
         assert!(loaded.values("").is_empty());
     }
 
@@ -284,7 +273,7 @@ mod tests {
 
     #[test]
     fn corrupt_session_is_an_error() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("session");
         let http = dir.http_path();
         fs::write(Session::path_for(&http), "{not json").unwrap();
         assert!(matches!(
@@ -295,7 +284,7 @@ mod tests {
 
     #[test]
     fn non_string_values_are_preserved() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("session");
         let http = dir.http_path();
         fs::write(
             Session::path_for(&http),
@@ -312,7 +301,7 @@ mod tests {
 
     #[test]
     fn update_and_save_merges_with_the_current_file() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("session");
         let http = dir.http_path();
         fs::write(Session::path_for(&http), r#"{"dev":{"a":"1"}}"#).unwrap();
 
@@ -326,13 +315,19 @@ mod tests {
         assert_eq!(merged.values("dev").get("b").map(String::as_str), Some("2"));
 
         let reloaded = Session::load(&http).unwrap();
-        assert_eq!(reloaded.values("dev").get("a").map(String::as_str), Some("1"));
-        assert_eq!(reloaded.values("dev").get("b").map(String::as_str), Some("2"));
+        assert_eq!(
+            reloaded.values("dev").get("a").map(String::as_str),
+            Some("1")
+        );
+        assert_eq!(
+            reloaded.values("dev").get("b").map(String::as_str),
+            Some("2")
+        );
     }
 
     #[test]
     fn concurrent_updates_keep_disjoint_keys() {
-        let dir = TempDir::new();
+        let dir = TempDir::new("session");
         let http = dir.http_path();
 
         let handles: Vec<_> = (0..8)

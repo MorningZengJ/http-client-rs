@@ -50,7 +50,11 @@ pub fn is_interceptor_path(path: &Path) -> bool {
 pub(crate) fn compare_entries(order_a: f64, name_a: &str, order_b: f64, name_b: &str) -> Ordering {
     order_a
         .total_cmp(&order_b)
-        .then_with(|| name_a.to_ascii_lowercase().cmp(&name_b.to_ascii_lowercase()))
+        .then_with(|| {
+            name_a
+                .to_ascii_lowercase()
+                .cmp(&name_b.to_ascii_lowercase())
+        })
         .then_with(|| name_a.cmp(name_b))
 }
 
@@ -65,24 +69,12 @@ fn cmp_file_name(a: &Path, b: &Path) -> Ordering {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use crate::test_support::TempDir;
     use std::fs;
-
-    fn temp_dir(label: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "httpc-discover-test-{label}-{}-{}",
-            std::process::id(),
-            std::time::SystemTime::now()
-                .duration_since(std::time::UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
-        fs::create_dir_all(&dir).unwrap();
-        dir
-    }
 
     #[test]
     fn find_interceptors_only_same_dir_pattern() {
-        let root = temp_dir("find");
+        let root = TempDir::new("find");
         let dir = root.join("inner");
         fs::create_dir_all(&dir).unwrap();
         let http_path = dir.join("api.http");

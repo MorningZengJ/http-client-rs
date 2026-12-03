@@ -79,15 +79,11 @@ describe("httpMonarchTokenizer", () => {
 
   it("does not treat JSON lines, bare URLs or methods as headers", () => {
     const lexer = createLexer();
+    expect(tokensOf(lexer, '"key": 1').some(([, type]) => type.startsWith("attribute."))).toBe(
+      false,
+    );
     expect(
-      tokensOf(lexer, '"key": 1').some(([, type]) =>
-        type.startsWith("attribute."),
-      ),
-    ).toBe(false);
-    expect(
-      tokensOf(lexer, "https://example.com").some(
-        ([, type]) => type === "attribute.name.http",
-      ),
+      tokensOf(lexer, "https://example.com").some(([, type]) => type === "attribute.name.http"),
     ).toBe(false);
     expect(tokensOf(lexer, "GET /path")[0]).toEqual([0, "keyword.http"]);
   });

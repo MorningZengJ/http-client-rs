@@ -22,10 +22,7 @@ export function SecuritySettings({ draft, patch }: SectionProps) {
         {t("settings.security.warningBody")}
       </Alert>
       <Text size="sm" c="dimmed">
-        <Trans
-          i18nKey="settings.security.insecureNote"
-          components={{ code: <code /> }}
-        />
+        <Trans i18nKey="settings.security.insecureNote" components={{ code: <code /> }} />
       </Text>
     </SettingsSection>
   );

@@ -42,6 +42,8 @@ pub mod parser;
 mod paths;
 mod resolve;
 mod session;
+#[cfg(test)]
+mod test_support;
 mod text;
 mod vars;
 mod workspace;

@@ -1,30 +1,17 @@
 import { useEffect } from "react";
 import { Alert, Text } from "@mantine/core";
-import {
-  MAX_VISIBLE_BANNERS,
-  useNotifications,
-  type NotificationEntry,
-} from "../notifications";
+import { MAX_VISIBLE_BANNERS, useNotifications, type NotificationEntry } from "../notifications";
 
 /** Warnings are transient; errors stay until the user closes them. */
 const WARNING_AUTO_CLOSE_MS = 5000;
 
-function Banner({
-  entry,
-  onClose,
-}: {
-  entry: NotificationEntry;
-  onClose: (id: string) => void;
-}) {
+function Banner({ entry, onClose }: { entry: NotificationEntry; onClose: (id: string) => void }) {
   useEffect(() => {
     if (entry.level !== "warning") return;
     // `entry.at` resets the countdown when a coalesced repeat refreshes
     // the entry. The timer starts on mount, i.e. when a queued banner
     // actually becomes visible.
-    const timer = window.setTimeout(
-      () => onClose(entry.id),
-      WARNING_AUTO_CLOSE_MS,
-    );
+    const timer = window.setTimeout(() => onClose(entry.id), WARNING_AUTO_CLOSE_MS);
     return () => window.clearTimeout(timer);
   }, [entry.at, entry.id, entry.level, onClose]);
 

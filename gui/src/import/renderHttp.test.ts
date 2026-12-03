@@ -37,18 +37,13 @@ describe("renderImportedHttp", () => {
       }),
     ]);
     expect(text).toBe(
-      "### create\nPOST https://example.com/items\nContent-Type: application/json\n\n{\n  \"a\": 1\n}\n",
+      '### create\nPOST https://example.com/items\nContent-Type: application/json\n\n{\n  "a": 1\n}\n',
     );
   });
 
   it("separates blocks with exactly one blank line", () => {
-    const { text } = renderImportedHttp([
-      request({ name: "one" }),
-      request({ name: "two" }),
-    ]);
-    expect(text).toBe(
-      "### one\nGET https://example.com\n\n### two\nGET https://example.com\n",
-    );
+    const { text } = renderImportedHttp([request({ name: "one" }), request({ name: "two" })]);
+    expect(text).toBe("### one\nGET https://example.com\n\n### two\nGET https://example.com\n");
   });
 
   it("makes duplicate names unambiguous", () => {
@@ -75,31 +70,22 @@ describe("renderImportedHttp", () => {
     expect(text).toContain("X-Ok: 1\n");
     expect(text).not.toContain("Content-Length");
     expect(text).not.toContain(":authority");
-    expect(warnings.map((warning) => warning.code)).toEqual([
-      "headerDropped",
-      "headerDropped",
-    ]);
+    expect(warnings.map((warning) => warning.code)).toEqual(["headerDropped", "headerDropped"]);
   });
 
   it("sanitizes newlines in header values", () => {
-    const { text, warnings } = renderImportedHttp([
-      request({ headers: [["X-Test", "a\r\nb"]] }),
-    ]);
+    const { text, warnings } = renderImportedHttp([request({ headers: [["X-Test", "a\r\nb"]] })]);
     expect(text).toContain("X-Test: a b\n");
     expect(warnings[0].code).toBe("headerSanitized");
   });
 
   it("warns about body lines that the parser treats as structure", () => {
-    const { warnings } = renderImportedHttp([
-      request({ body: "### not a real body line" }),
-    ]);
+    const { warnings } = renderImportedHttp([request({ body: "### not a real body line" })]);
     expect(warnings.some((warning) => warning.code === "bodyDirectiveConflict")).toBe(true);
   });
 
   it("warns when the first body line is a comment", () => {
-    const { warnings } = renderImportedHttp([
-      request({ body: "# leading comment\nreal body" }),
-    ]);
+    const { warnings } = renderImportedHttp([request({ body: "# leading comment\nreal body" })]);
     expect(warnings.some((warning) => warning.code === "bodyDirectiveConflict")).toBe(true);
   });
 
@@ -145,9 +131,7 @@ describe("appendHttpText", () => {
   });
 
   it("returns the incoming block for an empty buffer", () => {
-    expect(appendHttpText("", "### b\nGET https://b\n", "tail")).toBe(
-      "### b\nGET https://b\n",
-    );
+    expect(appendHttpText("", "### b\nGET https://b\n", "tail")).toBe("### b\nGET https://b\n");
   });
 
   it("ignores an empty incoming block", () => {
@@ -170,8 +154,6 @@ describe("helpers", () => {
   });
 
   it("falls back to method and path for empty names", () => {
-    expect(sanitizeRequestName("", "get", "https://x.test/a?b=1")).toBe(
-      "GET /a?b=1",
-    );
+    expect(sanitizeRequestName("", "get", "https://x.test/a?b=1")).toBe("GET /a?b=1");
   });
 });

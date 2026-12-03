@@ -88,7 +88,10 @@ impl HttpFetcher for ReqwestFetcher {
                     builder = builder.body(body);
                 }
 
-                let response = builder.send().await.map_err(|err| crate::error::display_chain(&err))?;
+                let response = builder
+                    .send()
+                    .await
+                    .map_err(|err| crate::error::display_chain(&err))?;
                 let status = response.status();
                 let final_url = response.url().to_string();
                 let headers = response
@@ -101,7 +104,10 @@ impl HttpFetcher for ReqwestFetcher {
                         )
                     })
                     .collect();
-                let body = response.text().await.map_err(|err| crate::error::display_chain(&err))?;
+                let body = response
+                    .text()
+                    .await
+                    .map_err(|err| crate::error::display_chain(&err))?;
                 Ok(FetchResponse {
                     status: status.as_u16(),
                     status_text: status.canonical_reason().unwrap_or("").to_string(),

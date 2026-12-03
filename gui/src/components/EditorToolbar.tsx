@@ -1,11 +1,6 @@
 import { useState } from "react";
 import { Button, CheckIcon, Select } from "@mantine/core";
-import {
-  IconBraces,
-  IconFileImport,
-  IconPlayerPlay,
-  IconPlus,
-} from "@tabler/icons-react";
+import { IconBraces, IconFileImport, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { activeTab, useStore, type OpenTab } from "../store";
@@ -124,10 +119,7 @@ export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
       >
         {t("toolbar.runAll")}
       </Button>
-      <ImportDialog
-        opened={importOpen}
-        onClose={() => setImportOpen(false)}
-      />
+      <ImportDialog opened={importOpen} onClose={() => setImportOpen(false)} />
     </div>
   );
 }

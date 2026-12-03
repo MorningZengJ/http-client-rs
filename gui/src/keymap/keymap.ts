@@ -6,7 +6,12 @@
  * binding and adding a command never needs a storage migration.
  */
 import type { AppSettings } from "../types";
-import { formatBinding, isBindableBinding, matchesBinding, normalizeBinding } from "../editor/shortcuts";
+import {
+  formatBinding,
+  isBindableBinding,
+  matchesBinding,
+  normalizeBinding,
+} from "../editor/shortcuts";
 import {
   COMMANDS,
   LEGACY_BINDING_FIELDS,
@@ -62,8 +67,7 @@ export function resolveKeymap(
       resolved[command.id] = normalizeBindings(stored[command.id]);
       continue;
     }
-    const legacyField: LegacyBindingField | undefined =
-      LEGACY_BINDING_FIELDS[command.id];
+    const legacyField: LegacyBindingField | undefined = LEGACY_BINDING_FIELDS[command.id];
     if (legacyField) {
       const raw = settings[legacyField];
       if (typeof raw === "string") {
@@ -124,14 +128,9 @@ export function conflictingCommandIds(conflicts: KeymapConflict[]): Set<CommandI
  * self-describing and the legacy string fields are shadowed after the
  * first save.
  */
-export function keymapForStorage(
-  keymap: ResolvedKeymap,
-): Record<CommandId, string[]> {
+export function keymapForStorage(keymap: ResolvedKeymap): Record<CommandId, string[]> {
   return Object.fromEntries(
-    COMMANDS.map((command) => [
-      command.id,
-      normalizeBindings(keymap[command.id] ?? []),
-    ]),
+    COMMANDS.map((command) => [command.id, normalizeBindings(keymap[command.id] ?? [])]),
   ) as Record<CommandId, string[]>;
 }
 
@@ -167,9 +166,7 @@ export function matchesCommandSearch(
     description.toLowerCase(),
     commandId.toLowerCase(),
     ...bindings.map((binding) => binding.toLowerCase()),
-    ...bindings.map((binding) =>
-      formatBinding(binding).toLowerCase().replace(/\s+/g, ""),
-    ),
+    ...bindings.map((binding) => formatBinding(binding).toLowerCase().replace(/\s+/g, "")),
   ];
   return haystacks.some((value) => value.replace(/\s+/g, "").includes(needle));
 }

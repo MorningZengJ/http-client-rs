@@ -8,9 +8,7 @@ import { monaco } from "./setup";
 export function toMarkers(diagnostics: Diagnostic[]): monaco.editor.IMarkerData[] {
   return diagnostics.map((diagnostic) => ({
     severity:
-      diagnostic.severity === "error"
-        ? monaco.MarkerSeverity.Error
-        : monaco.MarkerSeverity.Warning,
+      diagnostic.severity === "error" ? monaco.MarkerSeverity.Error : monaco.MarkerSeverity.Warning,
     message: diagnostic.message,
     startLineNumber: diagnostic.line + 1,
     startColumn: diagnostic.column + 1,

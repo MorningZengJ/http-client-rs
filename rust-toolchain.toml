@@ -1,0 +1,7 @@
+[toolchain]
+# The project is developed on stable. `rust-version` in Cargo.toml records
+# the API floor (1.89); this file only makes sure the formatter and linter
+# components are present.
+channel = "stable"
+components = ["clippy", "rustfmt"]
+profile = "minimal"

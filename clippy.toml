@@ -1,0 +1,4 @@
+# Minimum supported Rust version. The floor comes from `File::try_lock`
+# (stabilized in 1.89), used by the session write path. Development builds
+# pin the `stable` channel in rust-toolchain.toml.
+msrv = "1.89"

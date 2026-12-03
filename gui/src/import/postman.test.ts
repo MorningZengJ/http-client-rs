@@ -91,20 +91,13 @@ describe("parsePostman", () => {
 
     const form = result.result.requests[1];
     expect(form.body).toBe("a = 1 &\nb = x y");
-    expect(form.headers).toContainEqual([
-      "Content-Type",
-      "application/x-www-form-urlencoded",
-    ]);
+    expect(form.headers).toContainEqual(["Content-Type", "application/x-www-form-urlencoded"]);
 
     expect(result.result.variables.map((variable) => variable.name)).toEqual(
       expect.arrayContaining(["baseUrl", "token", "id"]),
     );
-    expect(result.result.variableRefs).toEqual(
-      expect.arrayContaining(["baseUrl", "id", "token"]),
-    );
-    expect(result.result.warnings.map((warning) => warning.code)).toContain(
-      "secretVariables",
-    );
+    expect(result.result.variableRefs).toEqual(expect.arrayContaining(["baseUrl", "id", "token"]));
+    expect(result.result.warnings.map((warning) => warning.code)).toContain("secretVariables");
   });
 
   it("encodes basic auth when values are concrete", () => {
@@ -129,10 +122,7 @@ describe("parsePostman", () => {
     const result = parsePostman(text);
     expect(result.ok).toBe(true);
     if (!result.ok) return;
-    expect(result.result.requests[0].headers).toContainEqual([
-      "Authorization",
-      "Basic Ym9iOnB3",
-    ]);
+    expect(result.result.requests[0].headers).toContainEqual(["Authorization", "Basic Ym9iOnB3"]);
   });
 
   it("uses a credentials placeholder when basic auth has variables", () => {
@@ -161,9 +151,7 @@ describe("parsePostman", () => {
       "Authorization",
       "Basic {{credentials}}",
     ]);
-    expect(result.result.warnings.map((warning) => warning.code)).toContain(
-      "securityPlaceholder",
-    );
+    expect(result.result.warnings.map((warning) => warning.code)).toContain("securityPlaceholder");
   });
 
   it("maps graphql bodies to JSON", () => {
@@ -189,9 +177,7 @@ describe("parsePostman", () => {
     expect(result.ok).toBe(true);
     if (!result.ok) return;
     const req = result.result.requests[0];
-    expect(req.body).toBe(
-      '{\n  "query": "query { ping }",\n  "variables": {\n    "id": 1\n  }\n}',
-    );
+    expect(req.body).toBe('{\n  "query": "query { ping }",\n  "variables": {\n    "id": 1\n  }\n}');
     expect(req.headers).toContainEqual(["Content-Type", "application/json"]);
   });
 
@@ -228,9 +214,7 @@ describe("parsePostman", () => {
         name: "Old",
         schema: "https://schema.getpostman.com/json/collection/v2.0.0/collection.json",
       },
-      item: [
-        { name: "Ping", request: { method: "GET", url: "https://api.test/ping" } },
-      ],
+      item: [{ name: "Ping", request: { method: "GET", url: "https://api.test/ping" } }],
     });
     expect(parsePostman(text).ok).toBe(true);
   });
@@ -246,9 +230,7 @@ describe("parsePostman", () => {
   });
 
   it("reports a source mismatch for OpenAPI documents", () => {
-    const result = parsePostman(
-      JSON.stringify({ openapi: "3.0.0", paths: {} }),
-    );
+    const result = parsePostman(JSON.stringify({ openapi: "3.0.0", paths: {} }));
     expect(result.ok).toBe(false);
     if (result.ok) return;
     expect(result.error.code).toBe("sourceMismatch");

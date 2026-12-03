@@ -1,11 +1,4 @@
-import {
-  EDGE_LABELS,
-  EDGE_ZONES,
-  TOOLS,
-  useLayout,
-  type EdgeId,
-  type ZoneId,
-} from "../layout";
+import { EDGE_LABELS, EDGE_ZONES, TOOLS, useLayout, type EdgeId, type ZoneId } from "../layout";
 import { useUnreadCount } from "../notifications";
 import { consumeDragSuppress, startToolMove } from "../layoutDrag";
 import { useTranslation } from "react-i18next";
