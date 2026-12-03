@@ -8,6 +8,7 @@ import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
 import { registerInterceptorScriptTypes } from "./interceptorTypes";
+import { registerModelBridge } from "./modelBridge";
 
 /**
  * Bind monaco to the locally bundled copy — `@monaco-editor/react`
@@ -44,5 +45,13 @@ registerInterceptorScriptTypes();
 if (import.meta.env.DEV) {
   (window as unknown as { __monaco?: typeof monaco }).__monaco = monaco;
 }
+
+// The store (re)opens files without importing Monaco; let it drop a
+// stale model through this bridge now that the runtime is loaded.
+registerModelBridge({
+  disposeModel: (path) => {
+    monaco.editor.getModel(monaco.Uri.parse(path))?.dispose();
+  },
+});
 
 export { monaco };

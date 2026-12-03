@@ -1,11 +1,16 @@
-import { useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useState } from "react";
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
 import { DiffEditor } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { languageIdForPath } from "../editor/fileLanguage";
 import { notify } from "../notifications";
-import { MergePanel } from "./MergePanel";
+
+// The manual merge view mounts a DiffEditor over the editor runtime;
+// load it only when the user asks for it.
+const MergePanel = lazy(() =>
+  import("./MergePanel").then((module) => ({ default: module.MergePanel })),
+);
 
 type View = "prompt" | "preview" | "manual";
 
@@ -215,15 +220,23 @@ export function ExternalConflictDialog() {
       )}
 
       {view === "manual" && conflict.diskContent !== null && (
-        <MergePanel
-          path={conflict.path}
-          base={conflict.baseContent}
-          ours={conflict.bufferContent}
-          theirs={conflict.diskContent}
-          busy={busy}
-          onApply={(merged) => void apply(merged)}
-          onCancel={() => setView("prompt")}
-        />
+        <Suspense
+          fallback={
+            <Text size="sm" c="dimmed">
+              {t("editor.loading")}
+            </Text>
+          }
+        >
+          <MergePanel
+            path={conflict.path}
+            base={conflict.baseContent}
+            ours={conflict.bufferContent}
+            theirs={conflict.diskContent}
+            busy={busy}
+            onApply={(merged) => void apply(merged)}
+            onCancel={() => setView("prompt")}
+          />
+        </Suspense>
       )}
     </Modal>
   );

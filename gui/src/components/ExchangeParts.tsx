@@ -1,10 +1,15 @@
-import { useEffect, useMemo, useState, type ReactNode } from "react";
+import { lazy, Suspense, useEffect, useMemo, useState, type ReactNode } from "react";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { copyText } from "../clipboard";
 import { isSensitiveHeader } from "../mask";
 import { tryPrettyJson } from "../format";
-import { BodyViewer } from "./BodyViewer";
+
+// The body viewer mounts Monaco; keep it in the editor chunk so the
+// inspectors' shell does not pull the editor runtime at startup.
+const BodyViewer = lazy(() =>
+  import("./BodyViewer").then((module) => ({ default: module.BodyViewer })),
+);
 
 /**
  * Shared building blocks for the Request/Response inspectors:
@@ -187,7 +192,9 @@ export function BodyView({ raw }: BodyViewProps) {
         </button>
       </div>
       <div className="body-pane">
-        <BodyViewer text={text} />
+        <Suspense fallback={<pre className="log-raw">{text}</pre>}>
+          <BodyViewer text={text} />
+        </Suspense>
       </div>
     </div>
   );

@@ -9,7 +9,6 @@ import {
   type LogAnalysis,
   type LogLanguage,
 } from "../logFormat";
-import { colorizeLogText } from "../editor/logColorize";
 import type { ScriptLog } from "../types";
 
 const KIND_LABEL: Record<Exclude<LogAnalysis["kind"], "text">, string> = {
@@ -170,6 +169,9 @@ function HighlightedCode({ text, language }: HighlightedCodeProps) {
     let cancelled = false;
     void (async () => {
       try {
+        // Loaded on demand: the colorizer pulls the editor runtime in,
+        // which must stay out of the startup chunk.
+        const { colorizeLogText } = await import("../editor/logColorize");
         const html = await colorizeLogText(text, language);
         if (!cancelled) {
           setRendered({ key, html: stripTrailingBreak(html) });

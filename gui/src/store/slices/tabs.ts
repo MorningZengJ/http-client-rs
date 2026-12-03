@@ -2,7 +2,7 @@ import type { StateCreator } from "zustand";
 import { message } from "@tauri-apps/plugin-dialog";
 
 import { api } from "../../api";
-import { monaco } from "../../editor/setup";
+import { disposeModel } from "../../editor/modelBridge";
 import { kindForPath } from "../../editor/fileLanguage";
 import i18n from "../../i18n";
 import { notify } from "../../notifications";
@@ -82,7 +82,9 @@ export function createTabsSlice(
         // A previously closed tab may have left a stale Monaco model
         // (discarded edits, on-disk changes) — drop it so the fresh
         // buffer from disk wins and undo cannot resurrect old content.
-        monaco.editor.getModel(monaco.Uri.parse(opened.path))?.dispose();
+        // No-op until the lazy editor chunk has loaded (no model exists
+        // before that).
+        disposeModel(opened.path);
 
         const kind = kindForPath(opened.path);
         // Remembered per-file choice wins over the backend auto-select;

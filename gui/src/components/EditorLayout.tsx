@@ -1,4 +1,4 @@
-import { useEffect, type PointerEvent as ReactPointerEvent } from "react";
+import { lazy, memo, Suspense, useEffect, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
   Workspace,
@@ -26,8 +26,14 @@ import {
 } from "../workspaceModel";
 import { BoundaryFallback, ErrorBoundary } from "./ErrorBoundary";
 import { WorkspaceTab } from "./WorkspaceTab";
-import { TabContent } from "./TabContent";
 import { TabsetToolbar } from "./TabsetToolbar";
+
+// The editor stack (Monaco, theme, language registration) is the largest
+// dependency in the app. Split it out so the shell paints first; the
+// chunk downloads the first time a tab is shown.
+const TabContent = lazy(() =>
+  import("./TabContent").then((module) => ({ default: module.TabContent })),
+);
 
 // The initial layout before the startup restore replaces it; the Workspace
 // only reads `defaultModel` on mount.
@@ -41,7 +47,7 @@ const INITIAL_MODEL = buildDefaultModel([], null);
  * `syncFromModel`, and user-initiated closes are intercepted so file
  * saves and the Settings dirty prompt keep their store-owned flows.
  */
-export function EditorLayout() {
+export const EditorLayout = memo(function EditorLayout() {
   const { t } = useTranslation();
   const ref = useWorkspaceRef<TabData, unknown>();
   const syncFromModel = useStore((s) => s.syncFromModel);
@@ -161,7 +167,9 @@ export function EditorLayout() {
           // One boundary per tab: a crash in Monaco/settings shows the
           // fallback in that panel and leaves the other tabs alive.
           <ErrorBoundary key={tab.id} fallback={(error) => <BoundaryFallback error={error} />}>
-            <TabContent tab={tab} />
+            <Suspense fallback={<div className="editor-empty">{t("editor.loading")}</div>}>
+              <TabContent tab={tab} />
+            </Suspense>
           </ErrorBoundary>
         )}
         renderTabsetToolbar={(tabset) => <TabsetToolbar tabset={tabset} />}
@@ -185,4 +193,4 @@ export function EditorLayout() {
       />
     </div>
   );
-}
+});
