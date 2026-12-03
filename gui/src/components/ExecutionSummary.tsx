@@ -9,8 +9,8 @@ import {
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
-import { formatBytes, formatClock, formatElapsed, statusClass, tryPrettyJson } from "../format";
-import { decodeBody } from "../bytes";
+import { formatBytes, formatClock, formatElapsed, statusClass } from "../format";
+import { responseView } from "../responseView";
 import { copyText } from "../clipboard";
 import { useCopyFeedback } from "./ExchangeParts";
 import { RequestActionItems } from "./RequestActions";
@@ -55,7 +55,7 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
   }
 
   const { request, response } = entry.result;
-  const bodyText = tryPrettyJson(decodeBody(response.body)).pretty;
+  const bodyText = responseView(response).pretty;
 
   return (
     <div className="exec-summary" aria-label={t("exchange.summaryAria")}>

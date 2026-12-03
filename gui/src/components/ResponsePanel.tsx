@@ -3,7 +3,7 @@ import { IconFileCode, IconSparkles } from "@tabler/icons-react";
 import { Trans, useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
-import { decodeBody } from "../bytes";
+import { responseView } from "../responseView";
 import { BodyView, HeaderTable, Pane, TabRow } from "./ExchangeParts";
 import type { ExecResponse, RunResult } from "../types";
 
@@ -71,7 +71,7 @@ function ResponseTabs({ result, running }: TabsProps) {
           {response.body.length === 0 ? (
             <div className="resp-empty">{t("responsePanel.noBody")}</div>
           ) : (
-            <BodyView raw={decodeBody(response.body)} />
+            <BodyView raw={responseView(response).raw} />
           )}
         </Pane>
         <Pane active={view === "headers"}>

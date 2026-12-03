@@ -8,8 +8,8 @@ import { useCopyFeedback } from "./ExchangeParts";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { startResize } from "../layoutDrag";
-import { formatBytes, tryPrettyJson } from "../format";
-import { decodeBody } from "../bytes";
+import { formatBytes } from "../format";
+import { responseView } from "../responseView";
 
 function bodySize(body: string | null): number {
   if (body == null) return 0;
@@ -110,7 +110,7 @@ export function ExchangePanel() {
 
   const request = entry?.result.request ?? null;
   const response = entry?.result.response ?? null;
-  const prettyBody = response != null ? tryPrettyJson(decodeBody(response.body)).pretty : "";
+  const prettyBody = response != null ? responseView(response).pretty : "";
 
   const requestInfo = request
     ? [
