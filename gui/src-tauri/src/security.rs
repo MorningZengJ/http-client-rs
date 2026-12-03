@@ -9,7 +9,13 @@ use tauri::{Runtime, Url};
 /// Tauri plugin that cancels navigation outside the app's own origins.
 pub fn navigation_guard<R: Runtime>() -> tauri::plugin::TauriPlugin<R> {
     tauri::plugin::Builder::new("nav-guard")
-        .on_navigation(|_webview, url| allowed_navigation(url))
+        .on_navigation(|_webview, url| {
+            let allowed = allowed_navigation(url);
+            if !allowed {
+                log::warn!("blocked webview navigation to {url}");
+            }
+            allowed
+        })
         .build()
 }
 

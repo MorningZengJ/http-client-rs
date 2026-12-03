@@ -54,6 +54,10 @@ tauri-plugin-dialog = "2"
 tauri-plugin-clipboard-manager = "2"
 tauri-plugin-updater = "2"
 tauri-plugin-process = "2"
+# Backend logging: stdout plus a rotating file in the OS log directory.
+# The plugin installs the global `log` logger; code uses the macros.
+tauri-plugin-log = "2"
+log = "0.4"
 trash = "5.2"
 # Official debounced watcher companion; re-exports the matching notify.
 notify-debouncer-full = "0.8"

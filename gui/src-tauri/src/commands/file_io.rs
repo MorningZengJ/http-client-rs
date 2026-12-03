@@ -191,7 +191,9 @@ pub async fn save_file(
     cache: tauri::State<'_, ContextCache>,
 ) -> Result<SaveOutcome, IpcError> {
     ensure_allowed(&path, "write", &settings, &policy)?;
-    let outcome = save_file_inner(path, content, expected_content).await?;
+    let outcome = save_file_inner(path, content, expected_content)
+        .await
+        .inspect_err(|error| log::error!("save failed: {}", error.message))?;
     // The saved file may be an environment/session file opened in the
     // editor; drop cached context so the next diagnostics call rereads.
     cache.clear();

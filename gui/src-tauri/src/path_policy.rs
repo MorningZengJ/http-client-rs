@@ -63,6 +63,10 @@ impl PathPolicy {
         if self.allows(path, roots) {
             return Ok(());
         }
+        log::warn!(
+            "refusing to {action} {}: outside the workspace roots",
+            path.display()
+        );
         Err(format!(
             "refusing to {action} {}: outside the workspace roots",
             path.display()

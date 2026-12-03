@@ -187,12 +187,12 @@ fn sync_workspace_roots(app: &AppHandle, add: &[String], remove: &[String]) {
     let store = app.state::<SettingsStore>().inner().clone();
     for root in remove {
         if let Err(error) = store.remove_workspace_root(root) {
-            eprintln!("failed to remove workspace root {root}: {error}");
+            log::warn!("failed to remove workspace root {root}: {error}");
         }
     }
     for root in add {
         if let Err(error) = store.add_workspace_root(root) {
-            eprintln!("failed to restore workspace root {root}: {error}");
+            log::warn!("failed to restore workspace root {root}: {error}");
         }
     }
 }
