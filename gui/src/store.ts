@@ -1,56 +1,32 @@
 import { create, type StateCreator } from "zustand";
 import { isTauri } from "@tauri-apps/api/core";
-import { message } from "@tauri-apps/plugin-dialog";
 import { api } from "./api";
 import { bumpDebug } from "./debug";
 import i18n, { applyLanguage, rememberSystemLocale } from "./i18n";
-import { monaco } from "./editor/setup";
 import { applyHttpTheme } from "./editor/httpThemeRuntime";
 import {
   HEADERS_EXTENSIONS,
   headersExtensionOf,
   headersFileName,
   headersTemplate,
-  isEnvPath,
-  kindForPath,
   normalizeHeadersFileName,
   SUPPORTED_OPEN_EXTENSIONS,
-  type FileKind,
 } from "./editor/fileLanguage";
-import { analyzeMerge, mergeTooLarge } from "./editor/merge";
-import { classifyExternalChange } from "./externalChange";
 import { chooseActiveEnv } from "./envSelection";
-import {
-  affectedTabs,
-  dirtyTabsUnder,
-  mergeDeletedPaths,
-  nextRootsAfterRemoval,
-  planDelete,
-  restoreRoots,
-  restoreSaveTargets,
-} from "./deleteTransaction";
-import {
-  gateSaveTab,
-  isSavedResult,
-  mergedTabPatch,
-  savedTabPatch,
-  type SaveResult,
-} from "./saveDecision";
-import { guardRun } from "./runGuard";
-import { locateHistoryRequest, sanitizeHistory, upsertHistory } from "./history";
-import { consoleRunsFromResults, hasConsoleOutput } from "./consolePayload";
+import type { SaveResult } from "./saveDecision";
+import { sanitizeHistory } from "./history";
 import { notify } from "./notifications";
 import { createConsoleSlice } from "./store/slices/console";
-import { createHistorySlice, persistHistory } from "./store/slices/history";
+import { createConflictsSlice } from "./store/slices/conflicts";
+import { createHistorySlice } from "./store/slices/history";
 import { createSettingsSlice } from "./store/slices/settings";
-import {
-  clearRecentlyDeleted,
-  isAutoSaveBlocked,
-  isRecentlyDeleted,
-  markRecentlyDeleted,
-  runtime,
-} from "./store/runtime";
-import type { AppState, FileConflict, MergeApplyResult, NewFileKind, OpenTab } from "./store/types";
+import { createTabsSlice } from "./store/slices/tabs";
+import { createRunSlice } from "./store/slices/run";
+import { createWorkspaceSlice } from "./store/slices/workspace";
+import { rememberActiveEnv } from "./store/envByFile";
+import { activeTab } from "./store/selectors";
+import { isAutoSaveBlocked, runtime } from "./store/runtime";
+import type { AppState, NewFileKind, OpenTab } from "./store/types";
 export type {
   AppState,
   FileConflict,
@@ -60,52 +36,20 @@ export type {
   OpenTab,
   ScriptConsoleState,
 } from "./store/types";
-import { basename, isPathWithin, normalizePath, parentDir, samePath } from "./path";
-import { describeRunError } from "./scriptDebug";
-import { collectResponseRefs, insertResponseRefs, responseRefSignature } from "./responseRefs";
+export { activeTab } from "./store/selectors";
+import { basename, normalizePath, samePath } from "./path";
+import { responseRefSignature } from "./responseRefs";
 import { applySkin } from "./skins";
 import { workspaceBridge } from "./workspaceBridge";
 import { mergeImportEnvironment } from "./import/envFile";
-import { pathsTouchedBy } from "./workspaceSelection";
-import type { AppSettings, DeleteOutcome, RequestSummary } from "./types";
+import { removeStorage, writeStorage, writeStorageJson } from "./storage";
+import type { AppSettings } from "./types";
 
 const LS_ROOTS = "httpc.workspaceRoots";
 const LS_TABS = "httpc.openTabs";
 const LS_ACTIVE = "httpc.activeTab";
 /** Pre-tabs key; read once as a migration fallback. */
 const LS_LAST_FILE = "httpc.lastFile";
-/** Per-file "Run with" selection: absolute .http path → environment name. */
-const LS_ENV_BY_FILE = "httpc.activeEnvByFile";
-
-type EnvByFile = Record<string, string>;
-
-/** Loaded once at import, before any openPath/restoreSession runs. */
-function loadEnvByFile(): EnvByFile {
-  try {
-    const raw = localStorage.getItem(LS_ENV_BY_FILE);
-    return raw ? (JSON.parse(raw) as EnvByFile) : {};
-  } catch {
-    return {};
-  }
-}
-
-const envByFile: EnvByFile = loadEnvByFile();
-
-/** Persist the remembered environment for a file (null clears it). */
-function rememberActiveEnv(path: string, env: string | null): void {
-  if (env) envByFile[path] = env;
-  else delete envByFile[path];
-  try {
-    localStorage.setItem(LS_ENV_BY_FILE, JSON.stringify(envByFile));
-  } catch {
-    // Storage full/unavailable: in-memory map still serves this session.
-  }
-}
-
-/** Selector: the visible tab, or `null`. */
-export function activeTab(state: AppState): OpenTab | null {
-  return state.tabs.find((tab) => tab.path === state.activePath) ?? null;
-}
 
 function hasPendingConflict(path: string): boolean {
   return useStore.getState().conflicts.some((conflict) => samePath(conflict.path, path));
@@ -311,9 +255,12 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
 
   function persistTabs(): void {
     const { tabs, activePath } = get();
-    localStorage.setItem(LS_TABS, JSON.stringify(tabs.map((tab) => tab.path)));
-    if (activePath) localStorage.setItem(LS_ACTIVE, activePath);
-    else localStorage.removeItem(LS_ACTIVE);
+    writeStorageJson(
+      LS_TABS,
+      tabs.map((tab) => tab.path),
+    );
+    if (activePath) writeStorage(LS_ACTIVE, activePath);
+    else removeStorage(LS_ACTIVE);
   }
 
   /**
@@ -422,326 +369,6 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     }
   }
 
-  /** Track the newest in-flight write per path so deletion can wait for
-   *  it before moving the file to the Recycle Bin. Saves on the same path
-   *  are serialized so a focus-loss flush cannot race an explicit Ctrl+S
-   *  past the version check. */
-  function saveTab(path: string): Promise<SaveResult> {
-    const previous = runtime.inFlightSaves.get(path);
-    const run = (previous ?? Promise.resolve<SaveResult>("clean")).then(() => saveTabInner(path));
-    runtime.inFlightSaves.set(path, run);
-    void run.finally(() => {
-      if (runtime.inFlightSaves.get(path) === run) runtime.inFlightSaves.delete(path);
-    });
-    return run;
-  }
-
-  async function saveTabInner(path: string): Promise<SaveResult> {
-    cancelIdleSave(path);
-    const tab = tabByPath(path);
-    if (!tab) return "closed";
-    const gate = gateSaveTab(tab, isSaveBlocked(path));
-    if (gate !== "ready") return gate;
-    const written = tab.content;
-    const expected = tab.lastDiskContent;
-    try {
-      const outcome = await api.saveFile(path, written, expected);
-      if (outcome.status === "conflict") {
-        const current = tabByPath(path);
-        if (!current) return "closed";
-        enqueueConflict(path, outcome.disk_content);
-        return "conflict";
-      }
-      const current = tabByPath(path);
-      if (!current) return "closed";
-      patchTab(path, savedTabPatch(current, written));
-      if (tab.kind === "env") await refreshHttpEnvironments();
-      return "saved";
-    } catch (error) {
-      notify({
-        level: "error",
-        title: i18n.t("store.saveFailedTitle"),
-        detail: `${basename(path)} — ${String(error)}`,
-        source: i18n.t("source.save"),
-      });
-      return "failed";
-    }
-  }
-
-  /** Wait for any write already running under `prefixes`. */
-  async function awaitAffectedSaves(prefixes: string[]): Promise<void> {
-    const pending = [...runtime.inFlightSaves.entries()]
-      .filter(([path]) => pathsTouchedBy([path], prefixes).length > 0)
-      .map(([, promise]) => promise);
-    if (pending.length > 0) await Promise.allSettled(pending);
-  }
-
-  /** Monotonic id for `pendingFold` requests (see AppState). */
-  let foldSeq = 0;
-
-  async function execute(options: {
-    name?: string | null;
-    index?: number | null;
-    all: boolean;
-    /**
-     * Run outside the active tab (history rerun): supplies the source
-     * path/content/environment directly. Without it the run uses the
-     * active http tab exactly as before.
-     */
-    target?: { path: string; content: string; environment: string | null };
-  }): Promise<void> {
-    const { running, offline } = get();
-    const target = options.target;
-    const tab = activeTab(get());
-    const guard = guardRun({
-      running,
-      offline,
-      hasTarget: Boolean(target),
-      tabIsHttp: tab?.kind === "http",
-    });
-    if (guard === "running") return;
-    // Simulated offline (status bar): fail fast before any backend I/O.
-    if (guard === "offline") {
-      notify({
-        level: "error",
-        title: i18n.t("store.offlineTitle"),
-        detail: i18n.t("store.offlineDetail"),
-        source: i18n.t("source.run"),
-      });
-      return;
-    }
-    if (guard === "no-target") return;
-    const path = target ? target.path : tab!.path;
-    let content = target ? target.content : tab!.content;
-    const environment = target ? target.environment : tab!.activeEnv;
-    set({ running: true });
-    try {
-      // IDEA saves before running. The run itself uses the buffer, but a
-      // conflict here must be resolved before we send stale content.
-      if (!target) {
-        const beforeSave = tabByPath(path);
-        if (beforeSave?.dirty) {
-          const saved = await saveTab(path);
-          if (!isSavedResult(saved)) return;
-        }
-        const afterSave = tabByPath(path);
-        if (!afterSave) return;
-        content = afterSave.content;
-      }
-      const outcome = await api.run({
-        path,
-        content,
-        name: options.name ?? null,
-        index: options.index ?? null,
-        all: options.all,
-        environment,
-        roots: [...get().workspaceRoots],
-      });
-      const { results, error, pending_logs, pending_traces } = outcome;
-      if (error) {
-        // Structured failure: notify from the DTO (no string parsing)
-        // and keep the failed phase's buffered console output visible
-        // in the script console instead of losing it with the error.
-        notify({
-          level: "error",
-          title:
-            error.kind === "interceptor"
-              ? i18n.t("store.interceptorErrorTitle")
-              : i18n.t("store.requestFailedTitle"),
-          detail: describeRunError(error),
-          source: i18n.t("source.run"),
-        });
-        get().openScriptConsole({
-          title: basename(path),
-          ranAt: Date.now(),
-          logs: pending_logs,
-          traces: pending_traces,
-          error,
-          durationMs: null,
-        });
-        // `run_all` may have completed requests before the failure —
-        // surface them on the tab like a successful batch would.
-        if (results.length > 0 && tabByPath(path)) {
-          patchTab(path, { results });
-        }
-        return;
-      }
-      // Results belong to the tab that initiated the run, even when the
-      // user switched tabs while the request was in flight.
-      if (tabByPath(path)) patchTab(path, { results });
-      // Script output goes to the console tool window (never auto-
-      // opened; a hidden window shows the stripe dot instead). Runs
-      // with no console lines/traces leave the previous payload alone.
-      const runs = consoleRunsFromResults(results);
-      if (hasConsoleOutput(runs)) {
-        get().setScriptConsole({
-          title: basename(path),
-          ranAt: Date.now(),
-          logs: [],
-          traces: [],
-          error: null,
-          durationMs: null,
-          runs,
-        });
-      }
-      // Record auto-saved bodies as `<>` references under their request
-      // blocks. The buffer is authoritative, so the edit goes through
-      // patchTab + the optional idle save — never straight to disk.
-      const refs = collectResponseRefs(results);
-      if (refs.length > 0) {
-        const current = tabByPath(path);
-        if (current && current.kind === "http" && current.content === content) {
-          const { content: next, foldLines } = insertResponseRefs(current.content, refs);
-          if (next !== current.content) {
-            patchTab(path, { content: next, dirty: true });
-            scheduleIdleSave(path);
-            // Ask the editor to fold the touched `<>` groups once it
-            // has applied `next` (Monaco's own auto-fold only runs
-            // once per model, on open).
-            if (foldLines.length > 0) {
-              set({
-                pendingFold: {
-                  path,
-                  lines: foldLines,
-                  seq: ++foldSeq,
-                  content: next,
-                },
-              });
-            }
-          }
-        } else if (current) {
-          // Edited while the run was in flight: line numbers no longer
-          // match the buffer, so skip rather than insert at a wrong spot.
-          notify({
-            level: "info",
-            title: i18n.t("store.skippedRefsTitle"),
-            detail: i18n.t("store.skippedRefsDetail"),
-            source: i18n.t("source.run"),
-          });
-        }
-        // Tab closed mid-flight → silently skip.
-      }
-      // Output failures never fail the run; report one warning per batch
-      // (the response itself is in the Exchange/History panels).
-      const saveErrors = [
-        ...new Set(
-          results
-            .map((result) => result.auto_save_error)
-            .filter((error): error is string => Boolean(error)),
-        ),
-      ];
-      if (saveErrors.length > 0) {
-        const shown = saveErrors.slice(0, 3).join("\n");
-        notify({
-          level: "warning",
-          title: i18n.t("store.autoSaveFailedTitle"),
-          detail: saveErrors.length > 3 ? `${shown}\n… (+${saveErrors.length - 3})` : shown,
-          source: i18n.t("source.run"),
-        });
-      }
-      // New bodies may not have produced a new `<>` line (same-second
-      // rerun); index them now so the click target is available before
-      // the debounced refresh lands.
-      if (results.some((result) => result.auto_saved) && get().activePath === path) {
-        void refreshResponseRefIndex();
-      }
-      // Record into the global history (one row per request block: a
-      // `###` name, else method+URL as sent) and point the
-      // Request/Response panels at this batch.
-      const { next, selectedId } = upsertHistory(get().history, path, basename(path), results);
-      set({ history: next, selectedHistoryId: selectedId });
-      persistHistory(next);
-      // `>>` files and session values may have changed; re-analyze.
-      scheduleRefresh(path);
-    } catch (error) {
-      // Backend/IPC failures (bad input, command panics). Script
-      // errors travel structured inside the outcome instead.
-      notify({
-        level: "error",
-        title: i18n.t("store.requestFailedTitle"),
-        detail: String(error),
-        source: i18n.t("source.run"),
-      });
-    } finally {
-      set({ running: false });
-    }
-  }
-
-  /** Run the active interceptor tab's script standalone: save the
-   *  buffer, execute the on-disk file's hooks against the
-   *  same-directory `.http` context when one is open (else a
-   *  synthetic request), and land the payload in the script console. */
-  async function runScript(): Promise<void> {
-    const tab = activeTab(get());
-    if (!tab || tab.kind !== "interceptor" || get().running) return;
-    if (get().offline) {
-      notify({
-        level: "error",
-        title: i18n.t("store.offlineTitle"),
-        detail: i18n.t("store.offlineDetail"),
-        source: i18n.t("source.run"),
-      });
-      return;
-    }
-    set({ running: true });
-    try {
-      // The preview loads the file from disk (module loader reads
-      // paths) — save first so the buffer's edits are the ones run.
-      if (tab.dirty) {
-        const saved = await saveTab(tab.path);
-        if (!isSavedResult(saved)) return;
-      }
-      const fresh = tabByPath(tab.path);
-      if (!fresh) return;
-      // Interceptors sit beside the `.http` files they serve — pair
-      // with an open sibling tab (saved first: the backend reads
-      // disk) so hooks see real variables and the selected request.
-      const sibling = get().tabs.find(
-        (t) => t.kind === "http" && samePath(parentDir(t.path), parentDir(fresh.path)),
-      );
-      if (sibling?.dirty) {
-        const saved = await saveTab(sibling.path);
-        if (!isSavedResult(saved)) return;
-      }
-      const context = sibling ? tabByPath(sibling.path) : undefined;
-      const index = context?.selectedIndex ?? null;
-      const report = await api.runScript({
-        scriptPath: fresh.path,
-        httpPath: context?.path ?? null,
-        requestName: context && index != null ? (context.requests[index]?.name ?? null) : null,
-        requestIndex: context ? index : null,
-        environment: context?.activeEnv ?? null,
-        syntheticResponse: true,
-        roots: [...get().workspaceRoots],
-      });
-      get().openScriptConsole({
-        title: fresh.fileName,
-        ranAt: Date.now(),
-        logs: report.logs,
-        traces: report.traces,
-        error: report.error,
-        durationMs: report.duration_ms,
-      });
-      if (report.error) {
-        notify({
-          level: "error",
-          title: i18n.t("store.interceptorErrorTitle"),
-          detail: describeRunError(report.error),
-          source: i18n.t("source.run"),
-        });
-      }
-    } catch (error) {
-      notify({
-        level: "error",
-        title: i18n.t("store.requestFailedTitle"),
-        detail: String(error),
-        source: i18n.t("source.run"),
-      });
-    } finally {
-      set({ running: false });
-    }
-  }
-
   /**
    * Single-flight full tree scan. A scan requested while another is
    * running is coalesced into one rerun with the latest roots; results
@@ -839,343 +466,6 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     syncWorkspaceWatcher();
   }
 
-  /** Coalesce watcher/focus events into one silent rescan. */
-  function scheduleWorkspaceRefresh(): void {
-    if (runtime.workspaceRefreshTimer) return;
-    runtime.workspaceRefreshTimer = setTimeout(() => {
-      runtime.workspaceRefreshTimer = null;
-      void rescan({ silent: true });
-    }, 200);
-  }
-
-  /**
-   * Drop every tab under `prefixes` without prompting. The delete
-   * confirmation already warned about unsaved edits.
-   */
-  function forceCloseTabsUnder(prefixes: string[]): void {
-    if (prefixes.length === 0) return;
-    const affected = (path: string) => prefixes.some((prefix) => isPathWithin(path, prefix));
-    const oldTabs = get().tabs;
-    const remaining = oldTabs.filter((tab) => !affected(tab.path));
-    if (remaining.length === oldTabs.length) return;
-
-    for (const tab of oldTabs) {
-      if (!affected(tab.path)) continue;
-      cancelIdleSave(tab.path);
-      runtime.pendingIdleSave.delete(tab.path);
-      runtime.pendingRefresh.delete(tab.path);
-      runtime.missingNotified.delete(normalizePath(tab.path));
-      rememberActiveEnv(tab.path, null);
-    }
-
-    const reveal = get().pendingReveal;
-    const fold = get().pendingFold;
-    let activePath = get().activePath;
-    if (activePath && affected(activePath)) {
-      const closedIndex = oldTabs.findIndex((tab) => tab.path === activePath);
-      activePath = remaining[Math.min(closedIndex, remaining.length - 1)]?.path ?? null;
-    }
-    set({
-      tabs: remaining,
-      activePath,
-      pendingReveal: reveal && affected(reveal.path) ? null : reveal,
-      pendingFold: fold && affected(fold.path) ? null : fold,
-      conflicts: get().conflicts.filter((conflict) => !affected(conflict.path)),
-    });
-    persistTabs();
-    // Drop the deleted files from the editor layout (imperative close,
-    // no dirty prompt: the files are already gone from disk).
-    for (const tab of oldTabs) {
-      if (affected(tab.path)) {
-        workspaceBridge.closeTab(tab.path);
-      }
-    }
-  }
-
-  function notifyDeletion(outcome: DeleteOutcome): void {
-    const count = outcome.deleted.length;
-    if (count > 0) {
-      const undoable = outcome.deleted.every((entry) => entry.undo_available);
-      notify({
-        level: "success",
-        title: i18n.t("workspace.movedToTrash", { count }),
-        detail: undoable ? i18n.t("workspace.undoHint") : i18n.t("workspace.undoUnavailable"),
-        source: i18n.t("source.workspace"),
-      });
-    }
-    if (outcome.failed.length > 0) {
-      notify({
-        level: "warning",
-        title: i18n.t("workspace.couldNotDelete", {
-          count: outcome.failed.length,
-        }),
-        detail: i18n.t("workspace.deleteFailedDetail", {
-          path: outcome.failed[0].path,
-          error: outcome.failed[0].error,
-        }),
-        source: i18n.t("source.workspace"),
-      });
-    }
-  }
-
-  // ── External disk changes / conflict queue ───────────────────────────
-
-  /** Precompute the smart-merge option for a conflict prompt. */
-  function conflictMergeInfo(
-    tab: OpenTab,
-    disk: string | null,
-  ): Pick<FileConflict, "merged" | "mergeUnavailable"> {
-    if (disk === null || mergeTooLarge(tab.mergeBase, tab.content, disk)) {
-      return { merged: null, mergeUnavailable: true };
-    }
-    const analysis = analyzeMerge(tab.mergeBase, tab.content, disk);
-    return { merged: analysis.merged, mergeUnavailable: false };
-  }
-
-  /** Queue (or update) a conflict prompt for `path`. */
-  function enqueueConflict(path: string, disk: string | null): void {
-    const tab = tabByPath(path);
-    if (!tab) return;
-    cancelIdleSave(path);
-    const info = conflictMergeInfo(tab, disk);
-    const existing = get().conflicts.find((conflict) => samePath(conflict.path, path));
-    if (existing) {
-      set({
-        conflicts: get().conflicts.map((conflict) =>
-          conflict === existing
-            ? {
-                ...conflict,
-                diskContent: disk,
-                bufferContent: tab.content,
-                baseContent: tab.mergeBase,
-                ...info,
-              }
-            : conflict,
-        ),
-      });
-      return;
-    }
-    set({
-      conflicts: [
-        ...get().conflicts,
-        {
-          path: tab.path,
-          fileName: tab.fileName,
-          diskContent: disk,
-          bufferContent: tab.content,
-          baseContent: tab.mergeBase,
-          ...info,
-        },
-      ],
-    });
-  }
-
-  function updateConflict(path: string, patch: Partial<FileConflict>): void {
-    set({
-      conflicts: get().conflicts.map((conflict) =>
-        samePath(conflict.path, path) ? { ...conflict, ...patch } : conflict,
-      ),
-    });
-  }
-
-  function removeConflict(path: string): void {
-    const next = get().conflicts.filter((conflict) => !samePath(conflict.path, path));
-    if (next.length !== get().conflicts.length) set({ conflicts: next });
-  }
-
-  /** External deletion: a dirty tab asks how to proceed; a clean one
-   *  stays open with a single warning (saving later recreates it). */
-  function handleMissing(path: string): void {
-    const tab = tabByPath(path);
-    if (!tab) return;
-    if (tab.dirty) {
-      enqueueConflict(path, null);
-      return;
-    }
-    patchTab(path, { lastDiskContent: null });
-    const key = normalizePath(path);
-    if (runtime.missingNotified.has(key)) return;
-    runtime.missingNotified.add(key);
-    notify({
-      level: "warning",
-      title: i18n.t("store.fileDeletedTitle"),
-      detail: tab.fileName,
-      source: i18n.t("source.file"),
-    });
-  }
-
-  /**
-   * Replace a tab's buffer with the disk version and refresh the
-   * `.http`/env metadata. Used for silent reloads and "reload" in the
-   * conflict dialog; the buffer is only touched when it still matches
-   * the caller's snapshot (or the caller passes a fresh disk value).
-   */
-  async function applyDiskContent(path: string, disk: string): Promise<void> {
-    // Block blur/idle saves while the buffer and metadata are replaced;
-    // otherwise a concurrent save could see a half-applied state.
-    const key = normalizePath(path);
-    runtime.diskBusyPaths.add(key);
-    try {
-      await applyDiskContentInner(path, disk);
-    } finally {
-      runtime.diskBusyPaths.delete(key);
-    }
-  }
-
-  async function applyDiskContentInner(path: string, disk: string): Promise<void> {
-    const tab = tabByPath(path);
-    if (!tab) return;
-    let actual = disk;
-    let requests = tab.requests;
-    let environments = tab.environments;
-    let activeEnv = tab.activeEnv;
-    if (tab.kind === "http" || tab.kind === "env") {
-      try {
-        const opened = await api.openFile(path);
-        const current = tabByPath(path);
-        if (!current) return;
-        // The file may have changed again between read_file and open_file.
-        actual = opened.content;
-        if (tab.kind === "http") requests = opened.requests;
-        environments = opened.environments;
-        activeEnv = chooseActiveEnv({
-          currentActiveEnv: current.activeEnv,
-          availableEnvironments: opened.environments,
-          fallbackEnvironment: opened.active_environment,
-        });
-        rememberActiveEnv(path, activeEnv);
-      } catch (error) {
-        // Metadata refresh failed; a content-only reload is still useful.
-        console.warn("could not refresh file metadata", error);
-      }
-    }
-    const current = tabByPath(path);
-    if (!current) return;
-    const selectedIndex =
-      current.kind === "http"
-        ? requests.length === 0
-          ? null
-          : current.selectedIndex !== null && current.selectedIndex < requests.length
-            ? current.selectedIndex
-            : 0
-        : current.selectedIndex;
-    patchTab(path, {
-      content: actual,
-      dirty: false,
-      mergeBase: actual,
-      lastDiskContent: actual,
-      requests: current.kind === "http" ? requests : current.requests,
-      environments,
-      activeEnv,
-      diagnostics: [],
-      selectedIndex,
-    });
-    runtime.missingNotified.delete(normalizePath(path));
-    scheduleRefresh(path);
-    if (current.kind === "env") await refreshHttpEnvironments();
-  }
-
-  /** One disk check for one tab; classification is in externalChange.ts. */
-  async function checkExternalTabOnce(path: string): Promise<void> {
-    if (isRecentlyDeleted(path)) return;
-    const tab = tabByPath(path);
-    if (!tab) return;
-    if (isSaveBlocked(path)) return;
-    // A save may be writing this path; its promise updates the snapshot
-    // before resolving, so waiting avoids reading a stale/partial file.
-    const pending = runtime.inFlightSaves.get(path);
-    if (pending) await pending.catch(() => undefined);
-    if (!tabByPath(path)) return;
-    if (isSaveBlocked(path)) return;
-
-    let disk: string | null;
-    try {
-      disk = await api.readFile(path);
-    } catch (error) {
-      // Transient (network share, lock): retry on the next event/focus.
-      console.warn("external change check failed", error);
-      return;
-    }
-    const current = tabByPath(path);
-    if (!current) return;
-    if (isSaveBlocked(path)) return;
-    if (disk !== null) runtime.missingNotified.delete(normalizePath(path));
-
-    switch (classifyExternalChange(current, disk)) {
-      case "ignore":
-        return;
-      case "missing":
-        handleMissing(path);
-        return;
-      case "adopt":
-        patchTab(path, {
-          dirty: false,
-          mergeBase: disk as string,
-          lastDiskContent: disk,
-        });
-        return;
-      case "silent":
-        await applyDiskContent(path, disk as string);
-        return;
-      case "conflict":
-        enqueueConflict(path, disk);
-        return;
-    }
-  }
-
-  /** Path-level single-flight: events during a check trigger one rerun. */
-  async function checkExternalTab(path: string): Promise<void> {
-    if (runtime.externalChecksBusy.has(path)) {
-      runtime.externalRecheck.add(path);
-      return;
-    }
-    runtime.externalChecksBusy.add(path);
-    try {
-      do {
-        runtime.externalRecheck.delete(path);
-        await checkExternalTabOnce(path);
-      } while (runtime.externalRecheck.has(path));
-    } finally {
-      runtime.externalChecksBusy.delete(path);
-    }
-  }
-
-  /** Check every open tab (focus fallback / shape-change events). */
-  function checkExternalTabs(): void {
-    for (const tab of get().tabs) void checkExternalTab(tab.path);
-  }
-
-  /** Save every dirty tab; true only when all attempts succeeded. */
-  async function saveAllDirty(): Promise<boolean> {
-    let ok = true;
-    for (const tab of [...get().tabs]) {
-      if (!tab.dirty) continue;
-      const result = await saveTab(tab.path);
-      if (result === "closed") continue; // tab went away mid-flush
-      if (!isSavedResult(result)) ok = false;
-    }
-    return ok;
-  }
-
-  /** Flush before the window closes. Any conflict/failure keeps it open. */
-  async function flushBeforeClose(): Promise<boolean> {
-    if (runtime.closingFlush) return runtime.closingFlush;
-    const run = (async () => {
-      for (let attempt = 0; attempt < 3; attempt++) {
-        if (!get().tabs.some((tab) => tab.dirty)) break;
-        if (!(await saveAllDirty())) return false;
-      }
-      return get().conflicts.length === 0 && !get().tabs.some((tab) => tab.dirty);
-    })();
-    runtime.closingFlush = run;
-    try {
-      return await run;
-    } finally {
-      if (runtime.closingFlush === run) runtime.closingFlush = null;
-    }
-  }
-
-  /** Remove a tab without the dirty prompt (conflict close / batch close). */
   function removeTab(path: string): void {
     const oldTabs = get().tabs;
     const closedIndex = oldTabs.findIndex((tab) => samePath(tab.path, path));
@@ -1201,199 +491,57 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     workspaceBridge.closeTab(tab.path);
   }
 
-  async function reloadConflict(path: string): Promise<void> {
-    const conflict = get().conflicts.find((entry) => samePath(entry.path, path));
-    const tab = tabByPath(path);
-    if (!conflict) return;
-    if (!tab) {
-      removeConflict(path);
-      return;
-    }
-    if (conflict.diskContent === null) {
-      removeConflict(path);
-      return;
-    }
-    // Never discard edits typed after the prompt was captured.
-    if (tab.content !== conflict.bufferContent) {
-      updateConflict(path, {
-        bufferContent: tab.content,
-        baseContent: tab.mergeBase,
-        ...conflictMergeInfo(tab, conflict.diskContent),
-      });
-      return;
-    }
-    await applyDiskContent(path, conflict.diskContent);
-    removeConflict(path);
-    // The disk may have changed again while the prompt was open; the
-    // watcher event for it was skipped because of the pending conflict.
-    void checkExternalTab(path);
-  }
+  const conflicts = createConflictsSlice(set, get, {
+    tabByPath,
+    patchTab,
+    cancelIdleSave,
+    scheduleIdleSave,
+    scheduleRefresh,
+    refreshHttpEnvironments,
+    scheduleEnvRefresh,
+    removeTab,
+    isSaveBlocked,
+  });
 
-  function keepConflict(path: string): void {
-    const conflict = get().conflicts.find((entry) => samePath(entry.path, path));
-    if (!conflict) return;
-    // Accept the observed disk version as the save expectation: the next
-    // protected save may deliberately overwrite it with the buffer.
-    patchTab(path, { lastDiskContent: conflict.diskContent });
-    removeConflict(path);
-    scheduleIdleSave(path);
-    void checkExternalTab(path);
-  }
-
-  function closeConflict(path: string): void {
-    removeConflict(path);
-    removeTab(path);
-  }
-
-  async function applyMerged(path: string, merged: string): Promise<MergeApplyResult> {
-    const conflict = get().conflicts.find((entry) => samePath(entry.path, path));
-    const tab = tabByPath(path);
-    if (!conflict || !tab) return "missing";
-    if (tab.content !== conflict.bufferContent) {
-      updateConflict(path, {
-        bufferContent: tab.content,
-        baseContent: tab.mergeBase,
-        ...conflictMergeInfo(tab, conflict.diskContent),
-      });
-      return "buffer-changed";
-    }
-    // Block blur/idle saves and disk checks while the merge is written.
-    const key = normalizePath(path);
-    runtime.diskBusyPaths.add(key);
-    try {
-      return await writeMerged(path, merged, conflict);
-    } finally {
-      runtime.diskBusyPaths.delete(key);
-    }
-  }
-
-  async function writeMerged(
-    path: string,
-    merged: string,
-    conflict: FileConflict,
-  ): Promise<MergeApplyResult> {
-    cancelIdleSave(path);
-    patchTab(path, { content: merged, dirty: true });
-    scheduleRefresh(path);
-    try {
-      const outcome = await api.saveFile(path, merged, conflict.diskContent);
-      if (outcome.status === "conflict") {
-        const current = tabByPath(path);
-        if (current) {
-          updateConflict(path, {
-            diskContent: outcome.disk_content,
-            bufferContent: current.content,
-            ...conflictMergeInfo(current, outcome.disk_content),
-          });
-        }
-        return "disk-changed";
-      }
-      const current = tabByPath(path);
-      if (current) {
-        patchTab(path, mergedTabPatch(merged));
-      }
-      runtime.missingNotified.delete(normalizePath(path));
-      removeConflict(path);
-      void checkExternalTab(path);
-      return "applied";
-    } catch (error) {
-      notify({
-        level: "error",
-        title: i18n.t("store.saveFailedTitle"),
-        detail: `${basename(path)} — ${String(error)}`,
-        source: i18n.t("source.save"),
-      });
-      // Keep the merged buffer; the user can save it again explicitly.
-      removeConflict(path);
-      return "failed";
-    }
-  }
-
-  /**
-   * Rebuild the `<>` filename → path map for the active `.http` tab.
-   * The backend searches every configured output directory (the output
-   * toggle does not matter: old references stay jumpable). Sequence-
-   * guarded so a slow response can never overwrite a newer tab's map.
-   */
-  let responseIndexSeq = 0;
-
-  async function refreshResponseRefIndex(): Promise<void> {
-    const seq = ++responseIndexSeq;
-    const tab = activeTab(get());
-    if (!isTauri() || !tab || tab.kind !== "http") {
-      set({ responseRefIndex: {} });
-      return;
-    }
-    const roots = [...get().workspaceRoots];
-    try {
-      const index = await api.indexResponseRefs(tab.path, tab.content, roots);
-      if (seq !== responseIndexSeq) return;
-      const current = activeTab(get());
-      if (!current || current.path !== tab.path) return;
-      set({ responseRefIndex: index });
-    } catch (error) {
-      // The jump resolver searches the directories itself, so a failed
-      // index is only a missed optimization — never a user-facing error.
-      if (seq === responseIndexSeq) {
-        console.warn("response reference index failed", error);
-      }
-    }
+  /** Save through the conflict slice; kept for the helpers that stay here
+   *  (`scheduleIdleSave`) and for the tab/run slice dependencies. */
+  function saveTab(path: string): Promise<SaveResult> {
+    return conflicts.saveTab(path);
   }
 
   return {
     ...createConsoleSlice(set, get, store),
     ...createHistorySlice(set, get, store),
     ...createSettingsSlice(set, get, store),
-    tabs: [],
-    activePath: null,
-    treeSelectRequest: null,
-    running: false,
+    ...conflicts.slice,
+    ...createTabsSlice(set, get, {
+      tabByPath,
+      persistTabs,
+      scheduleRefresh,
+      scheduleIdleSave,
+      cancelIdleSave,
+      saveTab,
+      removeTab,
+    }),
+    ...createWorkspaceSlice(set, get, {
+      applyRoots,
+      rescan,
+      cancelIdleSave,
+      persistTabs,
+      scheduleIdleSave,
+    }),
+    ...createRunSlice(set, get, {
+      tabByPath,
+      patchTab,
+      saveTab,
+      scheduleIdleSave,
+      scheduleRefresh,
+    }),
     pendingReveal: null,
     pendingFold: null,
     cursor: { line: 1, column: 1 },
     formatter: null,
-    workspaceRoots: [],
-    workspace: [],
-    responseRefIndex: {},
     offline: false,
-    conflicts: [],
-
-    handleFileChanges(paths) {
-      const tabs = get().tabs;
-      const checks = new Set<string>();
-      for (const changed of paths) {
-        if (isRecentlyDeleted(changed)) continue;
-        for (const tab of tabs) {
-          // A directory removal/rename event also affects tabs below it.
-          if (samePath(tab.path, changed) || isPathWithin(tab.path, changed)) {
-            checks.add(tab.path);
-          }
-        }
-        if (isEnvPath(changed)) scheduleEnvRefresh();
-      }
-      for (const path of checks) void checkExternalTab(path);
-    },
-    checkExternalTabs() {
-      checkExternalTabs();
-    },
-    saveAllDirty() {
-      return saveAllDirty();
-    },
-    flushBeforeClose() {
-      return flushBeforeClose();
-    },
-    async resolveConflictReload(path) {
-      await reloadConflict(path);
-    },
-    resolveConflictKeep(path) {
-      keepConflict(path);
-    },
-    resolveConflictClose(path) {
-      closeConflict(path);
-    },
-    applyMergedContent(path, merged) {
-      return applyMerged(path, merged);
-    },
 
     syncFromModel(next) {
       const state = get();
@@ -1405,14 +553,6 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
         return;
       }
       set(next);
-    },
-    selectInTree(path) {
-      set({
-        treeSelectRequest: {
-          path,
-          seq: (get().treeSelectRequest?.seq ?? 0) + 1,
-        },
-      });
     },
     toggleOffline() {
       set({ offline: !get().offline });
@@ -1507,123 +647,6 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       } catch {
         // Corrupt localStorage entries are not worth surfacing.
       }
-    },
-
-    async openPath(path) {
-      const existing = tabByPath(path);
-      if (existing) {
-        get().activateTab(path);
-        return;
-      }
-      // Double-click (or two rapid activations) can re-enter before the
-      // first `openFile` resolves; without this guard both calls pass
-      // the existence check above and append the same file twice.
-      if (runtime.openingPaths.has(path)) return;
-      runtime.openingPaths.add(path);
-      try {
-        const opened = await api.openFile(path);
-        // The file was moved to the Recycle Bin while the read was in
-        // flight — do not resurrect it as a tab.
-        if (isRecentlyDeleted(opened.path)) return;
-        // A previously closed tab may have left a stale Monaco model
-        // (discarded edits, on-disk changes) — drop it so the fresh
-        // buffer from disk wins and undo cannot resurrect old content.
-        monaco.editor.getModel(monaco.Uri.parse(opened.path))?.dispose();
-
-        const kind: FileKind = kindForPath(opened.path);
-        const tab: OpenTab = {
-          path: opened.path,
-          fileName: basename(opened.path),
-          kind,
-          content: opened.content,
-          dirty: false,
-          mergeBase: opened.content,
-          lastDiskContent: opened.content,
-          requests: kind === "http" ? opened.requests : [],
-          selectedIndex: kind === "http" && opened.requests.length > 0 ? 0 : null,
-          environments: kind === "http" || kind === "env" ? opened.environments : [],
-          // Remembered per-file choice wins over the backend auto-select;
-          // a stale name (env removed from the file) falls back to it.
-          activeEnv:
-            kind === "http" || kind === "env"
-              ? envByFile[opened.path] && opened.environments.includes(envByFile[opened.path])
-                ? envByFile[opened.path]
-                : opened.active_environment
-              : null,
-          diagnostics: [],
-          results: [],
-        };
-        set({
-          tabs: [...get().tabs, tab],
-          activePath: tab.path,
-          // A newly opened file is what the user is looking at now;
-          // Settings stays in the strip but gives up the surface.
-          settingsActive: false,
-        });
-        runtime.missingNotified.delete(normalizePath(opened.path));
-        persistTabs();
-        // The file joins the focused editor window (the workspace
-        // selects the new tab).
-        workspaceBridge.addTab(tab.path, tab.fileName);
-        scheduleRefresh(tab.path);
-      } catch (error) {
-        notify({
-          level: "error",
-          title: i18n.t("store.openFailedTitle"),
-          detail: `${basename(path)} — ${String(error)}`,
-          source: i18n.t("source.open"),
-        });
-      } finally {
-        runtime.openingPaths.delete(path);
-      }
-    },
-
-    activateTab(path) {
-      // Clicking the already-active file still means "show the file"
-      // when the Settings view is currently on top.
-      if (get().activePath === path && !get().settingsActive) return;
-      if (!tabByPath(path)) return;
-      set({ activePath: path, settingsActive: false });
-      // The file may live in another split window: focus that window so
-      // the visible editor and the active file never disagree.
-      workspaceBridge.selectTab(path);
-      persistTabs();
-      scheduleRefresh(path);
-    },
-
-    async closeTab(path) {
-      const tab = tabByPath(path);
-      if (!tab) return;
-      // Hold idle/blur saves while the dialog decides; otherwise a
-      // background save could land mid-dialog and make "Discard" lie.
-      cancelIdleSave(path);
-      const key = normalizePath(path);
-      runtime.suspendedSavePaths.add(key);
-      try {
-        if (tab.dirty) {
-          const choice = await message(i18n.t("store.closeTabMessage", { file: tab.fileName }), {
-            title: i18n.t("store.closeTabTitle"),
-            kind: "warning",
-            buttons: {
-              yes: i18n.t("store.closeTabSave"),
-              no: i18n.t("store.closeTabDiscard"),
-              cancel: i18n.t("store.closeTabCancel"),
-            },
-          });
-          if (choice !== "Save" && choice !== "Discard") {
-            // Cancelled: resume the normal idle-save cadence.
-            if (tabByPath(path)?.dirty) scheduleIdleSave(path);
-            return;
-          }
-          if (choice === "Save") {
-            const saved = await saveTab(path);
-            if (!isSavedResult(saved) || tabByPath(path)?.dirty) return;
-          }
-        }
-      } finally {
-        runtime.suspendedSavePaths.delete(key);
-      }
-      removeTab(path);
     },
 
     async createNewFile(kind, dir, fileName) {
@@ -1741,204 +764,6 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       }
     },
 
-    async addFolder() {
-      try {
-        const roots = await api.pickWorkspaceRoot(i18n.t("store.addFolderDialogTitle"));
-        if (!roots) return;
-        applyRoots(roots);
-        await rescan();
-      } catch (error) {
-        notify({
-          level: "error",
-          title: i18n.t("store.addFolderFailedTitle"),
-          detail: String(error),
-          source: i18n.t("source.workspace"),
-        });
-      }
-    },
-
-    async removeFolder(path) {
-      try {
-        const roots = await api.removeWorkspaceRoot(path);
-        applyRoots(roots);
-        await rescan();
-      } catch (error) {
-        notify({
-          level: "error",
-          title: i18n.t("store.removeFolderFailedTitle"),
-          detail: String(error),
-          source: i18n.t("source.workspace"),
-        });
-      }
-    },
-
-    rescanWorkspace: rescan,
-    refreshResponseRefIndex,
-
-    scheduleWorkspaceRefresh,
-
-    async deleteWorkspacePaths(rawPaths) {
-      const paths = planDelete(rawPaths);
-      if (paths.length === 0) {
-        throw new Error(i18n.t("workspace.nothingToDelete"));
-      }
-      const roots = [...get().workspaceRoots];
-      const touchedTabs = affectedTabs(get().tabs, paths);
-      const previousBlocked = runtime.autoSaveBlocked;
-      // Bar both scheduled and already-running autosaves until the
-      // trash operation finishes: save_file creates missing files.
-      runtime.autoSaveBlocked = [...previousBlocked, ...paths];
-      // Close the in-flight `openPath` window before the IPC round-trip;
-      // failed paths are released again below.
-      markRecentlyDeleted(paths);
-      for (const path of touchedTabs) cancelIdleSave(path);
-      try {
-        await awaitAffectedSaves(paths);
-        const outcome = await api.deletePaths(paths, roots);
-        const deletedPaths = outcome.deleted.map((entry) => entry.path);
-        clearRecentlyDeleted(mergeDeletedPaths(paths, deletedPaths));
-        if (deletedPaths.length > 0) {
-          forceCloseTabsUnder(deletedPaths);
-          const remainingRoots = nextRootsAfterRemoval(get().workspaceRoots, outcome.removed_roots);
-          if (remainingRoots.length !== get().workspaceRoots.length) {
-            applyRoots(remainingRoots);
-          }
-          runtime.lastUndoRestored = [];
-          await rescan({ silent: true });
-          notifyDeletion(outcome);
-        } else if (outcome.failed.length > 0) {
-          notify({
-            level: "error",
-            title: i18n.t("workspace.deleteFailedTitle"),
-            detail: i18n.t("workspace.deleteFailedDetail", {
-              path: outcome.failed[0].path,
-              error: outcome.failed[0].error,
-            }),
-            source: i18n.t("source.workspace"),
-          });
-        }
-        return outcome;
-      } catch (error) {
-        clearRecentlyDeleted(paths);
-        throw error;
-      } finally {
-        runtime.autoSaveBlocked = previousBlocked;
-        for (const path of restoreSaveTargets(get().tabs, paths, isAutoSaveBlocked)) {
-          scheduleIdleSave(path);
-        }
-      }
-    },
-
-    async undoWorkspaceDelete() {
-      try {
-        const outcome = await api.undoDelete();
-        if (!outcome) return null;
-        clearRecentlyDeleted(outcome.restored);
-        if (outcome.restored_roots.length > 0) {
-          applyRoots(restoreRoots(get().workspaceRoots, outcome.restored_roots));
-        }
-        runtime.lastUndoRestored = outcome.restored;
-        await rescan({ silent: true });
-        const count = outcome.restored.length;
-        if (count > 0) {
-          notify({
-            level: "success",
-            title: i18n.t("workspace.restored", { count }),
-            detail: i18n.t("workspace.redoHint"),
-            source: i18n.t("source.workspace"),
-          });
-        }
-        if (outcome.failed.length > 0) {
-          notify({
-            level: "warning",
-            title: i18n.t("workspace.couldNotRestore", {
-              count: outcome.failed.length,
-            }),
-            detail: i18n.t("workspace.deleteFailedDetail", {
-              path: outcome.failed[0].path,
-              error: outcome.failed[0].error,
-            }),
-            source: i18n.t("source.workspace"),
-          });
-        }
-        return outcome;
-      } catch (error) {
-        notify({
-          level: "error",
-          title: i18n.t("workspace.undoFailedTitle"),
-          detail: String(error),
-          source: i18n.t("source.workspace"),
-        });
-        return null;
-      }
-    },
-
-    async redoWorkspaceDelete() {
-      const prefixes = [...runtime.lastUndoRestored];
-      const dirtyPaths = dirtyTabsUnder(get().tabs, prefixes);
-      if (dirtyPaths.length > 0) {
-        // Re-tashing now would silently drop edits made after the undo.
-        const name =
-          get().tabs.find((tab) => dirtyPaths.includes(tab.path))?.fileName ?? dirtyPaths[0];
-        notify({
-          level: "warning",
-          title: i18n.t("workspace.redoCanceledTitle"),
-          detail: i18n.t("workspace.redoCanceledDetail", { name }),
-          source: i18n.t("source.workspace"),
-        });
-        return null;
-      }
-      const previousBlocked = runtime.autoSaveBlocked;
-      runtime.autoSaveBlocked = [...previousBlocked, ...prefixes];
-      markRecentlyDeleted(prefixes);
-      for (const path of affectedTabs(get().tabs, prefixes)) cancelIdleSave(path);
-      try {
-        await awaitAffectedSaves(prefixes);
-        const outcome = await api.redoDelete(get().workspaceRoots);
-        if (!outcome) {
-          clearRecentlyDeleted(prefixes);
-          return null;
-        }
-        const deletedPaths = outcome.deleted.map((entry) => entry.path);
-        clearRecentlyDeleted(mergeDeletedPaths(prefixes, deletedPaths));
-        if (deletedPaths.length > 0) {
-          forceCloseTabsUnder(deletedPaths);
-          const remainingRoots = nextRootsAfterRemoval(get().workspaceRoots, outcome.removed_roots);
-          if (remainingRoots.length !== get().workspaceRoots.length) {
-            applyRoots(remainingRoots);
-          }
-          runtime.lastUndoRestored = [];
-          await rescan({ silent: true });
-          notifyDeletion(outcome);
-        } else if (outcome.failed.length > 0) {
-          notify({
-            level: "error",
-            title: i18n.t("workspace.redoFailedTitle"),
-            detail: i18n.t("workspace.deleteFailedDetail", {
-              path: outcome.failed[0].path,
-              error: outcome.failed[0].error,
-            }),
-            source: i18n.t("source.workspace"),
-          });
-        }
-        return outcome;
-      } catch (error) {
-        clearRecentlyDeleted(prefixes);
-        notify({
-          level: "error",
-          title: i18n.t("workspace.redoFailedTitle"),
-          detail: String(error),
-          source: i18n.t("source.workspace"),
-        });
-        return null;
-      } finally {
-        runtime.autoSaveBlocked = previousBlocked;
-        for (const path of restoreSaveTargets(get().tabs, prefixes, isAutoSaveBlocked)) {
-          scheduleIdleSave(path);
-        }
-      }
-    },
-
     setContent(content) {
       const path = get().activePath;
       if (!path) return;
@@ -1968,93 +793,6 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       scheduleRefresh(path);
     },
 
-    runSelected() {
-      const tab = activeTab(get());
-      if (!tab || tab.kind !== "http") return Promise.resolve();
-      if (tab.selectedIndex == null) {
-        return execute({ all: false });
-      }
-      const selected = tab.requests[tab.selectedIndex];
-      return selected ? execute({ index: selected.index, all: false }) : execute({ all: false });
-    },
-
-    runAll() {
-      return execute({ all: true });
-    },
-
-    runScript,
-
-    async rerunHistory(id) {
-      const { running, offline, history } = get();
-      const guard = guardRun({ running, offline, hasTarget: true, tabIsHttp: true });
-      // Fail fast before any backend I/O (same message as execute()).
-      if (guard === "offline") {
-        notify({
-          level: "error",
-          title: i18n.t("store.offlineTitle"),
-          detail: i18n.t("store.offlineDetail"),
-          source: i18n.t("source.run"),
-        });
-        return;
-      }
-      if (guard !== "allow") return;
-      const entry = history.find((h) => h.id === id);
-      if (!entry) return;
-      const request = entry.result.request;
-
-      // Re-read the source file: variables re-resolve against the
-      // current environment and interceptors run — unlike a wire-truth
-      // replay of the (possibly stale) recorded request.
-      const openTab = get().tabs.find((t) => t.path === entry.path);
-      let content: string;
-      let environment: string | null;
-      if (openTab && openTab.kind === "http") {
-        content = openTab.content;
-        environment = openTab.activeEnv;
-      } else {
-        try {
-          const opened = await api.openFile(entry.path);
-          content = opened.content;
-          environment = entry.result.selected_environment;
-        } catch (error) {
-          notify({
-            level: "error",
-            title: i18n.t("store.sourceUnreadableTitle"),
-            detail: String(error),
-            source: i18n.t("source.run"),
-          });
-          return;
-        }
-      }
-
-      // Re-parse the content about to run (an open tab's request list
-      // may lag behind edits), then locate the recorded request in it
-      // by the same rule that keys history entries.
-      let summaries: RequestSummary[];
-      try {
-        summaries = await api.listRequests(entry.path, content);
-      } catch {
-        summaries = [];
-      }
-      const match = locateHistoryRequest(summaries, request);
-      if (!match) {
-        notify({
-          level: "error",
-          title: i18n.t("store.requestNotFoundTitle"),
-          // Named blocks are identified by their name; only unnamed
-          // ones are best described by what they send.
-          detail: request.name || `${request.method} ${request.url}`,
-          source: i18n.t("source.run"),
-        });
-        return;
-      }
-      await execute({
-        index: match.index,
-        all: false,
-        target: { path: entry.path, content, environment },
-      });
-    },
-
     async save() {
       const path = get().activePath;
       if (!path) return;
@@ -2072,7 +810,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     requestFold(path, lines, content) {
       if (lines.length === 0) return;
       set({
-        pendingFold: { path, lines, seq: ++foldSeq, content },
+        pendingFold: { path, lines, seq: ++runtime.foldSeq, content },
       });
     },
 

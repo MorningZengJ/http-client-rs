@@ -34,6 +34,9 @@ export const runtime = {
 
   recentlyDeleted: new Map<string, number>(),
   lastUndoRestored: [] as string[],
+
+  /** Monotonic id for `pendingFold` requests (see AppState). */
+  foldSeq: 0,
 };
 
 export function isAutoSaveBlocked(path: string): boolean {
