@@ -223,6 +223,40 @@ function versionTags() {
     .filter((tag) => /^v\d+\.\d+\.\d+$/.test(tag));
 }
 
+/** True when a tagged release already ships the Tauri updater. */
+function tagHasUpdater(tag) {
+  const cargo = capture("git", ["show", `${tag}:gui/src-tauri/Cargo.toml`]);
+  if (!cargo || !cargo.includes("tauri-plugin-updater")) return false;
+  const conf = capture("git", ["show", `${tag}:gui/src-tauri/tauri.conf.json`]);
+  return (
+    conf !== null &&
+    /"createUpdaterArtifacts"\s*:\s*(true|"v1Compatible")/.test(conf)
+  );
+}
+
+/**
+ * The first updater-enabled release still needs a manual install by users of
+ * older versions, and the release after it is the first chance to exercise the
+ * automatic update path. Print that guidance only while no older tag ships the
+ * updater, and name the real next version.
+ */
+function updaterOnboardingHint(version, tags = versionTags()) {
+  const older = tags
+    .map((tag) => ({ tag, version: tag.slice(1) }))
+    .filter((entry) => compareSemver(entry.version, version) < 0);
+  if (older.some((entry) => tagHasUpdater(entry.tag))) return null;
+
+  const previous = older.sort((a, b) => compareSemver(b.version, a.version))[0];
+  const next = bumpPatch(version);
+  const installed = previous
+    ? ` must be installed manually (${previous.version} has no updater).`
+    : ".";
+  return (
+    `First updater-enabled release: ${version}${installed} ` +
+    `Publish ${next} afterwards to exercise the automatic update path.`
+  );
+}
+
 /** Release notes from git log when the caller did not provide any. */
 function autoReleaseNotes() {
   const tags = versionTags();
@@ -1125,10 +1159,10 @@ make sure \`gh auth status\` succeeds, then re-run with --publish.
 `);
   }
 
-  console.log(`
-First updater-enabled release: 0.2.0 must be installed manually (0.1.0 has no
-updater). Publish 0.2.1 afterwards to exercise the automatic update path.
-`);
+  const onboarding = updaterOnboardingHint(version);
+  if (onboarding) {
+    console.log(`\n${onboarding}\n`);
+  }
 }
 
 main().catch((error) => {
