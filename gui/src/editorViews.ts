@@ -8,6 +8,8 @@
  * pruned on tab close — reopening a file restores its last view.
  */
 
+import { readStorageJson, writeStorageJson } from "./storage";
+
 export interface EditorViewState {
   line: number;
   column: number;
@@ -18,25 +20,12 @@ type EditorViews = Record<string, EditorViewState>;
 
 const LS_EDITOR_VIEWS = "httpc.editorViews";
 
-function loadEditorViews(): EditorViews {
-  try {
-    const raw = localStorage.getItem(LS_EDITOR_VIEWS);
-    return raw ? (JSON.parse(raw) as EditorViews) : {};
-  } catch {
-    return {};
-  }
-}
-
-const editorViews: EditorViews = loadEditorViews();
+const editorViews: EditorViews = readStorageJson<EditorViews>(LS_EDITOR_VIEWS, {});
 
 let saveTimer: number | null = null;
 
 function writeNow(): void {
-  try {
-    localStorage.setItem(LS_EDITOR_VIEWS, JSON.stringify(editorViews));
-  } catch {
-    /* ignore quota/private-mode failures */
-  }
+  writeStorageJson(LS_EDITOR_VIEWS, editorViews);
 }
 
 function scheduleSave(): void {

@@ -6,6 +6,7 @@ import { check, type DownloadEvent, type Update } from "@tauri-apps/plugin-updat
 import { api } from "./api";
 import i18n, { DEFAULT_LANGUAGE } from "./i18n";
 import { isMockRequested } from "./devMockGate";
+import { readStorage, removeStorage, writeStorage } from "./storage";
 import { useStore } from "./store";
 
 /**
@@ -85,20 +86,13 @@ let sessionSeq = 0;
 let lastAutoCheckAt = 0;
 
 function readSkipped(): string | null {
-  try {
-    return globalThis.localStorage?.getItem(SKIPPED_KEY) ?? null;
-  } catch {
-    return null;
-  }
+  return readStorage(SKIPPED_KEY);
 }
 
 function writeSkipped(version: string | null): void {
-  try {
-    if (version) globalThis.localStorage?.setItem(SKIPPED_KEY, version);
-    else globalThis.localStorage?.removeItem(SKIPPED_KEY);
-  } catch {
-    /* localStorage unavailable: skipping is best-effort */
-  }
+  // localStorage unavailable: skipping is best-effort.
+  if (version) writeStorage(SKIPPED_KEY, version);
+  else removeStorage(SKIPPED_KEY);
 }
 
 function inMockMode(): boolean {

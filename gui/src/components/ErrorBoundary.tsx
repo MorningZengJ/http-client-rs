@@ -1,4 +1,5 @@
 import { Component, type ReactNode } from "react";
+import { useTranslation } from "react-i18next";
 
 interface Props {
   children: ReactNode;
@@ -30,4 +31,15 @@ export class ErrorBoundary extends Component<Props, State> {
     if (this.state.error) return this.props.fallback(this.state.error);
     return this.props.children;
   }
+}
+
+/** Shared fallback chrome for a crashed editor, tool panel, or dialog. */
+export function BoundaryFallback({ error }: { error: Error }) {
+  const { t } = useTranslation();
+  return (
+    <div className="settings-error" role="alert">
+      <div>{t("app.errorBoundaryTitle", { error: String(error) })}</div>
+      <div className="hint">{t("app.errorBoundaryHint")}</div>
+    </div>
+  );
 }

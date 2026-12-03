@@ -24,6 +24,7 @@ import {
   hasSettingsTab,
   type TabData,
 } from "../workspaceModel";
+import { BoundaryFallback, ErrorBoundary } from "./ErrorBoundary";
 import { WorkspaceTab } from "./WorkspaceTab";
 import { TabContent } from "./TabContent";
 import { TabsetToolbar } from "./TabsetToolbar";
@@ -156,7 +157,13 @@ export function EditorLayout() {
         onModelChanged={onModelChanged}
         onBeforeModelChange={onBeforeModelChange}
         renderTab={(tab, props) => <WorkspaceTab tab={tab} {...props} />}
-        renderTabContent={(tab) => <TabContent tab={tab} />}
+        renderTabContent={(tab) => (
+          // One boundary per tab: a crash in Monaco/settings shows the
+          // fallback in that panel and leaves the other tabs alive.
+          <ErrorBoundary key={tab.id} fallback={(error) => <BoundaryFallback error={error} />}>
+            <TabContent tab={tab} />
+          </ErrorBoundary>
+        )}
         renderTabsetToolbar={(tabset) => <TabsetToolbar tabset={tabset} />}
         renderEmptyTabset={renderEmptyTabset}
         // Keep hidden tabs mounted: cursor, scroll and undo history then

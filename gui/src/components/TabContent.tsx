@@ -5,7 +5,7 @@ import type { TabNode } from "react-resizable-panels";
 import { useStore } from "../store";
 import { api } from "../api";
 import { EditorToolbar } from "./EditorToolbar";
-import { ErrorBoundary } from "./ErrorBoundary";
+import { BoundaryFallback, ErrorBoundary } from "./ErrorBoundary";
 import { RequestIntentionMenu, type IntentionAnchor } from "./RequestIntentionMenu";
 import { SettingsView } from "./settings/SettingsView";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
@@ -52,17 +52,9 @@ export function TabContent({ tab }: { tab: TabNode<TabData> }) {
 
 /** The Settings surface as a normal tab's content. */
 function SettingsTabContent() {
-  const { t } = useTranslation();
   return (
     <div className="settings-surface">
-      <ErrorBoundary
-        fallback={(error) => (
-          <div className="settings-error">
-            <div>{t("app.errorBoundaryTitle", { error: String(error) })}</div>
-            <div className="hint">{t("app.errorBoundaryHint")}</div>
-          </div>
-        )}
-      >
+      <ErrorBoundary fallback={(error) => <BoundaryFallback error={error} />}>
         <SettingsView />
       </ErrorBoundary>
     </div>

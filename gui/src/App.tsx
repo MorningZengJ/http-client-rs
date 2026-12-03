@@ -14,7 +14,7 @@ import { ScriptConsole } from "./components/ScriptConsole";
 import { StatusBar } from "./components/StatusBar";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { UpdateDialog } from "./components/UpdateDialog";
-import { ErrorBoundary } from "./components/ErrorBoundary";
+import { BoundaryFallback, ErrorBoundary } from "./components/ErrorBoundary";
 import { ToolStripe } from "./components/ToolStripe";
 import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
@@ -414,7 +414,11 @@ function App() {
               />
             )}
             <ToolWindow id={id} zone={zone} style={toolStyle(horizontal, i, id, stackSize)}>
-              {Panel(id)}
+              {/* A crashing panel must not take down the editor or the
+                  other tool windows; hiding/showing remounts it. */}
+              <ErrorBoundary key={id} fallback={(error) => <BoundaryFallback error={error} />}>
+                {Panel(id)}
+              </ErrorBoundary>
             </ToolWindow>
           </Fragment>
         ))}
@@ -542,14 +546,7 @@ function App() {
       <ErrorBoundary fallback={() => null}>
         <UpdateDialog />
       </ErrorBoundary>
-      <ErrorBoundary
-        fallback={(error) => (
-          <div className="settings-error">
-            {t("app.errorBoundaryTitle", { error: String(error) })}
-            <div className="hint">{t("app.errorBoundaryHint")}</div>
-          </div>
-        )}
-      >
+      <ErrorBoundary fallback={(error) => <BoundaryFallback error={error} />}>
         <ExternalConflictDialog />
       </ErrorBoundary>
     </div>

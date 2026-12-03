@@ -10,6 +10,7 @@
  *                                    matter which skin is active)
  */
 import { createTheme, type MantineColorsTuple } from "@mantine/core";
+import { readStorage, writeStorage } from "../storage";
 import type { SkinKind } from "../types";
 
 import "./console.css";
@@ -54,14 +55,14 @@ const LS_SKIN = "httpc.skin";
 
 /** Skin recorded before `settings.toml` loads (first-paint guard). */
 export function readSkin(): SkinKind {
-  const raw = localStorage.getItem(LS_SKIN);
+  const raw = readStorage(LS_SKIN);
   return SKINS.some((entry) => entry.id === raw) ? (raw as SkinKind) : "console";
 }
 
 /** Apply the skin to the document + remember it for next boot. */
 export function applySkin(skin: SkinKind): void {
   document.documentElement.dataset.skin = skin;
-  localStorage.setItem(LS_SKIN, skin);
+  writeStorage(LS_SKIN, skin);
 }
 
 /** Mantine color ramp per skin (colors reuse the app's existing hues). */

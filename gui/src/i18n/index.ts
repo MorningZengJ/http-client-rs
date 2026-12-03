@@ -1,5 +1,6 @@
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
+import { readStorage, writeStorage } from "../storage";
 import { DEFAULT_LANGUAGE, LANGUAGES, type LanguageCode, type UiLanguage } from "./languages";
 
 export { DEFAULT_LANGUAGE, LANGUAGES };
@@ -93,22 +94,15 @@ export function applyLanguage(
   if (typeof document !== "undefined") {
     document.documentElement.lang = resolved;
   }
-  try {
-    localStorage.setItem(LS_LANGUAGE, resolved);
-  } catch {
-    // Storage may be unavailable in embedded/private contexts; the
-    // in-memory language still applies.
-  }
+  // Storage may be unavailable in embedded/private contexts; the
+  // in-memory language still applies.
+  writeStorage(LS_LANGUAGE, resolved);
   return resolved;
 }
 
 function readCachedLanguage(): LanguageCode | null {
-  try {
-    const raw = localStorage.getItem(LS_LANGUAGE);
-    return isRegisteredLanguage(raw) ? raw : null;
-  } catch {
-    return null;
-  }
+  const raw = readStorage(LS_LANGUAGE);
+  return isRegisteredLanguage(raw) ? raw : null;
 }
 
 const initialLanguage = readCachedLanguage() ?? detectSystemLanguage();
