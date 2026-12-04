@@ -149,6 +149,7 @@ const en = {
     languageInterceptor: "Interceptor",
     runHover: "Run **{{name}}**",
     jumpHover: "**Ctrl+Click** to go to definition",
+    variableEnvMenu: "Go to definition of {{name}} in environment",
     emptyTitle: "Open a .http file to start sending requests.",
     emptyHint: "Add a folder in the workspace, or use ＋ to create a file",
     loading: "Loading editor…",
@@ -542,8 +543,7 @@ const en = {
     addFolderButton: "Add folder…",
     noFiles:
       "No supported files found in the mounted folders. Hover a folder and click ＋ to create a request.",
-    selectionCount: "{{count}} selected",
-    deleteSelected: "Delete {{count}} selected…",
+    deleteSelected: "Delete selected…",
     deleteTitle_one: "Delete {{count}} item?",
     deleteTitle_other: "Delete {{count}} items?",
     deleteNote_one:
@@ -723,6 +723,7 @@ const en = {
           variable: "Variable placeholders",
           annotation: "Annotation",
           attribute_name: "Header name",
+          header_custom: "Custom header name",
           attribute_value: "Header value",
           string: "String",
           number: "Number",

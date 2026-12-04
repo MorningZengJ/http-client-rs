@@ -1435,10 +1435,9 @@ body.splitting-row * {
   color: var(--m-patch);
 }
 
-/* Workspace selection reuses the active-row look: the open tab is
-   already selected, and multi-select rows share the same lamp bar
-   instead of a separate tint. */
-.tree-row.file.active,
+/* Workspace selection: the local selection Set is the only highlight
+   source, so clicking a folder clears the open file's row highlight.
+   Multi-select rows share the same lamp bar. */
 .tree-row.selected {
   background: var(--raised-2);
   color: var(--text);
@@ -1503,14 +1502,6 @@ body.splitting-row * {
 
 .tree-row.dir.missing .tree-remove:hover {
   color: var(--s4xx);
-}
-
-.workspace-sel-count {
-  margin-right: auto;
-  padding-left: 8px;
-  color: var(--lamp);
-  font-size: 11px;
-  letter-spacing: 0.03em;
 }
 
 /* ---- delete confirmation list ---- */
@@ -3012,6 +3003,13 @@ span.out-rule-chevron:hover {
 
 .tab-icon.f-env {
   color: var(--m-put);
+}
+
+/* Header rules keep the tree icon's identity color in the tab strip too
+   (`.headers.*`); without this the shared glyph inherits the tab's
+   muted text color and reads as a different icon. */
+.tab-icon.f-headers {
+  color: var(--m-patch);
 }
 
 .tab-icon.f-file {

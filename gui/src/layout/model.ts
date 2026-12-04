@@ -199,7 +199,8 @@ export interface LayoutState extends LayoutPersist {
   reclamp: () => void;
   persistLayout: () => void;
 
-  expandRoots: (paths: string[]) => void;
+  /** Expand mount roots and one-shot reveal ancestors of the active file. */
+  expandPaths: (paths: string[]) => void;
   toggleTreeExpanded: (path: string) => void;
   setRespView: (view: LayoutState["respView"]) => void;
   setReqView: (view: LayoutState["reqView"]) => void;

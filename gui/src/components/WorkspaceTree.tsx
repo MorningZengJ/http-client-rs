@@ -34,6 +34,7 @@ import { useStore, type OpenTab } from "../store";
 import { useLayout } from "../layout";
 import { isPathWithin } from "../path";
 import {
+  ancestorDirectories,
   collapseSelection,
   flattenRoots,
   flattenVisible,
@@ -59,7 +60,6 @@ interface NodeRowProps {
   depth: number;
   expanded: Set<string>;
   toggle: (path: string) => void;
-  activePath: string | null;
   selected: Set<string>;
   onRowClick: (node: WorkspaceNode, event: ReactMouseEvent<HTMLElement>) => void;
   onRowContextMenu: (node: WorkspaceNode) => void;
@@ -127,7 +127,6 @@ function NodeRow({
   depth,
   expanded,
   toggle,
-  activePath,
   selected,
   onRowClick,
   onRowContextMenu,
@@ -234,7 +233,6 @@ function NodeRow({
               depth={depth + 1}
               expanded={expanded}
               toggle={toggle}
-              activePath={activePath}
               selected={selected}
               onRowClick={onRowClick}
               onRowContextMenu={onRowContextMenu}
@@ -256,7 +254,6 @@ function NodeRow({
     /\.(js|jsx|mjs|cjs|ts|tsx|mts|cts|html|htm|css|scss|less|xml|svg|md|markdown|ya?ml)$/.test(
       lower,
     );
-  const isActive = activePath === node.path;
 
   return (
     <RowMenu
@@ -269,7 +266,7 @@ function NodeRow({
     >
       <button
         type="button"
-        className={`tree-row file${isActive ? " active" : ""}${isSelected ? " selected" : ""}`}
+        className={`tree-row file${isSelected ? " selected" : ""}`}
         style={{ paddingLeft: 8 + depth * 14 + 20 }}
         onClick={(event) => onRowClick(node, event)}
         onContextMenu={openContextMenu}
@@ -358,37 +355,17 @@ export function WorkspaceTree() {
   // edges (remount) doesn't collapse the tree.
   const layoutExpanded = useLayout((s) => s.treeExpanded);
   const toggleTreeExpanded = useLayout((s) => s.toggleTreeExpanded);
-  const expandRoots = useLayout((s) => s.expandRoots);
+  const expandPaths = useLayout((s) => s.expandPaths);
 
   // Mount roots expanded whenever the root set changes.
   useEffect(() => {
-    expandRoots(roots);
-  }, [roots, expandRoots]);
+    expandPaths(roots);
+  }, [roots, expandPaths]);
 
-  // The active tab's ancestor chain is ALWAYS expanded (derived, not
-  // written back), so switching tabs keeps the selected file visible
-  // even when the user collapsed that branch. Files outside the
-  // workspace roots contribute no ancestors → plain layout state.
-  const expanded = useMemo(() => {
-    if (!activePath) return layoutExpanded;
-    const target = activePath.replace(/\\/g, "/");
-    const forced = new Set<string>();
-    const walk = (nodes: WorkspaceNode[]) => {
-      for (const node of nodes) {
-        if (!node.is_dir) continue;
-        const dir = node.path.replace(/\\/g, "/");
-        if (target.startsWith(dir + "/")) {
-          forced.add(node.path);
-          walk(node.children ?? []);
-        }
-      }
-    };
-    walk(workspace);
-    if (forced.size === 0) return layoutExpanded;
-    const merged = new Set(layoutExpanded);
-    for (const path of forced) merged.add(path);
-    return merged;
-  }, [layoutExpanded, workspace, activePath]);
+  // Expansion is user-owned: opening/switching files only adds the active
+  // file's ancestor chain once (see the reveal effects below), so a folder
+  // the user collapsed stays collapsed until the next reveal request.
+  const expanded = layoutExpanded;
 
   const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
   const rootPairs = useMemo(() => rootEntries(roots, workspace), [roots, workspace]);
@@ -416,7 +393,7 @@ export function WorkspaceTree() {
   });
 
   // Scroll the selected file into view after each open/tab switch — one
-  // frame later so the derived expansion above is already painted. In the
+  // frame later so the reveal expansion above is already painted. In the
   // windowed tree the row may not be mounted, so scroll by index instead.
   useEffect(() => {
     if (!activePath) return;
@@ -470,33 +447,61 @@ export function WorkspaceTree() {
   }, [roots]);
 
   const selectRequest = useStore((s) => s.treeSelectRequest);
-  // Membership checks must not depend on the scan's identity: a
-  // background rescan (new Map every time) would otherwise re-run the
-  // effects below and clobber a multi-selection.
-  const allNodesRef = useRef(allNodes);
-  allNodesRef.current = allNodes;
+  // Reveal must read the latest scan without making the selection effects
+  // depend on its identity: a background rescan would otherwise re-expand
+  // folders the user collapsed.
+  const workspaceRef = useRef(workspace);
+  workspaceRef.current = workspace;
+  const pendingRevealRef = useRef<string | null>(null);
 
-  // IDEA's "always select opened file": switching the active tab (tab
-  // bar click, keyboard navigation, close, programmatic activation)
-  // collapses the tree selection to that file, replacing any multi-select.
+  // IDEA's "always select opened file": selecting the active file also
+  // reveals its ancestors once, so switching tabs keeps it visible while
+  // leaving the folder collapsible afterwards.
+  const revealPath = useCallback(
+    (path: string) => {
+      const ancestors = ancestorDirectories(workspaceRef.current, path);
+      if (ancestors === null) {
+        // Wait for the first scan if the tree has not loaded yet; otherwise
+        // the file is outside the mounted roots and there is nothing to reveal.
+        pendingRevealRef.current = workspaceRef.current.length === 0 ? path : null;
+        const { selected, anchor } = collapseSelection(path, false);
+        setSelected(selected);
+        setAnchor(anchor);
+        return;
+      }
+      pendingRevealRef.current = null;
+      const { selected, anchor } = collapseSelection(path, true);
+      setSelected(selected);
+      setAnchor(anchor);
+      if (ancestors.length > 0) expandPaths(ancestors);
+    },
+    [expandPaths],
+  );
+
+  // Switching the active file (tab bar click, keyboard navigation, close,
+  // programmatic activation) collapses the tree selection to that file.
   useEffect(() => {
-    if (!activePath) return;
-    const { selected, anchor } = collapseSelection(activePath, allNodesRef.current.has(activePath));
-    setSelected(selected);
-    setAnchor(anchor);
-  }, [activePath]);
+    if (!activePath) {
+      pendingRevealRef.current = null;
+      return;
+    }
+    revealPath(activePath);
+  }, [activePath, revealPath]);
 
   // Clicking a tab that is already active doesn't change activePath, so
-  // the tab strip emits an explicit request on every file-tab click.
+  // the tab strip emits an explicit request on every file-tab click/editor
+  // focus; each request re-reveals the file after a manual collapse.
   useEffect(() => {
     if (!selectRequest) return;
-    const { selected, anchor } = collapseSelection(
-      selectRequest.path,
-      allNodesRef.current.has(selectRequest.path),
-    );
-    setSelected(selected);
-    setAnchor(anchor);
-  }, [selectRequest]);
+    revealPath(selectRequest.path);
+  }, [selectRequest, revealPath]);
+
+  // A reveal can be requested before the workspace scan returns. Retry once
+  // the tree arrives; a successful reveal clears the pending path.
+  useEffect(() => {
+    const pending = pendingRevealRef.current;
+    if (pending) revealPath(pending);
+  }, [workspace, revealPath]);
 
   const requestDelete = useCallback(() => {
     if (selected.size === 0) return;
@@ -621,17 +626,12 @@ export function WorkspaceTree() {
   return (
     <section className="workspace-panel" onKeyDown={handlePanelKeyDown}>
       <div className="panel-label-row">
-        {deleteCount > 0 && (
-          <span className="workspace-sel-count">
-            {t("workspace.selectionCount", { count: deleteCount })}
-          </span>
-        )}
         <div className="panel-actions">
           {deleteCount > 0 && (
             <button
               type="button"
               className="panel-btn"
-              title={t("workspace.deleteSelected", { count: deleteCount })}
+              title={t("workspace.deleteSelected")}
               onClick={requestDelete}
             >
               <IconTrash size={16} />
@@ -720,7 +720,6 @@ export function WorkspaceTree() {
                           depth={row.depth}
                           expanded={expanded}
                           toggle={toggle}
-                          activePath={activePath}
                           selected={selected}
                           onRowClick={handleRowClick}
                           onRowContextMenu={handleRowContextMenu}
@@ -742,7 +741,6 @@ export function WorkspaceTree() {
                       depth={0}
                       expanded={expanded}
                       toggle={toggle}
-                      activePath={activePath}
                       selected={selected}
                       onRowClick={handleRowClick}
                       onRowContextMenu={handleRowContextMenu}

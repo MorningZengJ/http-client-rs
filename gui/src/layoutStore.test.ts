@@ -61,4 +61,17 @@ describe("coalesced layout persistence", () => {
     expect(saved.zones.leftTop).toContain("console");
     expect(saved.visible.console).toBe(true);
   });
+
+  it("expands paths once and keeps them collapsible", () => {
+    vi.useFakeTimers();
+    useLayout.getState().expandPaths(["C:/ws", "C:/ws/sub"]);
+    useLayout.getState().expandPaths(["C:/ws"]);
+
+    expect([...useLayout.getState().treeExpanded]).toEqual(["C:/ws", "C:/ws/sub"]);
+    vi.advanceTimersByTime(50);
+    expect(persisted().expandedPaths).toEqual(["C:/ws", "C:/ws/sub"]);
+
+    useLayout.getState().toggleTreeExpanded("C:/ws/sub");
+    expect(useLayout.getState().treeExpanded.has("C:/ws/sub")).toBe(false);
+  });
 });

@@ -1,4 +1,4 @@
-import { normalizePath, isPathWithin } from "./path";
+import { normalizePath, isPathWithin, samePath } from "./path";
 import type { WorkspaceNode } from "./types";
 
 /** One tree row in render order. */
@@ -91,6 +91,26 @@ export function indexNodes(nodes: WorkspaceNode[]): Map<string, WorkspaceNode> {
   };
   walk(nodes);
   return map;
+}
+
+/**
+ * Directory paths from the root down to `target`'s parent, in render
+ * order. `null` when `target` is not in the tree; `[]` for a file that is
+ * itself a top-level node. Returned paths use the scanned tree's spelling
+ * so they match `treeExpanded` keys exactly; comparisons are Windows-aware.
+ */
+export function ancestorDirectories(nodes: WorkspaceNode[], target: string): string[] | null {
+  const walk = (list: WorkspaceNode[], trail: string[]): string[] | null => {
+    for (const node of list) {
+      if (samePath(node.path, target)) return trail;
+      if (node.is_dir && isPathWithin(target, node.path)) {
+        const found = walk(node.children ?? [], [...trail, node.path]);
+        if (found) return found;
+      }
+    }
+    return null;
+  };
+  return walk(nodes, []);
 }
 
 /** One persisted workspace root paired with its scanned tree, if any. */

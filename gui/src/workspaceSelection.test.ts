@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  ancestorDirectories,
   collapseSelection,
   flattenRoots,
   flattenVisible,
@@ -123,6 +124,29 @@ describe("indexNodes", () => {
     const nodes = indexNodes(tree);
     expect(nodes.has("C:/ws/sub/deep/d.http")).toBe(true);
     expect(nodes.get("C:/ws/sub")?.is_dir).toBe(true);
+  });
+});
+
+describe("ancestorDirectories", () => {
+  it("returns every ancestor from root to parent", () => {
+    expect(ancestorDirectories(tree, "C:/ws/sub/deep/d.http")).toEqual([
+      "C:/ws",
+      "C:/ws/sub",
+      "C:/ws/sub/deep",
+    ]);
+  });
+
+  it("matches Windows paths regardless of case and separators", () => {
+    expect(ancestorDirectories(tree, "c:\\WS\\SUB\\C.REST")).toEqual(["C:/ws", "C:/ws/sub"]);
+  });
+
+  it("returns [] for a top-level file and for the target directory itself", () => {
+    expect(ancestorDirectories([file("C:/a.http")], "C:/a.http")).toEqual([]);
+    expect(ancestorDirectories(tree, "C:/ws")).toEqual([]);
+  });
+
+  it("returns null when the target is not in the tree", () => {
+    expect(ancestorDirectories(tree, "C:/missing/file.http")).toBeNull();
   });
 });
 

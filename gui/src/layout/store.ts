@@ -200,7 +200,7 @@ export const useLayout = create<LayoutState>((set, get) => {
 
     persistLayout: flush,
 
-    expandRoots: (paths) => {
+    expandPaths: (paths) => {
       const expanded = new Set(get().treeExpanded);
       let changed = false;
       for (const p of paths) {
