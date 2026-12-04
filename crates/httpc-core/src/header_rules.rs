@@ -22,7 +22,7 @@ use std::path::{Path, PathBuf};
 use indexmap::IndexMap;
 use regex::Regex;
 use serde::Deserialize as DeserializeDerive;
-use serde::de::{self, Deserializer, MapAccess, Visitor};
+use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use crate::error::{HttpcError, Result};
 use crate::parser::HttpRequest;
@@ -150,7 +150,7 @@ impl RawHeaders {
                 ));
             }
             seen.push(lower);
-            let value = value.into_string(path, where_)?;
+            let value = value.into_string(path, where_, &name)?;
             if HeaderValueCheck::from_str(&value).is_err() {
                 return Err(headers_error(
                     path,
@@ -189,15 +189,35 @@ enum MethodMatcher {
 }
 
 /// String, number, boolean or null — coerced to text like environment
-/// files (`json_scalar_to_string`). Arrays and objects are type errors
-/// naming the actual kind. Hand-rolled via `deserialize_any` so all
-/// three format crates behave identically.
+/// files (`json_scalar_to_string`). Mappings and sequences are captured
+/// as [`Scalar::Structured`] and rejected in `into_pairs`, where the
+/// header name is known. Hand-rolled via `deserialize_any` so all three
+/// format crates behave identically.
 #[derive(Debug)]
 enum Scalar {
     Text(String),
     Number(String),
     Flag(bool),
     Nothing,
+    /// A mapping or sequence where a scalar was expected. The error is
+    /// raised later so it can name the offending header.
+    Structured(StructuredKind),
+}
+
+/// The kind of structured value, kept solely for the error message.
+#[derive(Debug, Clone, Copy)]
+enum StructuredKind {
+    Mapping,
+    Sequence,
+}
+
+impl StructuredKind {
+    fn describe(self) -> &'static str {
+        match self {
+            Self::Mapping => "a mapping",
+            Self::Sequence => "a list",
+        }
+    }
 }
 
 impl<'de> DeserializeDerive<'de> for Scalar {
@@ -258,6 +278,29 @@ impl<'de> DeserializeDerive<'de> for Scalar {
                 Ok(Scalar::Nothing)
             }
 
+            /// Consume the mapping and report it later with the header
+            /// name attached (a YAML value like `{{var}}` lands here).
+            fn visit_map<A: MapAccess<'de>>(
+                self,
+                mut map: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while map
+                    .next_entry::<de::IgnoredAny, de::IgnoredAny>()?
+                    .is_some()
+                {}
+                Ok(Scalar::Structured(StructuredKind::Mapping))
+            }
+
+            /// Consume the sequence and report it later with the header
+            /// name attached.
+            fn visit_seq<A: SeqAccess<'de>>(
+                self,
+                mut seq: A,
+            ) -> std::result::Result<Self::Value, A::Error> {
+                while seq.next_element::<de::IgnoredAny>()?.is_some() {}
+                Ok(Scalar::Structured(StructuredKind::Sequence))
+            }
+
             fn visit_some<D: Deserializer<'de>>(
                 self,
                 deserializer: D,
@@ -271,12 +314,23 @@ impl<'de> DeserializeDerive<'de> for Scalar {
 }
 
 impl Scalar {
-    fn into_string(self, path: &Path, where_: &str) -> Result<String> {
+    fn into_string(self, path: &Path, where_: &str, name: &str) -> Result<String> {
         let text = match self {
             Scalar::Text(text) => text,
             Scalar::Number(text) => text,
             Scalar::Flag(flag) => flag.to_string(),
             Scalar::Nothing => String::new(),
+            Scalar::Structured(kind) => {
+                return Err(headers_error(
+                    path,
+                    format!(
+                        "{where_}: header {name:?} is {}, not a string; \
+                         header values must be plain strings - quote template \
+                         values, e.g. '{{{{token}}}}'",
+                        kind.describe()
+                    ),
+                ));
+            }
         };
         if !text.contains('\n') {
             return Ok(text);
@@ -558,22 +612,46 @@ fn parse_json(path: &Path, text: &str) -> Result<RawFile> {
         .map_err(|error| headers_error(path, format!("JSON parse error: {error}")))
 }
 
+/// Static schema reminder appended to YAML *syntax* errors. It never
+/// echoes source lines, which may contain secrets.
+const YAML_SCHEMA_HINT: &str = "header-rule YAML uses `rules:` with `headers:` maps (or a top-level \
+     `headers:` map); `method`, `url`, `override` and `headers` must align, \
+     header entries go under `headers:`, and template values must be quoted, \
+     e.g. '{{token}}'";
+
 /// Parse `.headers.yml|yaml` via serde-saphyr (pure Rust). Options
 /// tuned for header values: `strict_booleans` keeps YAML 1.1 spellings
 /// (`yes`/`no`/`on`/`off`) as strings instead of coercing them to
 /// booleans, and duplicate keys are rejected (the default policy).
 /// `.without_snippet()` keeps the error single-line with line/column
-/// instead of the default multi-line snippet.
+/// instead of the default multi-line snippet; syntax errors get a static
+/// schema hint.
 fn parse_yaml(path: &Path, text: &str) -> Result<RawFile> {
     let options = serde_saphyr::options! {
         strict_booleans: true,
     };
     serde_saphyr::from_str_with_options(text, options).map_err(|error| {
-        headers_error(
-            path,
-            format!("YAML parse error: {}", error.without_snippet()),
-        )
+        let mut message = format!("YAML parse error: {}", error.without_snippet());
+        if is_yaml_syntax_error(&error) {
+            message.push_str("; hint: ");
+            message.push_str(YAML_SCHEMA_HINT);
+        }
+        headers_error(path, message)
     })
+}
+
+/// True when serde-saphyr's error came from the underlying YAML parser
+/// (syntax/indentation) rather than the typed deserialization layer.
+/// Uses the public error enum, so it does not match on message text.
+fn is_yaml_syntax_error(error: &serde_saphyr::Error) -> bool {
+    matches!(
+        error.without_snippet(),
+        serde_saphyr::Error::ExternalMessage { source, .. }
+            if matches!(
+                source.as_ref(),
+                serde_saphyr::ExternalMessageSource::Parser(_)
+            )
+    )
 }
 
 /// Parse `.headers.toml`. The crate's Display is a multi-line
@@ -772,12 +850,94 @@ mod tests {
         let ws = TempWorkspace::new("array");
         let path = ws.write(".headers.json", r#"{"headers":{"X-A":["1","2"]}}"#);
         let text = fs::read_to_string(&path).unwrap();
-        let error = parse_file(&path, &text).unwrap_err().to_string();
+        let raw = parse_file(&path, &text).unwrap();
+        let error = raw
+            .headers
+            .into_pairs(&path, "headers")
+            .unwrap_err()
+            .to_string();
         assert!(error.contains(".headers.json"), "{error}");
-        // The type error names the actual kind, not a generic message.
+        assert!(error.contains("X-A"), "{error}");
+        assert!(error.contains("list"), "{error}");
+    }
+
+    #[test]
+    fn unquoted_yaml_template_names_header_and_suggests_quotes() {
+        let ws = TempWorkspace::new("yaml-unquoted");
+        ws.write(".headers.yml", "headers:\n  msisdn: {{msisdn}}\n");
+        let error = load(&ws.http("api.http")).unwrap_err().to_string();
+        assert!(error.contains(".headers.yml"), "{error}");
+        assert!(error.contains("msisdn"), "{error}");
+        assert!(error.contains("mapping"), "{error}");
+        assert!(error.contains("quote"), "{error}");
+        assert!(error.contains("{{token}}"), "{error}");
+        // Data errors get the targeted message, not the syntax hint.
+        assert!(!error.contains("hint:"), "{error}");
+    }
+
+    #[test]
+    fn unquoted_template_error_does_not_echo_the_value() {
+        let ws = TempWorkspace::new("yaml-secret");
+        ws.write(".headers.yml", "headers:\n  Authorization: {{secret}}\n");
+        let error = load(&ws.http("api.http")).unwrap_err().to_string();
+        assert!(error.contains("Authorization"), "{error}");
+        assert!(!error.contains("{{secret}}"), "{error}");
+    }
+
+    #[test]
+    fn list_value_is_rejected_with_header_name() {
+        let ws = TempWorkspace::new("yaml-list");
+        ws.write(".headers.yml", "headers:\n  X-A:\n    - one\n    - two\n");
+        let error = load(&ws.http("api.http")).unwrap_err().to_string();
+        assert!(error.contains("X-A"), "{error}");
+        assert!(error.contains("list"), "{error}");
+        assert!(error.contains("quote"), "{error}");
+    }
+
+    #[test]
+    fn malformed_rules_block_mapping_gets_schema_hint() {
+        let ws = TempWorkspace::new("yaml-hint");
+        let text = "rules:\n  - method: [POST, PUT, PATCH]\n      Content-Type: application/json\n";
+        ws.write(".headers.yml", text);
+        let error = load(&ws.http("api.http")).unwrap_err().to_string();
+        assert!(error.contains(".headers.yml"), "{error}");
+        assert!(error.contains("YAML parse error"), "{error}");
+        assert!(error.contains("line"), "{error}");
+        assert!(error.contains("column"), "{error}");
+        assert!(error.contains("hint:"), "{error}");
+        assert!(error.contains("quote"), "{error}");
+        // The hint must not echo source lines that may contain secrets.
+        assert!(!error.contains("Content-Type"), "{error}");
+        assert!(!error.contains("application/json"), "{error}");
+    }
+
+    #[test]
+    fn corrected_migu_shape_parses() {
+        let ws = TempWorkspace::new("migu-shape");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - method: [POST, PUT, PATCH]\n    headers:\n      Content-Type: application/json\n  - headers:\n      Cookie: abc123\n      Trust-Headers: msisdn\n      msisdn: '{{msisdn}}'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let out = rules
+            .apply(request("POST", "http://x/"), &vars(&[("msisdn", "123")]))
+            .unwrap();
         assert!(
-            error.contains("sequence") || error.contains("array"),
-            "{error}"
+            out.headers
+                .contains(&("Content-Type".to_string(), "application/json".to_string()))
+        );
+        assert!(
+            out.headers
+                .contains(&("Cookie".to_string(), "abc123".to_string()))
+        );
+        assert!(
+            out.headers
+                .contains(&("Trust-Headers".to_string(), "msisdn".to_string()))
+        );
+        assert!(
+            out.headers
+                .contains(&("msisdn".to_string(), "123".to_string()))
         );
     }
 
