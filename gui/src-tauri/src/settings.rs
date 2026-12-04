@@ -160,6 +160,8 @@ pub struct EditorColorScheme {
     pub string: String,
     pub number: String,
     pub keyword_constant: String,
+    /// Custom header names in `.headers.*` rule files.
+    pub header_custom: String,
     // Editor chrome
     pub editor_background: String,
     pub editor_foreground: String,
@@ -197,6 +199,7 @@ impl Default for EditorColorScheme {
             string: "#5BD69A".to_string(),
             number: "#FF9F43".to_string(),
             keyword_constant: "#FF9F43".to_string(),
+            header_custom: "#4FC3D9".to_string(),
             editor_background: "#0E1116".to_string(),
             editor_foreground: "#E7E9EE".to_string(),
             editor_line_highlight_background: "#161B24".to_string(),
@@ -780,6 +783,7 @@ mod tests {
         assert_eq!(defaults.variable, "#F2A93B");
         assert_eq!(defaults.editor_background, "#0E1116");
         assert_eq!(defaults.scrollbar_slider_background, "#2A314066");
+        assert_eq!(defaults.header_custom, "#4FC3D9");
 
         let settings: AppSettings =
             toml::from_str("[editor_colors]\nvariable = \"#123456\"\nfuture_slot = \"#FFFFFF\"\n")
@@ -787,6 +791,7 @@ mod tests {
         assert_eq!(settings.editor_colors.variable, "#123456");
         assert_eq!(settings.editor_colors.attribute_value, "#E7E9EE");
         assert_eq!(settings.editor_colors.editor_background, "#0E1116");
+        assert_eq!(settings.editor_colors.header_custom, "#4FC3D9");
 
         let text = toml::to_string_pretty(&settings).unwrap();
         let reparsed: AppSettings = toml::from_str(&text).unwrap();

@@ -12,7 +12,7 @@ describe("editor color scheme", () => {
     expect(DEFAULT_EDITOR_COLORS.variable).toBe("#F2A93B");
     expect(DEFAULT_EDITOR_COLORS.editor_background).toBe("#0E1116");
     expect(DEFAULT_EDITOR_COLORS.scrollbar_slider_background).toBe("#2A314066");
-    expect(Object.keys(DEFAULT_EDITOR_COLORS)).toHaveLength(31);
+    expect(Object.keys(DEFAULT_EDITOR_COLORS)).toHaveLength(32);
   });
 
   it("validates 6- and 8-digit hex colors", () => {
@@ -71,8 +71,29 @@ describe("editor color scheme", () => {
         "string",
         "number",
         "keyword.constant",
+        // Other language features and header semantic tokens.
+        "type",
+        "operators",
+        "tag",
+        "key",
+        "metatag",
+        "delimiter",
+        "punctuation",
+        "string.key.json",
+        "keyword.json",
+        "knownHeader",
+        "customHeader",
       ]),
     );
     expect(Object.keys(theme.colors)).toHaveLength(21);
+  });
+
+  it("colors known header names separately from custom ones", () => {
+    const theme = buildHttpTheme(DEFAULT_EDITOR_COLORS);
+    const known = theme.rules.find((rule) => rule.token === "knownHeader");
+    const custom = theme.rules.find((rule) => rule.token === "customHeader");
+    expect(known?.foreground).toBe(DEFAULT_EDITOR_COLORS.keyword.replace("#", ""));
+    expect(known?.fontStyle).toBe("bold");
+    expect(custom?.foreground).toBe(DEFAULT_EDITOR_COLORS.header_custom.replace("#", ""));
   });
 });

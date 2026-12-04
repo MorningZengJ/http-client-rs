@@ -14,6 +14,7 @@ import type {
   ScriptPreviewReport,
   UndoOutcome,
   VariableDefinition,
+  VariableEnvironment,
   WatchReport,
   WorkspaceNode,
 } from "./types";
@@ -322,6 +323,11 @@ export const api = {
       name,
       environment,
     });
+  },
+
+  /** Every environment defining `{{name}}` (headers Ctrl+click menu). */
+  variableEnvironments(path: string, name: string): Promise<VariableEnvironment[]> {
+    return call<VariableEnvironment[]>("variable_environments", { path, name });
   },
 
   /** Resolve a file reference for Ctrl+Click. `<`/`>>` keep the

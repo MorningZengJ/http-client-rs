@@ -1,5 +1,48 @@
 import { describe, expect, it } from "vitest";
-import { isResponseReferenceLine, tokenAt, tokensInLine } from "./jump";
+import {
+  isResponseReferenceLine,
+  tokenAt,
+  tokensInLine,
+  variableTokenAt,
+  variableTokensInLine,
+} from "./jump";
+
+describe("variableTokensInLine", () => {
+  it("finds variables inside quoted values in every headers format", () => {
+    const cases = [
+      ['    "Authorization": "Bearer {{token}}",', "token"],
+      ['  X-Client: "{{client}}"', "client"],
+      ["Authorization = 'Bearer {{token}}'", "token"],
+    ] as const;
+    for (const [line, name] of cases) {
+      const tokens = variableTokensInLine(line);
+      expect(tokens).toHaveLength(1);
+      expect(tokens[0]).toMatchObject({ kind: "variable", name });
+      expect(line.slice(tokens[0].start, tokens[0].end)).toBe(`{{${name}}}`);
+    }
+  });
+
+  it("skips dynamic and empty placeholders", () => {
+    expect(variableTokensInLine("{{$uuid}} {{ $timestamp }} {{}}")).toEqual([]);
+  });
+
+  it("never treats .http file refs as variables", () => {
+    expect(variableTokensInLine(">> out.json")).toEqual([]);
+    expect(variableTokensInLine("< ./body.json")).toEqual([]);
+  });
+});
+
+describe("variableTokenAt", () => {
+  const line = "  Authorization: Bearer {{token}}";
+
+  it("returns the token inside its span", () => {
+    expect(variableTokenAt(line, line.indexOf("token"))?.name).toBe("token");
+  });
+
+  it("returns null outside the span", () => {
+    expect(variableTokenAt(line, line.indexOf("Bearer"))).toBeNull();
+  });
+});
 
 describe("isResponseReferenceLine", () => {
   it("recognises only <> response references", () => {

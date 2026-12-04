@@ -108,6 +108,7 @@ pub fn run() {
             commands::workspace::scan_workspace,
             commands::workspace::list_workspace_dirs,
             commands::editor::jump_variable,
+            commands::editor::variable_environments,
             commands::editor::jump_file_reference,
             commands::settings::get_settings,
             commands::system::system_locale,

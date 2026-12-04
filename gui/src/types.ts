@@ -51,6 +51,11 @@ export interface VariableDefinition {
   column: number;
 }
 
+/** One environment that defines a `{{variable}}` (headers Ctrl+click). */
+export interface VariableEnvironment extends VariableDefinition {
+  environment: string;
+}
+
 /** serde serializes std::time::Duration as { secs, nanos }. */
 export interface Duration {
   secs: number;
@@ -352,6 +357,8 @@ export interface EditorColorScheme {
   string: string;
   number: string;
   keyword_constant: string;
+  /** Custom header names in `.headers.*` rule files. */
+  header_custom: string;
   // Editor chrome
   editor_background: string;
   editor_foreground: string;

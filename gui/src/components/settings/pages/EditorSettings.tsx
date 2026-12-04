@@ -24,6 +24,10 @@ const SYNTAX_ROWS = [
     labelKey: "settings.editor.colors.syntax.attribute_name",
   },
   {
+    field: "header_custom",
+    labelKey: "settings.editor.colors.syntax.header_custom",
+  },
+  {
     field: "attribute_value",
     labelKey: "settings.editor.colors.syntax.attribute_value",
   },

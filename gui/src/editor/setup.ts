@@ -7,8 +7,10 @@ import JsonWorker from "monaco-editor/language/json/json.worker?worker";
 import TsWorker from "monaco-editor/language/typescript/ts.worker?worker";
 import HtmlWorker from "monaco-editor/language/html/html.worker?worker";
 import CssWorker from "monaco-editor/language/css/css.worker?worker";
+import YamlWorker from "./yaml.worker?worker";
 import { registerInterceptorScriptTypes } from "./interceptorTypes";
 import { registerModelBridge } from "./modelBridge";
+import { modelUriForPath } from "./modelUri";
 
 /**
  * Bind monaco to the locally bundled copy — `@monaco-editor/react`
@@ -30,6 +32,9 @@ loader.config({ monaco });
     if (label === "css" || label === "scss" || label === "less") {
       return new CssWorker();
     }
+    // monaco-yaml's language server runs in its own worker (see
+    // headersLanguages.ts); the shim keeps it bundled by Vite.
+    if (label === "yaml") return new YamlWorker();
     return new EditorWorker();
   },
 };
@@ -50,7 +55,7 @@ if (import.meta.env.DEV) {
 // stale model through this bridge now that the runtime is loaded.
 registerModelBridge({
   disposeModel: (path) => {
-    monaco.editor.getModel(monaco.Uri.parse(path))?.dispose();
+    monaco.editor.getModel(monaco.Uri.parse(modelUriForPath(path)))?.dispose();
   },
 });
 

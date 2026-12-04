@@ -23,6 +23,10 @@ export const DEFAULT_EDITOR_COLORS: EditorColorScheme = {
   string: "#5BD69A",
   number: "#FF9F43",
   keyword_constant: "#FF9F43",
+  // Custom header names in `.headers.*` files. Deliberately cyan so it
+  // is distinct from known headers (keyword blue), values (green) and
+  // ordinary mapping keys (attribute_name gray).
+  header_custom: "#4FC3D9",
   // Editor chrome
   editor_background: "#0E1116",
   editor_foreground: "#E7E9EE",
@@ -94,6 +98,23 @@ const TOKEN_RULES: readonly TokenRuleSpec[] = [
   { field: "string", token: "string" },
   { field: "number", token: "number" },
   { field: "keyword_constant", token: "keyword.constant" },
+  // Other Monaco language features (YAML / JSON / TOML / INI). With
+  // `inherit: false` these would otherwise keep the default foreground;
+  // mapping them onto the existing scheme fields keeps user colors
+  // meaningful for header-rule files too.
+  { field: "attribute_name", token: "type" }, // YAML mapping keys
+  { field: "attribute_name", token: "operators" }, // YAML `:` separator
+  { field: "annotation", token: "tag" }, // YAML tags
+  { field: "attribute_name", token: "key" }, // TOML / INI keys
+  { field: "keyword", token: "metatag" }, // TOML / INI tables
+  { field: "attribute_name", token: "delimiter" },
+  { field: "attribute_name", token: "punctuation" },
+  { field: "attribute_name", token: "string.key.json" },
+  { field: "keyword_constant", token: "keyword.json" },
+  // Semantic tokens from headersLanguages.ts: known vs custom header
+  // names inside `.headers.*` files.
+  { field: "keyword", token: "knownHeader", fontStyle: "bold" },
+  { field: "header_custom", token: "customHeader" },
 ];
 
 /** Scheme field → Monaco theme color key. */

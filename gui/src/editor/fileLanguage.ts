@@ -165,8 +165,9 @@ const EXTENSION_LANGUAGE: Record<string, string> = {
   ".markdown": "markdown",
   ".yaml": "yaml",
   ".yml": "yaml",
-  // Monaco ships no TOML language; `ini` highlights `#` comments,
-  // `[section]` headers and `key = value` pairs close enough to be useful.
+  // Monaco ships no TOML language; generic `.toml` files keep `ini` as
+  // the closest highlighter. `.headers.toml` is special-cased below to
+  // the dedicated TOML language (see headersLanguages.ts).
   ".toml": "ini",
 };
 
@@ -176,6 +177,9 @@ import i18n from "../i18n";
 export function languageIdForPath(path: string): string {
   if (isHttpPath(path)) return "http";
   const lower = basename(path).toLowerCase();
+  // Header rules get the dedicated TOML grammar (hyphenated keys and
+  // schema completions); ordinary `.toml` files stay on `ini`.
+  if (isHeadersPath(lower) && lower.endsWith(".toml")) return "toml";
   const dot = lower.lastIndexOf(".");
   return (dot >= 0 && EXTENSION_LANGUAGE[lower.slice(dot)]) || "plaintext";
 }
@@ -186,7 +190,6 @@ export function displayLanguageForPath(path: string): string {
   if (isInterceptorPath(path)) return i18n.t("editor.languageInterceptor");
   // Header rules keep their real format label (YAML / JSON / TOML).
   const language = languageIdForPath(path);
-  if (isHeadersPath(path) && language === "ini") return "TOML";
   if (isEnvPath(path)) return "JSON";
   const labels: Record<string, string> = {
     json: "JSON",
@@ -199,6 +202,8 @@ export function displayLanguageForPath(path: string): string {
     xml: "XML",
     markdown: "MD",
     yaml: "YAML",
+    toml: "TOML",
+    ini: "INI",
     plaintext: "TXT",
   };
   return labels[language] ?? language.toUpperCase();

@@ -7,10 +7,13 @@ import { api } from "../api";
 import { EditorToolbar } from "./EditorToolbar";
 import { BoundaryFallback, ErrorBoundary } from "./ErrorBoundary";
 import { RequestIntentionMenu, type IntentionAnchor } from "./RequestIntentionMenu";
+import { VariableEnvMenu, type VariableEnvAnchor } from "./VariableEnvMenu";
 import { SettingsView } from "./settings/SettingsView";
 import { applyDiagnostics, registerCompletionProvider } from "../editor/markers";
 import { registerRunRequestCompletions } from "../editor/interceptorHints";
 import { registerHttpLanguage } from "../editor/httpLanguage";
+import { registerHeadersTooling } from "../editor/headersLanguages";
+import { modelUriForPath } from "../editor/modelUri";
 import { formatFormBody, formatJsonBody } from "../editor/bodyFormat";
 import { formatHttpDocument, type HttpRunFormatter, type HttpSkip } from "../editor/httpFormat";
 import { formatMarkdownText, formatXmlText } from "../editor/externalFormat";
@@ -19,7 +22,13 @@ import {
   formatterKindForPath,
   languageIdForPath,
 } from "../editor/fileLanguage";
-import { isResponseReferenceLine, tokenAt, tokensInLine } from "../editor/jump";
+import {
+  isResponseReferenceLine,
+  tokenAt,
+  tokensInLine,
+  variableTokenAt,
+  variableTokensInLine,
+} from "../editor/jump";
 import { requestAtLine } from "../editor/requestAtLine";
 import { monacoActionFor } from "../keymap/commands";
 import { matchCommand, resolveKeymap } from "../keymap/keymap";
@@ -27,6 +36,7 @@ import { installMonacoShadowRules } from "../keymap/monaco";
 import { monaco } from "../editor/setup";
 import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
 import { notify } from "../notifications";
+import type { VariableEnvironment } from "../types";
 import type { TabData } from "../workspaceModel";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
@@ -37,6 +47,9 @@ const DEFAULT_FONT_SIZE = 13;
 // Register language + theme at module load so they exist before the
 // Editor component creates its instance (theme="httpc-dark").
 registerHttpLanguage();
+// Header-rule tooling: JSON/YAML schemas, the TOML language/completions
+// and semantic header-name highlighting. Idempotent.
+registerHeadersTooling();
 
 /**
  * The content of one workspace tab (see the Workspace's `renderTabContent`
@@ -102,6 +115,9 @@ function EditorTabContent({ path }: { path: string }) {
   // Open intention popup (Alt+Enter): the request under the caret plus
   // its pixel position inside .monaco-root; null = closed.
   const [intentMenu, setIntentMenu] = useState<IntentionAnchor | null>(null);
+  // Header-rule variable menu (Ctrl+Click): the clicked token plus the
+  // environments that define it; null = closed.
+  const [variableMenu, setVariableMenu] = useState<VariableEnvAnchor | null>(null);
   const monacoRootRef = useRef<HTMLDivElement | null>(null);
 
   // Stable Monaco props: `@monaco-editor/react` re-applies `options` and
@@ -125,6 +141,9 @@ function EditorTabContent({ path }: { path: string }) {
       wordWrap: settings?.word_wrap === false ? "off" : "on",
       smoothScrolling: true,
       padding: { top: 12, bottom: 12 },
+      // Standalone themes default this off; the header-rule tooling
+      // paints known vs custom header names via semantic tokens.
+      "semanticHighlighting.enabled": true,
       scrollbar: {
         verticalScrollbarSize: 10,
         horizontalScrollbarSize: 10,
@@ -172,6 +191,8 @@ function EditorTabContent({ path }: { path: string }) {
 
   // Highlight every jumpable token ({{var}}, >>/< file refs) so the
   // Ctrl+click affordance is visible before the user presses Ctrl.
+  // Header-rule files only offer variables: `>>`/`<` have no meaning
+  // there and would misclassify ordinary YAML/TOML lines.
   const applyLinkDecorations = () => {
     const editor = editorRef.current;
     const model = editor?.getModel();
@@ -179,15 +200,17 @@ function EditorTabContent({ path }: { path: string }) {
     const uri = model.uri.toString();
     const stale = linkDecorationsRef.current.get(uri) ?? [];
     const current = tabOfPath();
-    if (!current || current.kind !== "http") {
+    const jumpable = current?.kind === "http" || current?.kind === "headers";
+    if (!current || !jumpable) {
       const cleared = model.deltaDecorations(stale, []);
       linkDecorationsRef.current.set(uri, cleared);
       return;
     }
+    const scan = current.kind === "headers" ? variableTokensInLine : tokensInLine;
     const next = model.deltaDecorations(
       stale,
       current.content.split("\n").flatMap((line, index) =>
-        tokensInLine(line).map((token) => ({
+        scan(line).map((token) => ({
           range: new monaco.Range(index + 1, token.start + 1, index + 1, token.end + 1),
           options: {
             inlineClassName: "jump-link",
@@ -201,6 +224,58 @@ function EditorTabContent({ path }: { path: string }) {
     linkDecorationsRef.current.set(uri, next);
   };
 
+  // Header-rule files have no active environment: Ctrl+Click resolves
+  // every visible environment that defines the token and opens a menu.
+  const followHeadersVariable = async (lineNumber: number, column: number) => {
+    const tab = tabOfPath();
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!tab || !editor || !model || tab.kind !== "headers") return;
+    const token = variableTokenAt(model.getLineContent(lineNumber), column - 1);
+    if (!token) return;
+
+    const candidates = await api.variableEnvironments(tab.path, token.name);
+    if (candidates.length === 0) return; // unknown/dynamic: silent no-op
+
+    // The lookup is async: a tab/model switch may have happened. Never
+    // open the menu over a different buffer.
+    if (tabOfPath()?.path !== tab.path || editor.getModel() !== model) return;
+
+    const visible = editor.getScrolledVisiblePosition({
+      lineNumber,
+      column: token.start + 1,
+    });
+    const rootRect = monacoRootRef.current?.getBoundingClientRect();
+    if (!visible || !rootRect) return;
+    const containerRect = editor.getContainerDomNode().getBoundingClientRect();
+    setVariableMenu({
+      name: token.name,
+      candidates,
+      top: visible.top + containerRect.top - rootRect.top,
+      left: visible.left + containerRect.left - rootRect.left,
+    });
+  };
+
+  // Reveal a picked environment definition. Mirrors the cross-file jump
+  // path in followJump, but clears a stale pendingReveal when the target
+  // tab could not be opened (openPath reports instead of throwing).
+  const revealVariable = async (target: VariableEnvironment) => {
+    setVariableMenu(null);
+    const editor = editorRef.current;
+    if (editor && target.file === path) {
+      editor.setPosition({ lineNumber: target.line + 1, column: target.column + 1 });
+      editor.revealLineInCenterIfOutsideViewport(target.line + 1);
+      editor.focus();
+      return;
+    }
+    const state = useStore.getState();
+    state.setPendingReveal({ path: target.file, line: target.line, column: target.column });
+    await state.openPath(target.file);
+    if (!useStore.getState().tabs.some((tab) => tab.path === target.file)) {
+      useStore.getState().setPendingReveal(null);
+    }
+  };
+
   // Follow a jump: resolve the token against the backend, then either
   // move the cursor (same file) or open the target and remember the
   // position for the editor to apply once the tab is active.
@@ -208,7 +283,12 @@ function EditorTabContent({ path }: { path: string }) {
     const state = useStore.getState();
     const tab = tabOfPath();
     const editor = editorRef.current;
-    if (!tab || !editor || tab.kind !== "http") return;
+    if (!tab || !editor) return;
+    if (tab.kind === "headers") {
+      await followHeadersVariable(lineNumber, column);
+      return;
+    }
+    if (tab.kind !== "http") return;
     const line = editor.getModel()?.getLineContent(lineNumber) ?? "";
     const token = tokenAt(line, column - 1);
     if (!token) return;
@@ -635,9 +715,21 @@ function EditorTabContent({ path }: { path: string }) {
 
     // The intention popup anchors to the caret: a cursor move, a scroll
     // or a model swap (tab switch) all invalidate the anchor and close it.
-    editor.onDidChangeCursorPosition(() => setIntentMenu(null));
-    editor.onDidScrollChange(() => setIntentMenu(null));
-    editor.onDidChangeModel(() => setIntentMenu(null));
+    // The headers environment menu anchors to the clicked token, but a
+    // scroll/model swap invalidates it the same way (its own click-time
+    // cursor change is dispatched before this handler can run).
+    editor.onDidChangeCursorPosition(() => {
+      setIntentMenu(null);
+      setVariableMenu(null);
+    });
+    editor.onDidScrollChange(() => {
+      setIntentMenu(null);
+      setVariableMenu(null);
+    });
+    editor.onDidChangeModel(() => {
+      setIntentMenu(null);
+      setVariableMenu(null);
+    });
 
     editor.focus();
     applyDecorations();
@@ -654,17 +746,20 @@ function EditorTabContent({ path }: { path: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeTab?.content, storeTab?.path]);
 
-  // Apply a cross-file jump once its target tab is active.
+  // Apply a cross-file jump once its target tab is active. A freshly
+  // opened tab creates its Monaco instance asynchronously, so the effect
+  // must also wait for `editorReady` — otherwise the first render's null
+  // editor discards the pending position and it is never applied.
   const pendingReveal = useStore((s) => s.pendingReveal);
   useEffect(() => {
     const editor = editorRef.current;
-    if (!editor || !pendingReveal || pendingReveal.path !== path) return;
+    if (!editorReady || !editor || !pendingReveal || pendingReveal.path !== path) return;
     const { line, column } = pendingReveal;
     editor.setPosition({ lineNumber: line + 1, column: column + 1 });
     editor.revealLineInCenterIfOutsideViewport(line + 1);
     editor.focus();
     useStore.getState().setPendingReveal(null);
-  }, [pendingReveal, path]);
+  }, [pendingReveal, path, editorReady]);
 
   // Fold the `<>` groups an auto-insert just created. Monaco's own
   // Imports auto-fold runs only once per model (on open), so new groups
@@ -722,6 +817,7 @@ function EditorTabContent({ path }: { path: string }) {
   // line numbers) may shift, so the anchor is stale.
   useEffect(() => {
     setIntentMenu(null);
+    setVariableMenu(null);
   }, [storeTab?.content, storeTab?.path]);
 
   // While the popup is open it owns focus (Mantine's trapFocus), so the
@@ -754,6 +850,21 @@ function EditorTabContent({ path }: { path: string }) {
     window.addEventListener("keydown", onKeyDown, true);
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [intentMenu]);
+
+  // The headers environment menu owns focus while open; Escape closes
+  // it and restores the editor caret, matching the intention menu.
+  useEffect(() => {
+    if (!variableMenu) return;
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (event.key !== "Escape") return;
+      event.preventDefault();
+      event.stopPropagation();
+      setVariableMenu(null);
+      editorRef.current?.focus();
+    };
+    window.addEventListener("keydown", onKeyDown, true);
+    return () => window.removeEventListener("keydown", onKeyDown, true);
+  }, [variableMenu]);
 
   useEffect(() => {
     applyDecorations();
@@ -871,7 +982,9 @@ function EditorTabContent({ path }: { path: string }) {
           language={languageIdForPath(path)}
           theme="httpc-dark"
           value={storeTab.content}
-          path={path}
+          // Normalized URI (file:///C:/...) so schema `fileMatch` globs
+          // also work on Windows; model disposal uses the same helper.
+          path={modelUriForPath(path)}
           // Models are owned by the app store's tab registry and shared
           // across editor tabs; disposing one on unmount would drop undo
           // history (and could pull a model out from under another tab
@@ -888,6 +1001,13 @@ function EditorTabContent({ path }: { path: string }) {
             anchor={intentMenu}
             tab={storeTab}
             onClose={() => setIntentMenu(null)}
+          />
+        )}
+        {storeTab.kind === "headers" && (
+          <VariableEnvMenu
+            anchor={variableMenu}
+            onPick={(candidate) => void revealVariable(candidate)}
+            onClose={() => setVariableMenu(null)}
           />
         )}
       </div>

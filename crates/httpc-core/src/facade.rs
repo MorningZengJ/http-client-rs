@@ -43,7 +43,8 @@ pub mod editor {
     };
     pub use crate::context::{ContextSnapshot, SourceStamp, StampState, context_snapshot};
     pub use crate::navigate::{
-        Definition, jumpable_variables, resolve_file_reference, variable_definition,
+        Definition, EnvironmentDefinition, environment_definitions, jumpable_variables,
+        resolve_file_reference, variable_definition,
     };
     pub use crate::resolve::{
         Resolution, SoftResolution, load_resolution, resolve_request, resolve_soft,

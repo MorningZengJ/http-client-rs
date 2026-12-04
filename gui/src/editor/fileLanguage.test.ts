@@ -140,8 +140,8 @@ describe("fileLanguage", () => {
     expect(languageIdForPath(".headers.yml")).toBe("yaml");
     expect(languageIdForPath(".headers.yaml")).toBe("yaml");
     expect(languageIdForPath(".headers.json")).toBe("json");
-    // Monaco has no TOML; `ini` is the closest highlighter.
-    expect(languageIdForPath(".headers.toml")).toBe("ini");
+    // Header rules get the dedicated TOML grammar; plain `.toml` keeps INI.
+    expect(languageIdForPath(".headers.toml")).toBe("toml");
     expect(languageIdForPath("Cargo.toml")).toBe("ini");
   });
 

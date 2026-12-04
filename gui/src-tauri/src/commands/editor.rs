@@ -221,6 +221,51 @@ pub async fn jump_variable(
     }))
 }
 
+/// One visible environment that defines `{{name}}`, plus its jump target.
+#[derive(serde::Serialize)]
+pub struct VariableEnvironment {
+    pub environment: String,
+    pub file: String,
+    pub line: usize,
+    pub column: usize,
+}
+
+/// Every visible environment that defines `{{name}}` for the file at
+/// `path`. Header-rule files have no active environment, so their
+/// Ctrl+Click menu lets the user pick one. Empty for dynamic/unknown
+/// names or a denied path (navigation is best-effort).
+#[tauri::command]
+pub async fn variable_environments(
+    path: String,
+    name: String,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+) -> Result<Vec<VariableEnvironment>, IpcError> {
+    if ensure_allowed(&path, "read", &settings, &policy).is_err() {
+        return Ok(Vec::new());
+    }
+    let rows = tokio::task::spawn_blocking(move || {
+        core_editor::environment_definitions(Path::new(&path), &name)
+    })
+    .await
+    .unwrap_or_default();
+    // Environment discovery walks above the workspace root; never offer
+    // a definition in a file the editor could not open.
+    Ok(rows
+        .into_iter()
+        .filter_map(|row| {
+            let file = row.file.to_string_lossy().into_owned();
+            ensure_allowed(&file, "read", &settings, &policy).ok()?;
+            Some(VariableEnvironment {
+                environment: row.environment,
+                file,
+                line: row.line,
+                column: row.column,
+            })
+        })
+        .collect())
+}
+
 /// Resolve a file reference (`< ./body.json`, `>> out.json`,
 /// `<> 2026-….json`) for Ctrl+Click. `.http`-relative resolution is
 /// unchanged. For response references (`response_ref`), a bare

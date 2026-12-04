@@ -86,6 +86,49 @@ pub fn variable_definition(
     None
 }
 
+/// Where `{{name}}` is defined for one visible environment.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct EnvironmentDefinition {
+    pub environment: String,
+    pub file: PathBuf,
+    /// 0-based line of the environment key.
+    pub line: usize,
+    /// 0-based column (UTF-16 units, matching Monaco).
+    pub column: usize,
+}
+
+/// Every visible environment that defines `{{name}}`, sorted by
+/// environment name. Used by the headers editor's Ctrl+Click menu:
+/// header-rule files have no active environment, so the user picks one.
+///
+/// Visibility and precedence match a normal run: the same
+/// `load_environments` discovery, private-before-shared resolution.
+/// Only environment-file keys are reported — header-rule files carry no
+/// in-file extract rules or session state.
+pub fn environment_definitions(path: &Path, name: &str) -> Vec<EnvironmentDefinition> {
+    let name = name.trim();
+    if name.is_empty() || name.starts_with('$') {
+        return Vec::new();
+    }
+    // A malformed environment file is a silent no-op, matching the
+    // unknown-variable behavior of `variable_definition`.
+    let Ok(envs) = env::load_environments(path) else {
+        return Vec::new();
+    };
+    envs.names()
+        .into_iter()
+        .filter_map(|environment| {
+            let source = env::find_variable_source(path, name, Some(environment))?;
+            Some(EnvironmentDefinition {
+                environment: environment.to_string(),
+                file: source.file,
+                line: source.line,
+                column: source.column,
+            })
+        })
+        .collect()
+}
+
 /// Resolve a file reference (`< ./body.json`, `>> out/{{name}}.json`)
 /// against the `.http` file's directory, substituting `{{…}}` from the
 /// given variables. `None` when substitution fails or the file is
@@ -255,5 +298,65 @@ mod tests {
     fn jumpable_variables_skip_dynamics_and_dedupe() {
         let content = "{{host}} {{host}} {{$uuid}} {{  token  }} {{}}";
         assert_eq!(jumpable_variables(content), vec!["host", "token"]);
+    }
+
+    #[test]
+    fn environment_definitions_lists_only_defining_envs() {
+        let ws = TempWs::new();
+        ws.write(
+            "http-client.env.json",
+            "{\n  \"dev\": {\n    \"token\": \"a\"\n  },\n  \"prod\": {\n    \"token\": \"b\"\n  },\n  \"staging\": {\n    \"other\": \"c\"\n  }\n}\n",
+        );
+        let headers = ws.write(
+            "api/.headers.yaml",
+            "rules:\n  - headers:\n      Authorization: 'Bearer {{token}}'\n",
+        );
+
+        let defs = environment_definitions(&headers, "token");
+        let names: Vec<&str> = defs.iter().map(|def| def.environment.as_str()).collect();
+        assert_eq!(
+            names,
+            vec!["dev", "prod"],
+            "sorted; staging does not define it"
+        );
+        assert!(
+            defs.iter()
+                .all(|def| def.file == ws.root.join("http-client.env.json")),
+            "all resolve to the shared env file"
+        );
+        assert_eq!(defs[0].line, 2, "0-based line of dev's token key");
+        assert_eq!(defs[1].line, 5, "0-based line of prod's token key");
+    }
+
+    #[test]
+    fn environment_definitions_prefers_private_override() {
+        let ws = TempWs::new();
+        ws.write(
+            "api/http-client.env.json",
+            "{\n  \"dev\": {\n    \"token\": \"shared\"\n  }\n}\n",
+        );
+        ws.write(
+            "api/http-client.private.env.json",
+            "{\n  \"dev\": {\n    \"token\": \"private\"\n  }\n}\n",
+        );
+        let headers = ws.write("api/.headers.json", "{}");
+
+        let defs = environment_definitions(&headers, "token");
+        assert_eq!(defs.len(), 1);
+        assert_eq!(defs[0].environment, "dev");
+        assert_eq!(
+            defs[0].file,
+            ws.root.join("api/http-client.private.env.json"),
+            "private file wins for the same environment"
+        );
+    }
+
+    #[test]
+    fn environment_definitions_ignores_empty_dynamic_and_unknown() {
+        let ws = TempWs::new();
+        let headers = ws.write("api/.headers.toml", "rules = []\n");
+        assert!(environment_definitions(&headers, "").is_empty());
+        assert!(environment_definitions(&headers, "$uuid").is_empty());
+        assert!(environment_definitions(&headers, "nope").is_empty());
     }
 }

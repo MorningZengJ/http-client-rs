@@ -11,9 +11,14 @@ export type JumpToken =
   | { kind: "variable"; name: string; start: number; end: number }
   | { kind: "fileRef"; ref: string; start: number; end: number };
 
-/** `{{name}}` placeholders in `line`, skipping dynamic `$…` names. */
-function variableTokens(line: string): JumpToken[] {
-  const out: JumpToken[] = [];
+/** The `{{name}}` variant of [`JumpToken`]. */
+export type VariableToken = Extract<JumpToken, { kind: "variable" }>;
+
+/** `{{name}}` placeholders in `line`, skipping dynamic `$…` names.
+ *  Language-agnostic: header-rule files use this directly so their
+ *  YAML/TOML/JSON lines are never mistaken for `.http` file refs. */
+export function variableTokensInLine(line: string): VariableToken[] {
+  const out: VariableToken[] = [];
   const re = /\{\{([^{}]*)\}\}/g;
   let match: RegExpExecArray | null;
   while ((match = re.exec(line)) !== null) {
@@ -65,7 +70,14 @@ export function tokensInLine(line: string): JumpToken[] {
   // A file-ref line owns the whole path — including embedded `{{…}}`:
   // clicking `>> {{history}}/x.json` should open the file, not the var.
   if (refs.length > 0) return refs;
-  return variableTokens(line);
+  return variableTokensInLine(line);
+}
+
+/** The `{{…}}` token under 0-based `column`, or `null`. */
+export function variableTokenAt(line: string, column: number): VariableToken | null {
+  return (
+    variableTokensInLine(line).find((token) => column >= token.start && column < token.end) ?? null
+  );
 }
 
 /** `<> path` — a response reference (auto-saved body), as opposed to a
