@@ -1,6 +1,13 @@
 import { useEffect, useState } from "react";
-import { Modal, SegmentedControl, Stack, TextInput } from "@mantine/core";
-import { IconCode, IconFileText, IconTags } from "@tabler/icons-react";
+import { Modal, TextInput } from "@mantine/core";
+import {
+  IconBox,
+  IconBraces,
+  IconCheck,
+  IconCode,
+  IconFileText,
+  IconTags,
+} from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { HEADERS_EXTENSIONS, headersFileName, type HeadersExtension } from "../editor/fileLanguage";
@@ -18,24 +25,28 @@ const DEFAULT_NAMES: Record<DialogKind, string> = {
 const KINDS: {
   kind: DialogKind;
   labelKey: "newFile.http" | "newFile.interceptor" | "newFile.headers";
+  hintKey: "newFile.description" | "newFile.interceptorDescription" | "newFile.headersDescription";
   Icon: typeof IconFileText;
   iconCls: string;
 }[] = [
   {
     kind: "http",
     labelKey: "newFile.http",
+    hintKey: "newFile.description",
     Icon: IconFileText,
     iconCls: "k-http",
   },
   {
     kind: "interceptor",
     labelKey: "newFile.interceptor",
+    hintKey: "newFile.interceptorDescription",
     Icon: IconCode,
     iconCls: "k-interceptor",
   },
   {
     kind: "headers",
     labelKey: "newFile.headers",
+    hintKey: "newFile.headersDescription",
     Icon: IconTags,
     iconCls: "k-headers",
   },
@@ -50,23 +61,32 @@ const KIND_TITLES: Record<
   headers: "newFile.titleHeaders",
 };
 
-/** Format label per extension, as shown by the status bar. */
-const FORMAT_LABELS: Record<HeadersExtension, string> = {
-  yml: "YAML",
-  yaml: "YAML",
-  json: "JSON",
-  toml: "TOML",
+/**
+ * Suffix choices for header-rule files. Labels are extensions, not
+ * format names: `.yml` and `.yaml` are both YAML, and showing "YAML"
+ * twice was the confusing part of the old segmented control.
+ */
+const FORMAT_META: Record<HeadersExtension, { label: string; Icon: typeof IconFileText }> = {
+  yml: { label: ".yml", Icon: IconFileText },
+  yaml: { label: ".yaml", Icon: IconFileText },
+  json: { label: ".json", Icon: IconBraces },
+  toml: { label: ".toml", Icon: IconBox },
 };
+
+const FORMATS = HEADERS_EXTENSIONS.map((value) => ({ value, ...FORMAT_META[value] }));
 
 /**
  * IDEA-style "New File" popup (à la New Java Class): name field on
- * top, file-kind list below, no buttons — Enter creates, Esc or a
- * click outside cancels. The name is typed without an extension; the
- * store appends the canonical one on create. A `/` in the name
+ * top, vertical file-kind list below, no buttons — Enter creates, Esc
+ * or a click outside cancels. The name is typed without an extension;
+ * the store appends the canonical one on create. A `/` in the name
  * creates intermediate directories.
  *
  * Header-rule files are the exception: their name is fixed
- * (`.headers.<ext>`), so the name field becomes a format picker.
+ * (`.headers.<ext>`), so the name field becomes a read-only preview
+ * and a horizontal suffix row picks the extension. Arrow keys are
+ * split by axis: ↑/↓ always changes the file kind, ←/→ changes the
+ * suffix (only while the read-only header name is focused).
  */
 export function NewFileDialog({
   dir,
@@ -86,11 +106,6 @@ export function NewFileDialog({
   const [selectedKind, setSelectedKind] = useState<DialogKind>(kind);
   const defaultName = DEFAULT_NAMES[selectedKind];
   const isHeaders = selectedKind === "headers";
-  const description = isHeaders
-    ? t("newFile.headersDescription", { dir: dirName })
-    : selectedKind === "interceptor"
-      ? t("newFile.interceptorDescription", { dir: dirName })
-      : t("newFile.description", { dir: dirName });
   const [name, setName] = useState(defaultName);
   const [format, setFormat] = useState<HeadersExtension>("yml");
   const [error, setError] = useState<string | null>(null);
@@ -133,24 +148,38 @@ export function NewFileDialog({
     }
   }
 
-  function moveSelection(delta: number) {
+  function moveKind(delta: number) {
     const idx = KINDS.findIndex((k) => k.kind === selectedKind);
     const next = (idx + delta + KINDS.length) % KINDS.length;
     setSelectedKind(KINDS[next].kind);
   }
 
-  // Same handler on both text fields: Enter creates, ↑/↓ move the kind
-  // selection. The header-rule name field is read-only but focusable,
-  // so it keeps the identical keyboard model without extra wiring.
+  function moveFormat(delta: number) {
+    const idx = FORMATS.findIndex((f) => f.value === format);
+    const next = (idx + delta + FORMATS.length) % FORMATS.length;
+    setFormat(FORMATS[next].value);
+    setError(null);
+  }
+
+  // Focus stays in the name field: Enter creates, ↑/↓ moves the file
+  // kind, and ←/→ moves the header suffix. Left/right are intercepted
+  // only in header mode, where the field is read-only and has no caret
+  // to move; editable names keep their native caret behavior.
   const keyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
     if (e.key === "Enter") {
       void submit();
     } else if (e.key === "ArrowDown") {
       e.preventDefault();
-      moveSelection(1);
+      moveKind(1);
     } else if (e.key === "ArrowUp") {
       e.preventDefault();
-      moveSelection(-1);
+      moveKind(-1);
+    } else if (isHeaders && e.key === "ArrowRight") {
+      e.preventDefault();
+      moveFormat(1);
+    } else if (isHeaders && e.key === "ArrowLeft") {
+      e.preventDefault();
+      moveFormat(-1);
     }
   };
 
@@ -158,70 +187,102 @@ export function NewFileDialog({
     <Modal
       opened={opened}
       onClose={onClose}
-      title={t(KIND_TITLES[selectedKind])}
-      withCloseButton={false}
       centered
-      size="sm"
+      size={440}
       trapFocus
+      withCloseButton
+      closeButtonProps={{ size: "sm", "aria-label": t("common.close") }}
+      overlayProps={{ backgroundOpacity: 0.55 }}
+      title={
+        <div className="newfile-heading">
+          <span>{t(KIND_TITLES[selectedKind])}</span>
+          <span className="newfile-dir" title={dir}>
+            {dirName}/
+          </span>
+        </div>
+      }
+      classNames={{
+        content: "newfile-modal",
+        header: "newfile-header",
+        title: "newfile-title",
+        body: "newfile-body",
+        close: "newfile-close",
+        overlay: "newfile-overlay",
+      }}
     >
-      <Stack gap="sm">
-        {isHeaders ? (
-          <>
-            {/* Fixed file name, shown read-only; only the format varies. */}
-            <TextInput
-              label={t("newFile.name")}
-              description={description}
-              value={headersFileName(format)}
-              readOnly
-              data-autofocus
-              onKeyDown={keyDown}
-              error={error}
-            />
-            <SegmentedControl
-              fullWidth
-              className="st-segment"
-              classNames={{ label: "st-segment-item" }}
-              value={format}
-              onChange={(value) => {
-                setFormat(value as HeadersExtension);
-                setError(null);
-              }}
-              data={HEADERS_EXTENSIONS.map((ext) => ({
-                value: ext,
-                label: FORMAT_LABELS[ext],
-              }))}
-            />
-          </>
-        ) : (
-          <TextInput
-            label={t("newFile.name")}
-            description={description}
-            value={name}
-            data-autofocus
-            onChange={(e) => {
-              setName(e.currentTarget.value);
-              setError(null);
-            }}
-            onKeyDown={keyDown}
-            error={error}
-          />
+      <div className="newfile-form">
+        <TextInput
+          label={t("newFile.name")}
+          value={isHeaders ? headersFileName(format) : name}
+          readOnly={isHeaders}
+          data-autofocus
+          onChange={(e) => {
+            if (isHeaders) return;
+            setName(e.currentTarget.value);
+            setError(null);
+          }}
+          onKeyDown={keyDown}
+          error={error}
+          classNames={{
+            root: "newfile-field",
+            label: "newfile-label",
+            input: "newfile-input",
+            error: "newfile-error",
+          }}
+        />
+
+        {isHeaders && (
+          <div className="newfile-formats" role="group" aria-label={t("newFile.format")}>
+            {FORMATS.map(({ value, label, Icon }) => (
+              <button
+                key={value}
+                type="button"
+                className={`newfile-chip${format === value ? " is-selected" : ""}`}
+                aria-pressed={format === value}
+                // Keep focus in the Name field so Enter always creates.
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={() => {
+                  setFormat(value);
+                  setError(null);
+                }}
+              >
+                <Icon size={14} strokeWidth={1.75} aria-hidden="true" />
+                <span>{label}</span>
+              </button>
+            ))}
+          </div>
         )}
-        <div className="newfile-kinds">
-          {KINDS.map(({ kind: k, labelKey, Icon, iconCls }) => (
+
+        <div className={`newfile-kinds${isHeaders ? " has-divider" : ""}`}>
+          {KINDS.map(({ kind: k, labelKey, hintKey, Icon, iconCls }) => (
             <button
               key={k}
               type="button"
-              className={`newfile-kind${k === selectedKind ? " selected" : ""}`}
-              // Keep focus in the Name field so Enter always creates.
+              className={`newfile-row${k === selectedKind ? " is-current" : ""}`}
+              aria-current={k === selectedKind ? "true" : undefined}
+              title={t(hintKey, { dir: dirName })}
               onMouseDown={(e) => e.preventDefault()}
               onClick={() => setSelectedKind(k)}
             >
-              <Icon size={16} className={`newfile-kind-icon ${iconCls}`} />
-              <span>{t(labelKey)}</span>
+              <Icon
+                size={14}
+                strokeWidth={1.75}
+                className={`newfile-row-icon ${iconCls}`}
+                aria-hidden="true"
+              />
+              <span className="newfile-row-label">{t(labelKey)}</span>
+              {k === selectedKind && (
+                <IconCheck
+                  size={12}
+                  strokeWidth={2}
+                  className="newfile-row-check"
+                  aria-hidden="true"
+                />
+              )}
             </button>
           ))}
         </div>
-      </Stack>
+      </div>
     </Modal>
   );
 }

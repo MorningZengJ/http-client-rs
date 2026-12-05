@@ -513,6 +513,7 @@ const en = {
     headersExists:
       "{{name}} already exists in this directory; only one .headers.* file per directory is used",
     name: "Name",
+    format: "Format",
   },
   tabs: {
     unsaved: "Unsaved changes",
