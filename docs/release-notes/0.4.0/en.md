@@ -1,0 +1,10 @@
+httpc 0.4.0
+
+- A custom 32px title bar replaces the native window chrome, with the app mark, a main menu for open file/folder, rescan, settings, updates and about, the current workspace name and window controls; drag it to move the window, double-click to maximize, and closing still saves unsaved work first
+- Header-rule files get JSON/YAML schema completion and validation, a TOML grammar with completions, and semantic coloring for known vs custom header names; Ctrl+Click a {{var}} to list the environments that define it and jump to the chosen definition using the same private/shared precedence as a run
+- Inherited header preview: each .http request block shows the headers contributed by directory .headers.* rules as non-interactive rows that add no document lines or gutter numbers; an explicit same-named header wins unless the rule sets override: true, a selected environment resolves known variables for display, and the preview refreshes on buffer, environment and rule changes
+- A gutter button on each inherited-header row opens the winning .headers.* file with the caret on the raw value, located per format across YAML, JSON and TOML rule files and falling back to the top of the file when the value cannot be located
+- Header-rule errors are clearer: structured YAML/JSON values name the offending header and suggest quoting template values such as '{{token}}', and YAML syntax errors carry a static schema hint without echoing source lines
+- The workspace tree now leaves selection and expansion to you: opening or switching files reveals ancestor folders once, a folder you collapsed stays collapsed, row highlights follow only your own selection, and delete no longer shows a redundant selection count
+- The new file dialog is now a compact flat sheet with the name field on top, a vertical file-kind list and a horizontal suffix row; left/right picks the header-rule suffix while up/down changes the file kind, Enter still creates, and suffix labels use file extensions so the YAML entries are no longer ambiguous
+- Ctrl+Alt+S opens Settings (Cmd+, on macOS), and letter chords keep their character semantics in the keymap matcher
