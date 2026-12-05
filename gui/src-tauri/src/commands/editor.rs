@@ -877,6 +877,16 @@ mod tests {
         );
         let override_header = &first.headers[3];
         assert!(override_header.force_override, "override entry is marked");
+        // Jump targets carry the winning rule file and raw value position.
+        assert!(
+            first.headers[0].file.ends_with(".headers.yml"),
+            "file: {}",
+            first.headers[0].file
+        );
+        assert_eq!(first.headers[0].line, Some(1));
+        assert_eq!(first.headers[0].column, Some(12));
+        assert_eq!(override_header.line, Some(9));
+        assert_eq!(override_header.column, Some(21));
 
         let second = &preview.blocks[1];
         assert_eq!(second.line, 9);

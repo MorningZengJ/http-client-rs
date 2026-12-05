@@ -16,7 +16,7 @@
 //! Header values support `{{variables}}` (incl. dynamic ones), resolved
 //! per request against the live variable map.
 
-use std::collections::HashSet;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
 
 use indexmap::IndexMap;
@@ -25,6 +25,7 @@ use serde::Deserialize as DeserializeDerive;
 use serde::de::{self, Deserializer, MapAccess, SeqAccess, Visitor};
 
 use crate::error::{HttpcError, Result};
+use crate::header_positions::{self, FilePositions, HeaderPosition};
 use crate::parser::HttpRequest;
 use crate::paths::discovery_base;
 use crate::text::strip_bom;
@@ -60,6 +61,8 @@ struct Layer {
     /// Replace the request's same-named headers instead of filling gaps.
     force_override: bool,
     headers: Vec<(String, String)>,
+    /// Lowercase header name → value position in `path`, for editor jumps.
+    positions: HashMap<String, HeaderPosition>,
 }
 
 /// The winning header for one lowercase name, plus the source file
@@ -73,6 +76,8 @@ struct Winner<'a> {
     force_override: bool,
     /// Source file, for error messages.
     path: &'a Path,
+    /// Value position in `path`, when the file shape could be located.
+    position: Option<HeaderPosition>,
 }
 
 /// One header the rules contribute to a request, for editor previews.
@@ -84,6 +89,12 @@ pub struct InheritedHeader {
     pub value: String,
     /// This rule replaces the request's same-named headers.
     pub force_override: bool,
+    /// Absolute `.headers.*` file that supplied the winning value.
+    pub file: String,
+    /// 0-based line of the raw value token; `None` when unlocatable.
+    pub line: Option<usize>,
+    /// 0-based UTF-16 column of the raw value token; `None` when unlocatable.
+    pub column: Option<usize>,
 }
 
 /// Compiled header rules for one `.http` file. Cheap to build: a few
@@ -399,7 +410,10 @@ pub fn load(http_path: &Path) -> Result<HeaderRules> {
             source,
         })?;
         let raw = parse_file(&path, strip_bom(&text))?;
-        rules.push_file(path, raw)?;
+        // Positions scan the raw text so line 0 columns include the BOM,
+        // exactly like the editor's buffer.
+        let positions = header_positions::locate(&path, &text);
+        rules.push_file(path, raw, positions)?;
     }
     Ok(rules)
 }
@@ -435,7 +449,11 @@ fn pick_headers_file(entries: impl Iterator<Item = String>) -> Option<String> {
 impl HeaderRules {
     /// Compile one file into ordered layers (top-level headers first,
     /// then each rule in file order).
-    fn push_file(&mut self, path: PathBuf, raw: RawFile) -> Result<()> {
+    fn push_file(&mut self, path: PathBuf, raw: RawFile, positions: FilePositions) -> Result<()> {
+        let FilePositions {
+            top: top_positions,
+            rules: mut rule_positions,
+        } = positions;
         let top = raw.headers.into_pairs(&path, "headers")?;
         if !top.is_empty() {
             self.layers.push(Layer {
@@ -444,11 +462,17 @@ impl HeaderRules {
                 url: None,
                 force_override: false,
                 headers: top,
+                positions: top_positions,
             });
         }
         for (index, rule) in raw.rules.into_iter().enumerate() {
             let where_ = format!("rule {index}");
             let headers = rule.headers.into_pairs(&path, &where_)?;
+            let positions = if index < rule_positions.len() {
+                std::mem::take(&mut rule_positions[index])
+            } else {
+                HashMap::new()
+            };
             let methods = match rule.method {
                 None => None,
                 Some(MethodMatcher::One(method)) => {
@@ -478,6 +502,7 @@ impl HeaderRules {
                 url,
                 force_override: rule.force_override,
                 headers,
+                positions,
             });
         }
         Ok(())
@@ -555,13 +580,15 @@ impl HeaderRules {
                 continue;
             }
             for (name, value) in &layer.headers {
+                let lower = name.to_ascii_lowercase();
                 winners.insert(
-                    name.to_ascii_lowercase(),
+                    lower.clone(),
                     Winner {
                         name: name.clone(),
                         value: value.clone(),
                         force_override: layer.force_override,
                         path: &layer.path,
+                        position: layer.positions.get(&lower).copied(),
                     },
                 );
             }
@@ -601,6 +628,9 @@ impl HeaderRules {
                 name: display(&winner.name),
                 value: display(&winner.value),
                 force_override: winner.force_override,
+                file: winner.path.to_string_lossy().into_owned(),
+                line: winner.position.map(|position| position.line),
+                column: winner.position.map(|position| position.column),
             })
             .collect()
     }
@@ -1370,12 +1400,72 @@ mod tests {
         assert_eq!(raw[0].value, "Bearer {{token}}");
         assert_eq!(raw[1].value, "{{$uuid}}");
         assert_eq!(raw[2].value, "{{missing}}");
+        // Positions point at the raw templates, independent of display
+        // substitution.
+        assert_eq!((raw[0].line, raw[0].column), (Some(1), Some(11)));
+        assert_eq!((raw[1].line, raw[1].column), (Some(2), Some(8)));
+        assert_eq!((raw[2].line, raw[2].column), (Some(3), Some(13)));
 
         let token = vars(&[("token", "t-42")]);
         let resolved = rules.preview(&req, Some(&token));
         assert_eq!(resolved[0].value, "Bearer t-42");
         assert_eq!(resolved[1].value, "{{$uuid}}", "dynamic stays raw");
         assert_eq!(resolved[2].value, "{{missing}}", "unknown stays raw");
+    }
+
+    #[test]
+    fn preview_reports_source_file_and_value_position() {
+        let ws = TempWorkspace::new("preview-positions");
+        let yaml = ws.write(
+            ".headers.yml",
+            "headers:\n  X-Client: httpc\nrules:\n  - headers:\n      X-Other: '2'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let preview = rules.preview(&request("GET", "http://x/"), None);
+
+        assert_eq!(preview.len(), 2);
+        assert_eq!(preview[0].file, yaml.to_string_lossy());
+        assert_eq!(preview[0].line, Some(1));
+        assert_eq!(preview[0].column, Some(12));
+        assert_eq!(preview[1].file, yaml.to_string_lossy());
+        assert_eq!(preview[1].line, Some(4));
+        assert_eq!(preview[1].column, Some(15));
+    }
+
+    #[test]
+    fn preview_positions_follow_the_winning_layer() {
+        let ws = TempWorkspace::new("preview-position-cascade");
+        ws.write(".headers.yml", "headers:\n  X-A: far\n");
+        let near = ws.write("sub/.headers.yml", "headers:\n  X-A: near\n");
+        let http = ws.write("sub/api.http", "### a\nGET http://x/\n");
+        let rules = load(&http).unwrap();
+
+        let preview = rules.preview(&request("GET", "http://x/"), None);
+        assert_eq!(preview.len(), 1);
+        assert_eq!(
+            preview[0].file.replace('\\', "/"),
+            near.to_string_lossy().replace('\\', "/")
+        );
+        assert_eq!(preview[0].line, Some(1));
+        assert_eq!(preview[0].column, Some(7));
+    }
+
+    #[test]
+    fn preview_positions_follow_later_rules_in_one_file() {
+        let ws = TempWorkspace::new("preview-position-rules");
+        let yaml = ws.write(
+            ".headers.yml",
+            "rules:\n  - headers:\n      X-V: first\n  - headers:\n      X-V: second\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+
+        let preview = rules.preview(&request("GET", "http://x/"), None);
+        assert_eq!(preview.len(), 1);
+        assert_eq!(preview[0].file, yaml.to_string_lossy());
+        assert_eq!(preview[0].line, Some(4));
+        assert_eq!(preview[0].column, Some(11));
     }
 
     #[test]
@@ -1665,6 +1755,40 @@ X-Client = "httpc"
             out.headers,
             vec![("X-Client".to_string(), "httpc".to_string())]
         );
+    }
+
+    #[test]
+    fn gui_templates_expose_jump_positions() {
+        let cases = [
+            (
+                ".headers.yml",
+                "rules:\n  # - headers:\n  #     X-Fake: nope\n  - headers:\n      X-Client: httpc\n",
+            ),
+            (
+                ".headers.json",
+                "{\n  \"rules\": [\n    {\n      \"headers\": {\n        \"X-Client\": \"httpc\"\n      }\n    }\n  ]\n}\n",
+            ),
+            (
+                ".headers.toml",
+                "[[rules]]\n[rules.headers]\nX-Client = \"httpc\"\n",
+            ),
+        ];
+        for (name, text) in cases {
+            let ws = TempWorkspace::new(&format!("tmpl-positions-{name}"));
+            ws.write(name, text);
+            let http = ws.http("api.http");
+            let rules = load(&http).unwrap();
+            let preview = rules.preview(&request("GET", "http://x/"), None);
+
+            assert_eq!(preview.len(), 1, "{name}");
+            assert_eq!(
+                preview[0].file,
+                ws.root.join(name).to_string_lossy(),
+                "{name}"
+            );
+            assert!(preview[0].line.is_some(), "{name}: {preview:?}");
+            assert!(preview[0].column.is_some(), "{name}: {preview:?}");
+        }
     }
 
     // -- End to end through the public run pipeline ---------------------------

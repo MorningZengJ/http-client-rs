@@ -1963,9 +1963,9 @@ body.splitting-row * {
 }
 
 /* Inherited `.headers.*` preview: a Monaco view zone rendering placeholder
-   header rows under a request block. Not part of the document, not
-   selectable, not focusable. Monaco already places `view-zones` in the text
-   area, so no left inset is needed. */
+   header rows under a request block. The text rows are not part of the
+   document, not selectable, not focusable. Monaco already places
+   `view-zones` in the text area, so no left inset is needed. */
 .http-inherited-headers {
   box-sizing: border-box;
   padding-right: 16px;
@@ -2000,6 +2000,42 @@ body.splitting-row * {
   line-height: 1.4;
   letter-spacing: 0.04em;
   text-transform: uppercase;
+}
+
+/* Per-row jump arrow in the gutter next to an inherited-header row. The
+   margin node is appended by Monaco inside the margin layer; only the
+   buttons accept pointer events. */
+.http-inherited-header-margin {
+  position: relative;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.http-inherited-header-jump {
+  position: absolute;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.http-inherited-header-jump:hover {
+  color: var(--lamp);
+  background: var(--lamp-dim);
+}
+
+.http-inherited-header-jump svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
 }
 
 /* ================= settings dialog =================

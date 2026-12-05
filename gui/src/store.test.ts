@@ -314,7 +314,16 @@ describe("inherited header previews", () => {
       {
         line: 2,
         header_end_line: 2,
-        headers: [{ name: "X-Client", value: "httpc", force_override: false }],
+        headers: [
+          {
+            name: "X-Client",
+            value: "httpc",
+            force_override: false,
+            file: `${ROOT}\\.headers.yml`,
+            line: 1,
+            column: 12,
+          },
+        ],
       },
     ];
     apiMock.previewInheritedHeaders.mockResolvedValue({ blocks, warning: null });

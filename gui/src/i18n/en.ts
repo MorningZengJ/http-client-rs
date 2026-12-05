@@ -152,6 +152,7 @@ const en = {
     variableEnvMenu: "Go to definition of {{name}} in environment",
     inheritedHeaders: {
       override: "override",
+      jumpToValue: "Go to this header's value in {{file}}",
     },
     emptyTitle: "Open a .http file to start sending requests.",
     emptyHint: "Add a folder in the workspace, or use ＋ to create a file",

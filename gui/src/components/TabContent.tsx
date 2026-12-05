@@ -30,14 +30,14 @@ import {
   variableTokensInLine,
 } from "../editor/jump";
 import { requestAtLine } from "../editor/requestAtLine";
-import { buildInheritedHeaderZone } from "../editor/inheritedHeaders";
+import { buildInheritedHeaderZone, inheritedHeaderJumpTarget } from "../editor/inheritedHeaders";
 import { monacoActionFor } from "../keymap/commands";
 import { matchCommand, resolveKeymap } from "../keymap/keymap";
 import { installMonacoShadowRules } from "../keymap/monaco";
 import { monaco } from "../editor/setup";
 import { flushEditorViews, readEditorView, rememberEditorView } from "../editorViews";
 import { notify } from "../notifications";
-import type { VariableEnvironment } from "../types";
+import type { InheritedHeader, VariableEnvironment } from "../types";
 import type { TabData } from "../workspaceModel";
 
 // Fallbacks mirroring `AppSettings::default()` — only used in the
@@ -235,9 +235,11 @@ function EditorTabContent({ path }: { path: string }) {
   // Inherited `.headers.*` preview: view zones sit between real lines, so
   // they never add document lines or gutter numbers. Monaco positions the
   // `view-zones` container inside the text area already, so the rows start
-  // aligned with code text without extra padding. The zone DOM is
+  // aligned with code text without extra padding. The content rows are
   // non-interactive (pointer-events: none + suppressMouseDown): the mouse
-  // cannot select it and the keyboard cannot focus it.
+  // cannot select them and the keyboard cannot focus them. The zone's
+  // gutter node carries one jump button per row, pointing at the winning
+  // rule's value.
   const applyHeaderGhosts = () => {
     const editor = editorRef.current;
     const model = editor?.getModel();
@@ -256,17 +258,20 @@ function EditorTabContent({ path }: { path: string }) {
           // A preview computed before the latest edit can point past the
           // buffer; skip it instead of pinning the ghost to the wrong line.
           if (block.header_end_line < 1 || block.header_end_line > lineCount) continue;
-          const { domNode, heightInLines } = buildInheritedHeaderZone(block, {
+          const { domNode, marginDomNode, heightInLines } = buildInheritedHeaderZone(block, {
             fontFamily: fontInfo.fontFamily,
             fontSize: fontInfo.fontSize,
             lineHeight,
             overrideLabel: t("editor.inheritedHeaders.override"),
+            jumpLabel: (header) => t("editor.inheritedHeaders.jumpToValue", { file: header.file }),
+            onJump: (header) => void jumpToInheritedHeader(header),
           });
           ghostZoneIdsRef.current.push(
             accessor.addZone({
               afterLineNumber: block.header_end_line,
               heightInLines,
               domNode,
+              marginDomNode,
               suppressMouseDown: true,
             }),
           );
@@ -328,6 +333,20 @@ function EditorTabContent({ path }: { path: string }) {
     state.setPendingReveal({ path: target.file, line: target.line, column: target.column });
     await state.openPath(target.file);
     if (!useStore.getState().tabs.some((tab) => tab.path === target.file)) {
+      useStore.getState().setPendingReveal(null);
+    }
+  };
+
+  // Gutter jump on an inherited-header row: reveal the raw value in the
+  // winning `.headers.*` file. Mirrors revealVariable's cross-file path,
+  // including clearing a stale pendingReveal when the tab cannot open.
+  const jumpToInheritedHeader = async (header: InheritedHeader) => {
+    if (!header.file) return;
+    const target = inheritedHeaderJumpTarget(header);
+    const state = useStore.getState();
+    state.setPendingReveal(target);
+    await state.openPath(target.path);
+    if (!useStore.getState().tabs.some((tab) => tab.path === target.path)) {
       useStore.getState().setPendingReveal(null);
     }
   };
@@ -839,8 +858,15 @@ function EditorTabContent({ path }: { path: string }) {
     const editor = editorRef.current;
     if (!editorReady || !editor || !pendingReveal || pendingReveal.path !== path) return;
     const { line, column } = pendingReveal;
-    editor.setPosition({ lineNumber: line + 1, column: column + 1 });
-    editor.revealLineInCenterIfOutsideViewport(line + 1);
+    // A jump target computed from disk can outlive an edit to the target
+    // file; clamp instead of asking Monaco for an invalid position.
+    const model = editor.getModel();
+    const lineNumber = model ? Math.min(line + 1, model.getLineCount()) : line + 1;
+    const columnNumber = model
+      ? Math.min(column + 1, model.getLineMaxColumn(lineNumber))
+      : column + 1;
+    editor.setPosition({ lineNumber, column: columnNumber });
+    editor.revealLineInCenterIfOutsideViewport(lineNumber);
     editor.focus();
     useStore.getState().setPendingReveal(null);
   }, [pendingReveal, path, editorReady]);

@@ -35,6 +35,7 @@ pub mod exec;
 pub mod facade;
 mod faker;
 mod fs_io;
+mod header_positions;
 mod header_rules;
 mod intercept;
 mod navigate;

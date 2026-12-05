@@ -313,6 +313,12 @@ mod tests {
         assert_eq!(preview.blocks[0].header_end_line, 3);
         assert_eq!(preview.blocks[0].headers[0].name, "X-Token");
         assert_eq!(preview.blocks[0].headers[0].value, "t-1");
+        assert_eq!(
+            preview.blocks[0].headers[0].file,
+            dir.join(".headers.yml").to_string_lossy()
+        );
+        assert_eq!(preview.blocks[0].headers[0].line, Some(3));
+        assert_eq!(preview.blocks[0].headers[0].column, Some(15));
         assert!(preview.warning.is_none());
     }
 

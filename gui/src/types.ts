@@ -120,6 +120,12 @@ export interface InheritedHeader {
   value: string;
   /** `override: true` replaces the request's own same-named headers. */
   force_override: boolean;
+  /** Absolute path of the `.headers.*` file that supplied the header. */
+  file: string;
+  /** 0-based line of the raw value token; null when unlocatable. */
+  line: number | null;
+  /** 0-based UTF-16 column of the raw value token; null when unlocatable. */
+  column: number | null;
 }
 
 /** Inherited headers for one request block, with their editor anchor. */
