@@ -30,6 +30,7 @@ import {
   variableTokensInLine,
 } from "../editor/jump";
 import { requestAtLine } from "../editor/requestAtLine";
+import { buildInheritedHeaderZone } from "../editor/inheritedHeaders";
 import { monacoActionFor } from "../keymap/commands";
 import { matchCommand, resolveKeymap } from "../keymap/keymap";
 import { installMonacoShadowRules } from "../keymap/monaco";
@@ -78,7 +79,7 @@ function SettingsTabContent() {
  *  instance; hidden tabs stay mounted (keep-mounted), so cursor, scroll
  *  and undo history survive tab switches without remounts. */
 function EditorTabContent({ path }: { path: string }) {
-  const { t } = useTranslation();
+  const { t, i18n } = useTranslation();
   const storeTab = useStore((s) => s.tabs.find((candidate) => candidate.path === path) ?? null);
   const setContentAt = useStore((s) => s.setContentAt);
   const settings = useStore((s) => s.settings);
@@ -90,6 +91,7 @@ function EditorTabContent({ path }: { path: string }) {
   const selectedIndex = storeTab?.selectedIndex ?? null;
   const requests = storeTab?.requests ?? [];
   const diagnostics = storeTab?.diagnostics ?? [];
+  const inheritedHeaders = storeTab?.inheritedHeaders ?? [];
 
   const editorRef = useRef<monaco.editor.IStandaloneCodeEditor | null>(null);
   // Monaco keybinding rules are global; each editor registers shadow
@@ -112,6 +114,12 @@ function EditorTabContent({ path }: { path: string }) {
   const decorationsRef = useRef<Map<string, string[]>>(new Map());
   // Same story for the Ctrl+click link decorations.
   const linkDecorationsRef = useRef<Map<string, string[]>>(new Map());
+  // Monaco view-zone ids for the inherited-header preview, per editor.
+  // View zones die with the model; the ids are only valid until then.
+  const ghostZoneIdsRef = useRef<string[]>([]);
+  // A hidden/not-yet-laid-out editor can reject changeViewZones; retry on
+  // the next layout pass instead of losing the preview.
+  const ghostRetryRef = useRef(false);
   // Open intention popup (Alt+Enter): the request under the caret plus
   // its pixel position inside .monaco-root; null = closed.
   const [intentMenu, setIntentMenu] = useState<IntentionAnchor | null>(null);
@@ -222,6 +230,54 @@ function EditorTabContent({ path }: { path: string }) {
       ),
     );
     linkDecorationsRef.current.set(uri, next);
+  };
+
+  // Inherited `.headers.*` preview: view zones sit between real lines, so
+  // they never add document lines or gutter numbers. Monaco positions the
+  // `view-zones` container inside the text area already, so the rows start
+  // aligned with code text without extra padding. The zone DOM is
+  // non-interactive (pointer-events: none + suppressMouseDown): the mouse
+  // cannot select it and the keyboard cannot focus it.
+  const applyHeaderGhosts = () => {
+    const editor = editorRef.current;
+    const model = editor?.getModel();
+    if (!editor || !model) return;
+    const current = tabOfPath();
+    const blocks = current?.kind === "http" ? (current.inheritedHeaders ?? []) : [];
+    const lineHeight = editor.getOption(monaco.editor.EditorOption.lineHeight);
+    const fontInfo = editor.getOption(monaco.editor.EditorOption.fontInfo);
+    try {
+      editor.changeViewZones((accessor) => {
+        for (const id of ghostZoneIdsRef.current) accessor.removeZone(id);
+        ghostZoneIdsRef.current = [];
+        const lineCount = model.getLineCount();
+        for (const block of blocks) {
+          if (block.headers.length === 0) continue;
+          // A preview computed before the latest edit can point past the
+          // buffer; skip it instead of pinning the ghost to the wrong line.
+          if (block.header_end_line < 1 || block.header_end_line > lineCount) continue;
+          const { domNode, heightInLines } = buildInheritedHeaderZone(block, {
+            fontFamily: fontInfo.fontFamily,
+            fontSize: fontInfo.fontSize,
+            lineHeight,
+            overrideLabel: t("editor.inheritedHeaders.override"),
+          });
+          ghostZoneIdsRef.current.push(
+            accessor.addZone({
+              afterLineNumber: block.header_end_line,
+              heightInLines,
+              domNode,
+              suppressMouseDown: true,
+            }),
+          );
+        }
+      });
+      ghostRetryRef.current = false;
+    } catch {
+      // The editor may not have a view model yet (hidden tab); the next
+      // layout event retries.
+      ghostRetryRef.current = true;
+    }
   };
 
   // Header-rule files have no active environment: Ctrl+Click resolves
@@ -731,9 +787,29 @@ function EditorTabContent({ path }: { path: string }) {
       setVariableMenu(null);
     });
 
+    // Inherited-header view zones are dropped with the model and may be
+    // rejected by a hidden/not-yet-laid-out editor; retry on the next
+    // layout pass and after a model swap.
+    editor.onDidLayoutChange(() => {
+      if (ghostRetryRef.current) applyHeaderGhosts();
+    });
+    editor.onDidChangeModel(() => {
+      ghostZoneIdsRef.current = [];
+      requestAnimationFrame(applyHeaderGhosts);
+    });
+    editor.onDidChangeConfiguration((event) => {
+      if (
+        event.hasChanged(monaco.editor.EditorOption.fontInfo) ||
+        event.hasChanged(monaco.editor.EditorOption.lineHeight)
+      ) {
+        applyHeaderGhosts();
+      }
+    });
+
     editor.focus();
     applyDecorations();
     applyLinkDecorations();
+    applyHeaderGhosts();
     setEditorReady(true);
   };
 
@@ -745,6 +821,14 @@ function EditorTabContent({ path }: { path: string }) {
     return () => window.clearTimeout(timer);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [storeTab?.content, storeTab?.path]);
+
+  // Re-render inherited-header zones when the preview, tab or locale
+  // changes. The store already debounces the IPC; applying is idempotent.
+  useEffect(() => {
+    if (!editorReady) return;
+    applyHeaderGhosts();
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [inheritedHeaders, storeTab?.path, editorReady, i18n.resolvedLanguage]);
 
   // Apply a cross-file jump once its target tab is active. A freshly
   // opened tab creates its Monaco instance asynchronously, so the effect

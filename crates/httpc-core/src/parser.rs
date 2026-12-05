@@ -120,6 +120,16 @@ impl HttpFile {
     }
 }
 
+/// One parsed request plus the source line where its header section ends.
+/// Editor previews anchor view zones after that line.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub(crate) struct RequestBlock {
+    pub(crate) request: HttpRequest,
+    /// 1-based line of the last explicit header; the request line when the
+    /// block declares no headers.
+    pub(crate) header_end_line: usize,
+}
+
 /// Read and parse a `.http` file from disk.
 pub fn parse_file(path: impl AsRef<Path>) -> Result<HttpFile> {
     parse_file_with(path, None)
@@ -151,12 +161,32 @@ pub fn parse_str_with(
     file_access: Option<&FileAccessPolicy>,
 ) -> Result<HttpFile> {
     let path = path.as_ref().to_path_buf();
+    let blocks = parse_blocks(content, &path, file_access, true)?;
+    Ok(HttpFile {
+        path,
+        requests: blocks.into_iter().map(|block| block.request).collect(),
+    })
+}
+
+/// Parse only the request-line/header structure editor previews need.
+/// Body `< file` references are not read: the preview never uses the body,
+/// and an unrelated unreadable reference must not hide the header preview.
+pub(crate) fn parse_str_blocks(content: &str, path: impl AsRef<Path>) -> Result<Vec<RequestBlock>> {
+    parse_blocks(content, path.as_ref(), None, false)
+}
+
+fn parse_blocks(
+    content: &str,
+    path: &Path,
+    file_access: Option<&FileAccessPolicy>,
+    expand_body_refs: bool,
+) -> Result<Vec<RequestBlock>> {
     // Strip UTF-8 BOM (Windows editors add it) and normalize all line endings.
     let content = crate::text::strip_bom(content);
     let normalized = crate::text::normalize_line_endings(content);
     let lines: Vec<&str> = normalized.split('\n').collect();
 
-    let mut requests = Vec::new();
+    let mut blocks = Vec::new();
     let mut block: Vec<(usize, &str)> = Vec::new();
     // Name set by the most recent `###` line; applies to the next block.
     let mut pending_name: Option<String> = None;
@@ -164,8 +194,14 @@ pub fn parse_str_with(
     for (idx, line) in lines.iter().enumerate() {
         let line_no = idx + 1;
         if let Some(rest) = line.strip_prefix("###") {
-            if let Some(req) = parse_block(&block, pending_name.take(), &path, file_access)? {
-                requests.push(req);
+            if let Some(parsed) = parse_block(
+                &block,
+                pending_name.take(),
+                path,
+                file_access,
+                expand_body_refs,
+            )? {
+                blocks.push(parsed);
             }
             block.clear();
             let name = rest.trim();
@@ -174,14 +210,14 @@ pub fn parse_str_with(
         }
         block.push((line_no, line));
     }
-    if let Some(req) = parse_block(&block, pending_name, &path, file_access)? {
-        requests.push(req);
+    if let Some(parsed) = parse_block(&block, pending_name, path, file_access, expand_body_refs)? {
+        blocks.push(parsed);
     }
 
-    if requests.is_empty() {
-        return Err(HttpcError::NoRequests(path));
+    if blocks.is_empty() {
+        return Err(HttpcError::NoRequests(path.to_path_buf()));
     }
-    Ok(HttpFile { path, requests })
+    Ok(blocks)
 }
 
 /// Mutable state accumulated while scanning one block.
@@ -233,7 +269,8 @@ fn parse_block(
     name: Option<String>,
     path: &Path,
     file_access: Option<&FileAccessPolicy>,
-) -> Result<Option<HttpRequest>> {
+    expand_body_refs: bool,
+) -> Result<Option<RequestBlock>> {
     let mut parts = BlockParts::default();
 
     // Phase 1: locate the request line (skip blanks, comments, directives;
@@ -263,6 +300,9 @@ fn parse_block(
     }
     let (req_line_no, req_line) = lines[i];
     let (method, url) = parse_request_line(req_line);
+    // View zones in editor previews sit after the last header line; with no
+    // headers they follow the request line directly.
+    let mut header_end_line = req_line_no;
     i += 1;
 
     // Phase 2: headers until the first blank line, then body. Comments and
@@ -315,6 +355,7 @@ fn parse_block(
                 });
             }
             headers.push((header_name.to_string(), header_value.trim().to_string()));
+            header_end_line = line_no;
         }
         i += 1;
     }
@@ -327,22 +368,25 @@ fn parse_block(
     {
         body_lines.pop();
     }
-    let body = if in_body && !body_lines.is_empty() {
+    let body = if in_body && !body_lines.is_empty() && expand_body_refs {
         Some(expand_body_file_refs(&body_lines, path, file_access)?)
     } else {
         None
     };
 
-    Ok(Some(HttpRequest {
-        name,
-        method,
-        url,
-        headers,
-        body,
-        line: req_line_no,
-        flags: flags_from_directives(&parts.directives),
-        save_targets: parts.save_targets,
-        extract: parts.extract,
+    Ok(Some(RequestBlock {
+        request: HttpRequest {
+            name,
+            method,
+            url,
+            headers,
+            body,
+            line: req_line_no,
+            flags: flags_from_directives(&parts.directives),
+            save_targets: parts.save_targets,
+            extract: parts.extract,
+        },
+        header_end_line,
     }))
 }
 
@@ -645,6 +689,54 @@ mod tests {
         assert_eq!(file.requests.len(), 2);
         assert_eq!(file.requests[0].name, None);
         assert_eq!(file.requests[1].name.as_deref(), Some("named"));
+    }
+
+    #[test]
+    fn blocks_report_last_header_line() {
+        let blocks = parse_str_blocks(
+            "### one\n\
+             POST http://a/x\n\
+             # comment\n\
+             X-A: 1\n\
+             >> out.json\n\
+             X-B: 2\n\
+             \n\
+             {\"a\":1}\n\
+             ### two\n\
+             GET http://b/\n",
+            "test.http",
+        )
+        .unwrap();
+        assert_eq!(blocks.len(), 2);
+        assert_eq!(blocks[0].header_end_line, 6);
+        assert_eq!(blocks[1].header_end_line, 10);
+    }
+
+    #[test]
+    fn blocks_without_headers_anchor_at_request_line() {
+        let blocks =
+            parse_str_blocks("### one\n# before\nGET http://a/\n\nbody\n", "test.http").unwrap();
+        assert_eq!(blocks[0].header_end_line, 3);
+    }
+
+    #[test]
+    fn blocks_anchor_before_blank_line() {
+        let blocks =
+            parse_str_blocks("POST http://a/\nX-A: 1\nX-B: 2\n\nbody\n", "test.http").unwrap();
+        assert_eq!(blocks[0].header_end_line, 3);
+    }
+
+    #[test]
+    fn parse_str_blocks_skips_body_file_reads() {
+        // A preview must not fail because a body `< file` reference cannot
+        // be read: it never needs the body.
+        let blocks = parse_str_blocks(
+            "POST http://a/\nContent-Type: text/plain\n\n< ./definitely-missing.txt\n",
+            "test.http",
+        )
+        .unwrap();
+        assert_eq!(blocks.len(), 1);
+        assert_eq!(blocks[0].request.body, None);
     }
 
     #[test]

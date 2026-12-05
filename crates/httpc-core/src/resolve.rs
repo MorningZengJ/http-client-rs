@@ -10,8 +10,8 @@
 use std::path::Path;
 
 use crate::error::{HttpcError, Result};
-use crate::header_rules::{self, HeaderRules};
-use crate::parser::HttpRequest;
+use crate::header_rules::{self, HeaderRules, InheritedHeader};
+use crate::parser::{self, HttpRequest};
 use crate::vars::{self, VarMap};
 
 /// Variables and compiled rules an editor or preview needs for one
@@ -92,6 +92,80 @@ pub fn resolve_soft(
         resolved: substituted,
         warning,
     }
+}
+
+/// One request block with the headers directory rules contribute to it.
+#[derive(Debug, serde::Serialize)]
+pub struct InheritedHeadersBlock {
+    /// 1-based request line.
+    pub line: usize,
+    /// 1-based line after which the editor places the preview: the last
+    /// explicit header line, or the request line when there are none.
+    pub header_end_line: usize,
+    pub headers: Vec<InheritedHeader>,
+}
+
+/// Editor preview of directory header rules for one `.http` buffer.
+#[derive(Debug)]
+pub struct InheritedHeadersPreview {
+    /// Blocks with at least one contributed header, in file order.
+    pub blocks: Vec<InheritedHeadersBlock>,
+    /// Non-fatal rule-load failure; the preview is empty in that case.
+    pub warning: Option<HttpcError>,
+}
+
+/// Compute the inherited-header preview for every request block.
+///
+/// Parses the in-memory buffer (unsaved edits visible) without expanding
+/// body `< file` references, then matches the directory rules against each
+/// request's resolved URL. `display_vars` controls only what is shown:
+/// `Some` when the editor has a selected environment (known variables are
+/// substituted), `None` keeps the raw `.headers.*` templates.
+pub fn preview_inherited_headers(
+    content: &str,
+    http_path: &Path,
+    vars: &VarMap,
+    display_vars: Option<&VarMap>,
+) -> Result<InheritedHeadersPreview> {
+    let blocks = parser::parse_str_blocks(content, http_path)?;
+    let rules = match header_rules::load(http_path) {
+        Ok(rules) => rules,
+        Err(error) => {
+            return Ok(InheritedHeadersPreview {
+                blocks: Vec::new(),
+                warning: Some(error),
+            });
+        }
+    };
+
+    let mut preview = Vec::new();
+    for block in blocks {
+        // Matching reads method, URL, and declared header names. Resolve the
+        // whole request when every placeholder is known; otherwise resolve
+        // the URL alone so an undefined body/header variable mid-edit cannot
+        // hide a rule that the final URL already matches.
+        let mut request = block.request;
+        match vars::substitute_request(&request, vars) {
+            Ok(resolved) => request = resolved,
+            Err(_) => {
+                if let Ok(url) = vars::substitute(&request.url, vars) {
+                    request.url = url;
+                }
+            }
+        }
+        let headers = rules.preview(&request, display_vars);
+        if !headers.is_empty() {
+            preview.push(InheritedHeadersBlock {
+                line: request.line,
+                header_end_line: block.header_end_line,
+                headers,
+            });
+        }
+    }
+    Ok(InheritedHeadersPreview {
+        blocks: preview,
+        warning: None,
+    })
 }
 
 #[cfg(test)]
@@ -209,5 +283,96 @@ mod tests {
         );
 
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn preview_uses_resolved_url_and_reports_anchor_lines() {
+        let dir = TempDir::new("preview");
+        std::fs::write(
+            dir.join(".headers.yml"),
+            "rules:\n  - url: '^https://api\\.example\\.com/'\n    headers:\n      X-Token: '{{token}}'\n",
+        )
+        .unwrap();
+        let http = dir.http_path();
+        let content = "### one\n\
+                       POST {{base}}/x\n\
+                       X-Own: mine\n\
+                       \n\
+                       body\n\
+                       \n\
+                       ### two\n\
+                       GET https://elsewhere/\n";
+        let vars = VarMap::from([
+            ("base".to_string(), "https://api.example.com".to_string()),
+            ("token".to_string(), "t-1".to_string()),
+        ]);
+
+        let preview = preview_inherited_headers(content, &http, &vars, Some(&vars)).unwrap();
+        assert_eq!(preview.blocks.len(), 1);
+        assert_eq!(preview.blocks[0].line, 2);
+        assert_eq!(preview.blocks[0].header_end_line, 3);
+        assert_eq!(preview.blocks[0].headers[0].name, "X-Token");
+        assert_eq!(preview.blocks[0].headers[0].value, "t-1");
+        assert!(preview.warning.is_none());
+    }
+
+    #[test]
+    fn preview_keeps_templates_when_no_environment_is_selected() {
+        let dir = TempDir::new("preview-raw");
+        std::fs::write(
+            dir.join(".headers.yml"),
+            "headers:\n  X-Token: 'Bearer {{token}}'\n",
+        )
+        .unwrap();
+        let http = dir.http_path();
+        let content = "GET http://x/\n";
+        let vars = VarMap::from([("token".to_string(), "t-1".to_string())]);
+
+        let preview = preview_inherited_headers(content, &http, &vars, None).unwrap();
+        assert_eq!(preview.blocks[0].headers[0].value, "Bearer {{token}}");
+    }
+
+    #[test]
+    fn preview_matches_when_only_the_url_resolves() {
+        let dir = TempDir::new("preview-partial");
+        std::fs::write(
+            dir.join(".headers.yml"),
+            "rules:\n  - url: '/api/'\n    headers:\n      X-Rule: '1'\n",
+        )
+        .unwrap();
+        let http = dir.http_path();
+        let content = "POST {{base}}/api/\nX-Own: {{missing}}\n\n{{missing-body}}\n";
+        let vars = VarMap::from([("base".to_string(), "http://h".to_string())]);
+
+        let preview = preview_inherited_headers(content, &http, &vars, None).unwrap();
+        assert_eq!(preview.blocks.len(), 1);
+        assert_eq!(preview.blocks[0].headers[0].name, "X-Rule");
+    }
+
+    #[test]
+    fn preview_degrades_to_empty_with_a_warning_on_broken_rules() {
+        let dir = TempDir::new("preview-broken");
+        std::fs::write(dir.join(".headers.json"), "{not json").unwrap();
+        let http = dir.http_path();
+        let vars = VarMap::new();
+
+        let preview = preview_inherited_headers("GET http://x/\n", &http, &vars, None).unwrap();
+        assert!(preview.blocks.is_empty());
+        let warning = preview.warning.expect("rule failure is surfaced");
+        assert!(
+            warning.to_string().contains("invalid headers file")
+                && warning.to_string().contains(".headers.json"),
+            "names the offending file: {warning}"
+        );
+    }
+
+    #[test]
+    fn preview_propagates_parse_errors() {
+        let dir = TempDir::new("preview-parse");
+        let http = dir.http_path();
+        let error =
+            preview_inherited_headers("### only a separator\n", &http, &VarMap::new(), None)
+                .unwrap_err();
+        assert!(matches!(error, HttpcError::NoRequests(_)), "{error}");
     }
 }

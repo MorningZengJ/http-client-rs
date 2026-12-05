@@ -5,6 +5,7 @@ import type {
   DeleteOutcome,
   Diagnostic,
   HistoryEntry,
+  InheritedHeadersBlock,
   RedoOutcome,
   RequestSummary,
   RunResult,
@@ -42,6 +43,9 @@ export interface OpenTab {
   environments: string[];
   activeEnv: string | null;
   diagnostics: Diagnostic[];
+  /** Headers directory rules contribute to this `.http` buffer, grouped
+   *  per request block. Empty for every other tab kind. */
+  inheritedHeaders: InheritedHeadersBlock[];
   results: RunResult[];
 }
 

@@ -4,6 +4,7 @@ import type {
   CompletionItem,
   DeleteOutcome,
   Diagnostic,
+  InheritedHeadersPreview,
   OpenedFile,
   ProbeResult,
   RedoOutcome,
@@ -175,6 +176,21 @@ export const api = {
       line,
       environment,
       roots,
+    });
+  },
+
+  /** Preview the headers directory `.headers.*` rules contribute to every
+   *  request block in the buffer. No network call; values keep their
+   *  templates unless `environment` is selected. */
+  previewInheritedHeaders(
+    path: string,
+    content: string,
+    environment: string | null,
+  ): Promise<InheritedHeadersPreview> {
+    return call<InheritedHeadersPreview>("preview_inherited_headers", {
+      path,
+      content,
+      environment,
     });
   },
 

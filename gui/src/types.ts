@@ -113,6 +113,31 @@ export interface ResolvedRequest {
   warning: string | null;
 }
 
+/** One header directory rules contribute to a request block. */
+export interface InheritedHeader {
+  name: string;
+  /** Raw template, with known environment variables substituted for display. */
+  value: string;
+  /** `override: true` replaces the request's own same-named headers. */
+  force_override: boolean;
+}
+
+/** Inherited headers for one request block, with their editor anchor. */
+export interface InheritedHeadersBlock {
+  /** 1-based request line. */
+  line: number;
+  /** 1-based last header line; the request line when the block has none. */
+  header_end_line: number;
+  headers: InheritedHeader[];
+}
+
+/** Payload of `preview_inherited_headers` (mirrors the Rust DTO). */
+export interface InheritedHeadersPreview {
+  blocks: InheritedHeadersBlock[];
+  /** Broken `.headers.*` file; `blocks` is empty then. */
+  warning: string | null;
+}
+
 /** One `console.*` line emitted by an interceptor script. */
 export interface ScriptLog {
   level: string;

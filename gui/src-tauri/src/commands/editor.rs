@@ -179,6 +179,60 @@ async fn resolve_request_inner(
     .await?
 }
 
+/// Payload returned by [`preview_inherited_headers`]: the headers
+/// directory rules contribute to each request block, with the line after
+/// which the editor renders them.
+#[derive(Debug, serde::Serialize)]
+pub struct InheritedHeadersPreviewDto {
+    pub blocks: Vec<httpc_core::facade::editor::InheritedHeadersBlock>,
+    /// Non-fatal `.headers.*` load failure; `blocks` is empty then.
+    pub warning: Option<String>,
+}
+
+/// Preview the headers `.headers.*` rules would add to every request
+/// block in the editor buffer. Values keep their templates unless an
+/// environment is selected, in which case known variables are displayed
+/// resolved. Never sends a request.
+#[tauri::command]
+pub async fn preview_inherited_headers(
+    path: String,
+    content: String,
+    environment: Option<String>,
+    settings: tauri::State<'_, SettingsStore>,
+    policy: tauri::State<'_, PathPolicy>,
+    cache: tauri::State<'_, ContextCache>,
+) -> Result<InheritedHeadersPreviewDto, IpcError> {
+    ensure_allowed(&path, "read", &settings, &policy)?;
+    let cache = cache.inner().clone();
+    preview_inherited_headers_inner(path, content, environment, cache).await
+}
+
+/// Validation-free core of [`preview_inherited_headers`] (unit tests call this).
+async fn preview_inherited_headers_inner(
+    path: String,
+    content: String,
+    environment: Option<String>,
+    cache: ContextCache,
+) -> Result<InheritedHeadersPreviewDto, IpcError> {
+    tokio::task::spawn_blocking(move || -> Result<InheritedHeadersPreviewDto, IpcError> {
+        let file_path = PathBuf::from(&path);
+        let vars = cache.vars(&file_path, environment.as_deref());
+        // Templates stay raw until the user picks a "Run with" environment.
+        let display_vars = environment.is_some().then_some(vars.as_ref());
+        let preview = httpc_core::facade::editor::preview_inherited_headers(
+            &content,
+            &file_path,
+            &vars,
+            display_vars,
+        )?;
+        Ok(InheritedHeadersPreviewDto {
+            blocks: preview.blocks,
+            warning: preview.warning.map(context_warning),
+        })
+    })
+    .await?
+}
+
 /// Where a Ctrl+click on `{{name}}` should navigate: the defining file
 /// plus a 0-based cursor position (UTF-16 columns, Monaco-style).
 #[derive(serde::Serialize)]
@@ -764,6 +818,136 @@ mod tests {
         assert!(outcome.resolved);
         assert!(outcome.warning.is_none());
         assert_eq!(request.url, "https://session.example.com/api");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn preview_inherited_headers_lists_blocks_with_anchors_and_resolved_values() {
+        let root = temp_workspace("preview-headers");
+        fs::write(
+            root.join(SHARED_ENV_FILE),
+            r#"{"dev": {"base": "http://h", "token": "t1"}}"#,
+        )
+        .unwrap();
+        fs::write(
+            root.join(".headers.yml"),
+            "headers:\n  X-Client: httpc\n  X-Token: 'Bearer {{token}}'\n  X-Id: '{{$uuid}}'\nrules:\n  - method: POST\n    url: '/api/'\n    override: true\n    headers:\n      Authorization: 'Bearer {{token}}'\n",
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "### a\n\
+                       POST {{base}}/api/\n\
+                       X-Own: mine\n\
+                       Authorization: Bearer mine\n\
+                       \n\
+                       body\n\
+                       \n\
+                       ### b\n\
+                       GET http://other/\n";
+        fs::write(&http, content).unwrap();
+
+        let preview = preview_inherited_headers_inner(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            Some("dev".to_string()),
+            ContextCache::default(),
+        )
+        .await
+        .expect("preview succeeds");
+
+        assert!(preview.warning.is_none());
+        assert_eq!(preview.blocks.len(), 2);
+        let first = &preview.blocks[0];
+        assert_eq!(first.line, 2);
+        assert_eq!(first.header_end_line, 4);
+        let pairs: Vec<_> = first
+            .headers
+            .iter()
+            .map(|header| (header.name.as_str(), header.value.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![
+                ("X-Client", "httpc"),
+                ("X-Token", "Bearer t1"),
+                ("X-Id", "{{$uuid}}"),
+                ("Authorization", "Bearer t1"),
+            ]
+        );
+        let override_header = &first.headers[3];
+        assert!(override_header.force_override, "override entry is marked");
+
+        let second = &preview.blocks[1];
+        assert_eq!(second.line, 9);
+        assert_eq!(second.header_end_line, 9);
+        assert_eq!(second.headers.len(), 3);
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn preview_inherited_headers_keeps_templates_without_environment() {
+        let root = temp_workspace("preview-headers-raw");
+        fs::write(root.join(SHARED_ENV_FILE), r#"{"dev": {"token": "t1"}}"#).unwrap();
+        fs::write(
+            root.join(".headers.yml"),
+            "headers:\n  X-Token: 'Bearer {{token}}'\n",
+        )
+        .unwrap();
+        let http = root.join("req.http");
+        let content = "GET http://h/\n";
+        fs::write(&http, content).unwrap();
+
+        let preview = preview_inherited_headers_inner(
+            http.to_string_lossy().into_owned(),
+            content.to_string(),
+            None,
+            ContextCache::default(),
+        )
+        .await
+        .expect("preview succeeds");
+        assert_eq!(preview.blocks[0].headers[0].value, "Bearer {{token}}");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn preview_inherited_headers_warns_on_broken_rules_and_rejects_bad_buffers() {
+        let root = temp_workspace("preview-headers-broken");
+        fs::write(root.join(".headers.json"), "{not json").unwrap();
+        let http = root.join("req.http");
+        let content = "GET http://h/\n";
+        fs::write(&http, content).unwrap();
+        let path = http.to_string_lossy().into_owned();
+
+        let preview = preview_inherited_headers_inner(
+            path.clone(),
+            content.to_string(),
+            None,
+            ContextCache::default(),
+        )
+        .await
+        .expect("a broken rule file degrades to a warning");
+        assert!(preview.blocks.is_empty());
+        assert!(
+            preview
+                .warning
+                .as_deref()
+                .is_some_and(|warning| warning.contains(".headers.json")),
+            "warning names the file: {:?}",
+            preview.warning
+        );
+
+        let error = preview_inherited_headers_inner(
+            path,
+            "### only a separator\n".to_string(),
+            None,
+            ContextCache::default(),
+        )
+        .await
+        .expect_err("an unparsable buffer is an error");
+        assert_eq!(error.code, "no_requests");
 
         let _ = fs::remove_dir_all(&root);
     }

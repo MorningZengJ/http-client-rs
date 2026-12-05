@@ -2,7 +2,7 @@ import type { StateCreator } from "zustand";
 
 import { api } from "../../api";
 import { classifyExternalChange } from "../../externalChange";
-import { isEnvPath } from "../../editor/fileLanguage";
+import { isEnvPath, isHeadersPath } from "../../editor/fileLanguage";
 import { analyzeMerge, mergeTooLarge } from "../../editor/merge";
 import { chooseActiveEnv } from "../../envSelection";
 import i18n from "../../i18n";
@@ -52,6 +52,7 @@ export interface ConflictsDeps {
   scheduleRefresh: (path: string | null) => void;
   refreshHttpEnvironments: () => Promise<void>;
   scheduleEnvRefresh: () => void;
+  scheduleHeadersRefresh: () => void;
   removeTab: (path: string) => void;
   isSaveBlocked: (path: string) => boolean;
 }
@@ -229,6 +230,7 @@ export function createConflictsSlice(
     runtime.missingNotified.delete(normalizePath(path));
     deps.scheduleRefresh(path);
     if (current.kind === "env") await deps.refreshHttpEnvironments();
+    if (current.kind === "headers") deps.scheduleHeadersRefresh();
   }
 
   /** One disk check for one tab; classification is in externalChange.ts. */
@@ -421,6 +423,7 @@ export function createConflictsSlice(
       const current = deps.tabByPath(path);
       if (current) {
         deps.patchTab(path, mergedTabPatch(merged));
+        if (current.kind === "headers") deps.scheduleHeadersRefresh();
       }
       runtime.missingNotified.delete(normalizePath(path));
       removeConflict(path);
@@ -473,6 +476,7 @@ export function createConflictsSlice(
       if (!current) return "closed";
       deps.patchTab(path, savedTabPatch(current, written));
       if (tab.kind === "env") await deps.refreshHttpEnvironments();
+      if (tab.kind === "headers") deps.scheduleHeadersRefresh();
       return "saved";
     } catch (error) {
       notify({
@@ -494,6 +498,10 @@ export function createConflictsSlice(
         const tabs = get().tabs;
         const checks = new Set<string>();
         for (const changed of paths) {
+          // Header-rule files affect every `.http` tab below them, even
+          // when the event is the delete/move that `isRecentlyDeleted`
+          // would otherwise skip.
+          if (isHeadersPath(changed)) deps.scheduleHeadersRefresh();
           if (isRecentlyDeleted(changed)) continue;
           for (const tab of tabs) {
             // A directory removal/rename event also affects tabs below it.

@@ -42,12 +42,14 @@ pub mod editor {
         CompletionItem, CompletionKind, Diagnostic, Severity, completions, diagnostics,
     };
     pub use crate::context::{ContextSnapshot, SourceStamp, StampState, context_snapshot};
+    pub use crate::header_rules::InheritedHeader;
     pub use crate::navigate::{
         Definition, EnvironmentDefinition, environment_definitions, jumpable_variables,
         resolve_file_reference, variable_definition,
     };
     pub use crate::resolve::{
-        Resolution, SoftResolution, load_resolution, resolve_request, resolve_soft,
+        InheritedHeadersBlock, InheritedHeadersPreview, Resolution, SoftResolution,
+        load_resolution, preview_inherited_headers, resolve_request, resolve_soft,
     };
     pub use crate::vars::{VarMap, substitute};
 }

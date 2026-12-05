@@ -327,6 +327,7 @@ export function mockState(): Partial<AppState> {
         environments: ["dev", "prod"],
         activeEnv: "dev",
         diagnostics: [],
+        inheritedHeaders: [],
         results: [result],
       },
     ],

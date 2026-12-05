@@ -75,6 +75,17 @@ struct Winner<'a> {
     path: &'a Path,
 }
 
+/// One header the rules contribute to a request, for editor previews.
+/// Values keep their raw templates; `resolve::preview_inherited_headers`
+/// substitutes only variables the selected environment defines.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize)]
+pub struct InheritedHeader {
+    pub name: String,
+    pub value: String,
+    /// This rule replaces the request's same-named headers.
+    pub force_override: bool,
+}
+
 /// Compiled header rules for one `.http` file. Cheap to build: a few
 /// existence checks per ancestor directory per run (no caching, like
 /// environment files).
@@ -478,35 +489,12 @@ impl HeaderRules {
         if self.layers.is_empty() {
             return Ok(request);
         }
-        // Lowercase name → winning header, in first-seen order. `insert`
-        // keeps an existing entry's position, so a higher-priority layer
-        // overwrites the value in place (the documented cascade).
-        let mut winners: IndexMap<String, Winner<'_>> = IndexMap::new();
-        for layer in &self.layers {
-            if !layer_matches(layer, &request) {
-                continue;
-            }
-            for (name, value) in &layer.headers {
-                winners.insert(
-                    name.to_ascii_lowercase(),
-                    Winner {
-                        name: name.clone(),
-                        value: value.clone(),
-                        force_override: layer.force_override,
-                        path: &layer.path,
-                    },
-                );
-            }
-        }
+        let winners = self.winners(&request);
         if winners.is_empty() {
             return Ok(request);
         }
 
-        let declared: HashSet<String> = request
-            .headers
-            .iter()
-            .map(|(name, _)| name.to_ascii_lowercase())
-            .collect();
+        let declared = declared_names(&request);
         // One pass over the request headers: a force-override winner
         // removes every same-named pair; everything else survives in
         // its original position.
@@ -555,6 +543,76 @@ impl HeaderRules {
 
         Ok(HttpRequest { headers, ..request })
     }
+
+    /// Lowercase name → winning header, in first-seen order. `insert`
+    /// keeps an existing entry's position, so a higher-priority layer
+    /// overwrites the value in place (the documented cascade). Shared by
+    /// [`Self::apply`] and [`Self::preview`] so both see the same cascade.
+    fn winners<'a>(&'a self, request: &HttpRequest) -> IndexMap<String, Winner<'a>> {
+        let mut winners: IndexMap<String, Winner<'a>> = IndexMap::new();
+        for layer in &self.layers {
+            if !layer_matches(layer, request) {
+                continue;
+            }
+            for (name, value) in &layer.headers {
+                winners.insert(
+                    name.to_ascii_lowercase(),
+                    Winner {
+                        name: name.clone(),
+                        value: value.clone(),
+                        force_override: layer.force_override,
+                        path: &layer.path,
+                    },
+                );
+            }
+        }
+        winners
+    }
+
+    /// The headers these rules contribute to `request`, for editor
+    /// previews. Selection matches [`Self::apply`]: the request's own
+    /// header wins unless the winning rule has `override: true`.
+    ///
+    /// Values are returned as templates. When `display_vars` is provided
+    /// (an environment is selected), `{{variable}}` placeholders defined
+    /// there are substituted for display; unknown and `$` dynamic names
+    /// stay verbatim so the preview is stable across refreshes.
+    pub fn preview(
+        &self,
+        request: &HttpRequest,
+        display_vars: Option<&VarMap>,
+    ) -> Vec<InheritedHeader> {
+        if self.layers.is_empty() {
+            return Vec::new();
+        }
+        let winners = self.winners(request);
+        if winners.is_empty() {
+            return Vec::new();
+        }
+        let declared = declared_names(request);
+        let display = |text: &str| match display_vars {
+            Some(vars) => vars::substitute_known(text, vars),
+            None => text.to_string(),
+        };
+        winners
+            .into_iter()
+            .filter(|(lower, winner)| winner.force_override || !declared.contains(lower))
+            .map(|(_, winner)| InheritedHeader {
+                name: display(&winner.name),
+                value: display(&winner.value),
+                force_override: winner.force_override,
+            })
+            .collect()
+    }
+}
+
+/// Lowercased names the request itself declares.
+fn declared_names(request: &HttpRequest) -> HashSet<String> {
+    request
+        .headers
+        .iter()
+        .map(|(name, _)| name.to_ascii_lowercase())
+        .collect()
 }
 
 /// Method/URL gate for one layer.
@@ -1274,6 +1332,91 @@ mod tests {
             .collect();
         assert_eq!(auths.len(), 1, "duplicates replaced: {:?}", out.headers);
         assert_eq!(auths[0].1, "Bearer file");
+    }
+
+    #[test]
+    fn preview_skips_declared_headers_unless_override() {
+        let ws = TempWorkspace::new("preview-declared");
+        ws.write(
+            ".headers.yml",
+            "headers:\n  X-File: 'f'\n  X-Own: 'file'\nrules:\n  - override: true\n    headers:\n      X-Own: 'forced'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let mut req = request("GET", "http://x/");
+        req.headers.push(("X-Own".into(), "own".into()));
+
+        let preview = rules.preview(&req, None);
+        assert_eq!(preview.len(), 2, "{preview:?}");
+        assert_eq!(preview[0].name, "X-File");
+        assert!(!preview[0].force_override);
+        assert_eq!(preview[1].name, "X-Own");
+        assert_eq!(preview[1].value, "forced");
+        assert!(preview[1].force_override, "override entries stay visible");
+    }
+
+    #[test]
+    fn preview_keeps_templates_without_display_vars_and_resolves_known_ones() {
+        let ws = TempWorkspace::new("preview-vars");
+        ws.write(
+            ".headers.yml",
+            "headers:\n  X-Token: 'Bearer {{token}}'\n  X-Id: '{{$uuid}}'\n  X-Missing: '{{missing}}'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        let req = request("GET", "http://x/");
+
+        let raw = rules.preview(&req, None);
+        assert_eq!(raw[0].value, "Bearer {{token}}");
+        assert_eq!(raw[1].value, "{{$uuid}}");
+        assert_eq!(raw[2].value, "{{missing}}");
+
+        let token = vars(&[("token", "t-42")]);
+        let resolved = rules.preview(&req, Some(&token));
+        assert_eq!(resolved[0].value, "Bearer t-42");
+        assert_eq!(resolved[1].value, "{{$uuid}}", "dynamic stays raw");
+        assert_eq!(resolved[2].value, "{{missing}}", "unknown stays raw");
+    }
+
+    #[test]
+    fn preview_keeps_nearest_winner_and_order() {
+        let ws = TempWorkspace::new("preview-cascade");
+        ws.write(".headers.yml", "headers:\n  X-A: far-a\n  X-B: far-b\n");
+        let http = ws.write("sub/api.http", "### a\nGET http://x/\n");
+        ws.write(
+            "sub/.headers.yml",
+            "headers:\n  X-B: near-b\n  X-C: near-c\n",
+        );
+        let rules = load(&http).unwrap();
+        let preview = rules.preview(&request("GET", "http://x/"), None);
+        let pairs: Vec<_> = preview
+            .iter()
+            .map(|header| (header.name.as_str(), header.value.as_str()))
+            .collect();
+        assert_eq!(
+            pairs,
+            vec![("X-A", "far-a"), ("X-B", "near-b"), ("X-C", "near-c")]
+        );
+    }
+
+    #[test]
+    fn preview_matches_method_and_url_like_apply() {
+        let ws = TempWorkspace::new("preview-match");
+        ws.write(
+            ".headers.yml",
+            "rules:\n  - method: POST\n    url: '/api/'\n    headers:\n      X-Api: '1'\n",
+        );
+        let http = ws.http("api.http");
+        let rules = load(&http).unwrap();
+        assert!(
+            rules
+                .preview(&request("GET", "http://x/api/"), None)
+                .is_empty()
+        );
+        assert_eq!(
+            rules.preview(&request("POST", "http://x/api/"), None).len(),
+            1
+        );
     }
 
     #[test]

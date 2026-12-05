@@ -18,6 +18,7 @@ function makeTab(overrides: Partial<OpenTab> = {}): OpenTab {
     environments: ["dev"],
     activeEnv: "dev",
     diagnostics: [],
+    inheritedHeaders: [],
     results: [],
     ...overrides,
   };

@@ -116,6 +116,27 @@ pub fn substitute(text: &str, vars: &VarMap) -> std::result::Result<String, Subs
     }
 }
 
+/// Replace the placeholders whose names are defined in `vars`, leaving
+/// unknown placeholders and built-in dynamic names (`$…`) verbatim.
+///
+/// Editor previews use this instead of [`substitute`]: a missing variable
+/// mid-edit must not hide the rest of the template, and dynamic values
+/// (UUIDs, timestamps, random strings) would change on every refresh.
+/// Substituted values are not scanned again, like [`substitute`].
+pub fn substitute_known(text: &str, vars: &VarMap) -> String {
+    PLACEHOLDER
+        .replace_all(text, |caps: &Captures<'_>| {
+            let name = caps[1].trim();
+            if name.starts_with('$') {
+                return caps[0].to_string();
+            }
+            vars.get(name)
+                .cloned()
+                .unwrap_or_else(|| caps[0].to_string())
+        })
+        .into_owned()
+}
+
 /// Resolve one placeholder name: variable map first, then dynamics.
 fn resolve_name(name: &str, vars: &VarMap) -> std::result::Result<String, SubstError> {
     match vars.get(name) {
@@ -408,6 +429,36 @@ mod tests {
     fn substituted_values_are_not_rescanned() {
         let v = vars(&[("a", "{{b}}"), ("b", "nope")]);
         assert_eq!(substitute("{{a}}", &v).unwrap(), "{{b}}");
+    }
+
+    #[test]
+    fn substitute_known_replaces_only_defined_names() {
+        let v = vars(&[("host", "http://h"), ("token", "t-1")]);
+        assert_eq!(
+            substitute_known("{{host}}/x?t={{ token }}&m={{missing}}", &v),
+            "http://h/x?t=t-1&m={{missing}}"
+        );
+    }
+
+    #[test]
+    fn substitute_known_keeps_dynamic_names_raw() {
+        let v = vars(&[("$timestamp", "123"), ("$historyFolder", "out")]);
+        assert_eq!(
+            substitute_known("{{$uuid}} {{$timestamp}} {{$historyFolder}}", &v),
+            "{{$uuid}} {{$timestamp}} {{$historyFolder}}"
+        );
+    }
+
+    #[test]
+    fn substitute_known_does_not_rescan_values() {
+        let v = vars(&[("a", "{{b}}"), ("b", "nope")]);
+        assert_eq!(substitute_known("{{a}}", &v), "{{b}}");
+    }
+
+    #[test]
+    fn substitute_known_leaves_unterminated_braces_literal() {
+        let v = vars(&[("a", "1")]);
+        assert_eq!(substitute_known("{a} {{a", &v), "{a} {{a");
     }
 
     #[test]

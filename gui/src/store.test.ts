@@ -1,5 +1,5 @@
 // @vitest-environment jsdom
-import { beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 
 import type { OpenTab } from "./store/types";
 import type { RunResult, SaveOutcome } from "./types";
@@ -39,6 +39,7 @@ const { apiMock } = vi.hoisted(() => ({
     requestsInFile: vi.fn(),
     completions: vi.fn(),
     resolveRequest: vi.fn(),
+    previewInheritedHeaders: vi.fn(),
   },
 }));
 
@@ -71,6 +72,7 @@ function makeTab(overrides: Partial<OpenTab> = {}): OpenTab {
     environments: [],
     activeEnv: null,
     diagnostics: [],
+    inheritedHeaders: [],
     results: [],
     ...overrides,
   };
@@ -110,6 +112,7 @@ async function loadStore() {
   const { runtime } = await import("./store/runtime");
   apiMock.listRequests.mockResolvedValue([]);
   apiMock.diagnostics.mockResolvedValue([]);
+  apiMock.previewInheritedHeaders.mockResolvedValue({ blocks: [], warning: null });
   apiMock.scanWorkspace.mockResolvedValue([]);
   return { store, runtime };
 }
@@ -296,5 +299,54 @@ describe("environment selection", () => {
     expect(s.getState().tabs[0].activeEnv).toBe("dev");
     const stored = JSON.parse(localStorage.getItem("httpc.activeEnvByFile") ?? "{}");
     expect(stored[HTTP]).toBe("dev");
+  });
+});
+
+describe("inherited header previews", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it("refreshes the preview after a content edit", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const blocks = [
+      {
+        line: 2,
+        header_end_line: 2,
+        headers: [{ name: "X-Client", value: "httpc", force_override: false }],
+      },
+    ];
+    apiMock.previewInheritedHeaders.mockResolvedValue({ blocks, warning: null });
+    s.setState({ tabs: [makeTab()], activePath: HTTP });
+    vi.useFakeTimers();
+
+    s.getState().setContentAt(HTTP, "### a\nGET http://x/\n");
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(apiMock.previewInheritedHeaders).toHaveBeenCalledWith(
+      HTTP,
+      "### a\nGET http://x/\n",
+      null,
+    );
+    expect(s.getState().tabs[0].inheritedHeaders).toEqual(blocks);
+  });
+
+  it("refreshes every open .http tab when a .headers file changes", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const other = `${ROOT}\\b.http`;
+    s.setState({
+      tabs: [makeTab(), makeTab({ path: other, fileName: "b.http" })],
+      activePath: HTTP,
+    });
+    vi.useFakeTimers();
+
+    s.getState().handleFileChanges([`${ROOT}\\.headers.yml`]);
+    await vi.advanceTimersByTimeAsync(300);
+
+    expect(apiMock.previewInheritedHeaders).toHaveBeenCalledTimes(2);
+    expect(apiMock.previewInheritedHeaders).toHaveBeenCalledWith(HTTP, "", null);
+    expect(apiMock.previewInheritedHeaders).toHaveBeenCalledWith(other, "", null);
   });
 });

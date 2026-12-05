@@ -151,6 +151,9 @@ const zhCN = {
     runHover: "运行 **{{name}}**",
     jumpHover: "**Ctrl+点击** 跳转到定义",
     variableEnvMenu: "选择 {{name}} 定义所在的环境",
+    inheritedHeaders: {
+      override: "覆盖",
+    },
     emptyTitle: "打开一个 .http 文件开始发送请求。",
     emptyHint: "在工作区添加文件夹，或使用 ＋ 创建文件",
     loading: "编辑器加载中…",

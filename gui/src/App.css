@@ -1962,6 +1962,46 @@ body.splitting-row * {
   text-decoration-color: var(--lamp);
 }
 
+/* Inherited `.headers.*` preview: a Monaco view zone rendering placeholder
+   header rows under a request block. Not part of the document, not
+   selectable, not focusable. Monaco already places `view-zones` in the text
+   area, so no left inset is needed. */
+.http-inherited-headers {
+  box-sizing: border-box;
+  padding-right: 16px;
+  overflow: hidden;
+  color: var(--faint);
+  pointer-events: none;
+  user-select: none;
+}
+
+.http-inherited-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.http-inherited-header-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.http-inherited-header-override {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--faint) 45%, transparent);
+  border-radius: 3px;
+  font-size: 0.82em;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
 /* ================= settings dialog =================
    Premium Dark. One dialog, one namespaced palette (--st-* in :root);
    emphasis follows the active skin's --lamp. Bands: Mantine title bar

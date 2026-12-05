@@ -150,6 +150,9 @@ const en = {
     runHover: "Run **{{name}}**",
     jumpHover: "**Ctrl+Click** to go to definition",
     variableEnvMenu: "Go to definition of {{name}} in environment",
+    inheritedHeaders: {
+      override: "override",
+    },
     emptyTitle: "Open a .http file to start sending requests.",
     emptyHint: "Add a folder in the workspace, or use ＋ to create a file",
     loading: "Loading editor…",

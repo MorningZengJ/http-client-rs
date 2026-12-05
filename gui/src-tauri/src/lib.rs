@@ -99,6 +99,7 @@ pub fn run() {
             commands::editor::completions,
             commands::execution::run,
             commands::editor::resolve_request,
+            commands::editor::preview_inherited_headers,
             commands::execution::run_script,
             commands::file_io::index_response_refs,
             commands::file_io::read_file,

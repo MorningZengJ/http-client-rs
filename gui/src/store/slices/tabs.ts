@@ -109,6 +109,7 @@ export function createTabsSlice(
                 : opened.active_environment
               : null,
           diagnostics: [],
+          inheritedHeaders: [],
           results: [],
         };
         set({

@@ -30,6 +30,7 @@ export const runtime = {
   externalRecheck: new Set<string>(),
   missingNotified: new Set<string>(),
   envRefreshTimer: null as ReturnType<typeof setTimeout> | null,
+  headersRefreshTimer: null as ReturnType<typeof setTimeout> | null,
   closingFlush: null as Promise<boolean> | null,
 
   recentlyDeleted: new Map<string, number>(),

@@ -321,6 +321,42 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     }, 250);
   }
 
+  /** Coalesce `.headers.*` change events into one preview refresh. */
+  function scheduleHeadersRefresh(): void {
+    if (runtime.headersRefreshTimer) return;
+    runtime.headersRefreshTimer = setTimeout(() => {
+      runtime.headersRefreshTimer = null;
+      for (const tab of get().tabs) {
+        if (tab.kind === "http") void refreshInheritedHeaders(tab.path);
+      }
+    }, 250);
+  }
+
+  /**
+   * Recompute the directory header-rule preview for one `.http` tab.
+   * Kept separate from the request/diagnostics pass: `.headers.*` files
+   * change independently of the buffer. Results computed against an older
+   * content/environment snapshot are dropped rather than anchored wrong.
+   */
+  async function refreshInheritedHeaders(path: string): Promise<void> {
+    const tab = tabByPath(path);
+    if (!tab || tab.kind !== "http") return;
+    const content = tab.content;
+    const environment = tab.activeEnv;
+    try {
+      const preview = await api.previewInheritedHeaders(path, content, environment);
+      const current = tabByPath(path);
+      if (!current || current.content !== content || current.activeEnv !== environment) return;
+      patchTab(path, { inheritedHeaders: preview.blocks });
+    } catch {
+      // A mid-edit parse failure must not leave anchors on stale lines.
+      const current = tabByPath(path);
+      if (current && current.content === content && current.activeEnv === environment) {
+        patchTab(path, { inheritedHeaders: [] });
+      }
+    }
+  }
+
   /** Re-parse one tab's buffer: refresh request list and diagnostics. */
   async function refreshNow(path: string): Promise<void> {
     const tab = tabByPath(path);
@@ -328,8 +364,12 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     if (tab.kind !== "http") {
       // JSON tabs are validated by Monaco's JSON language service;
       // the .http analyze module would misread JSON as request syntax.
-      if (tab.requests.length > 0 || tab.diagnostics.length > 0) {
-        patchTab(path, { requests: [], diagnostics: [] });
+      if (
+        tab.requests.length > 0 ||
+        tab.diagnostics.length > 0 ||
+        tab.inheritedHeaders.length > 0
+      ) {
+        patchTab(path, { requests: [], diagnostics: [], inheritedHeaders: [] });
       }
       return;
     }
@@ -346,6 +386,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     } catch {
       patchTab(path, { diagnostics: [] });
     }
+    await refreshInheritedHeaders(path);
   }
 
   /**
@@ -506,6 +547,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
     scheduleRefresh,
     refreshHttpEnvironments,
     scheduleEnvRefresh,
+    scheduleHeadersRefresh,
     removeTab,
     isSaveBlocked,
   });
@@ -678,6 +720,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
       await rescan();
       await get().openPath(path);
       if (kind === "env") await refreshHttpEnvironments();
+      if (kind === "headers") scheduleHeadersRefresh();
       return null;
     },
 
