@@ -118,8 +118,18 @@ async function loadStore() {
 }
 
 beforeEach(() => {
+  // Timer-hermetic tests: every store instance schedules debounced work
+  // (refresh, idle save, header/env previews) on module-level timers. With
+  // real timers a debounce left by one test can fire during another and hit
+  // the shared apiMock, so tests run on a fake clock and never advance it
+  // unless they mean to.
+  vi.useFakeTimers();
   localStorage.clear();
   for (const fn of Object.values(apiMock)) fn.mockReset();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
 });
 
 describe("run guard wiring", () => {
@@ -303,10 +313,6 @@ describe("environment selection", () => {
 });
 
 describe("inherited header previews", () => {
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
   it("refreshes the preview after a content edit", async () => {
     const { store } = await loadStore();
     const s = store.useStore;
@@ -328,7 +334,6 @@ describe("inherited header previews", () => {
     ];
     apiMock.previewInheritedHeaders.mockResolvedValue({ blocks, warning: null });
     s.setState({ tabs: [makeTab()], activePath: HTTP });
-    vi.useFakeTimers();
 
     s.getState().setContentAt(HTTP, "### a\nGET http://x/\n");
     await vi.advanceTimersByTimeAsync(300);
@@ -349,7 +354,6 @@ describe("inherited header previews", () => {
       tabs: [makeTab(), makeTab({ path: other, fileName: "b.http" })],
       activePath: HTTP,
     });
-    vi.useFakeTimers();
 
     s.getState().handleFileChanges([`${ROOT}\\.headers.yml`]);
     await vi.advanceTimersByTimeAsync(300);
