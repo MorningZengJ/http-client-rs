@@ -340,6 +340,16 @@ function App() {
         return;
       }
 
+      if (command === "open_settings") {
+        // Opening Settings behind a modal/menu is surprising; keep the
+        // overlay's own keyboard flow authoritative, like save above.
+        if (target?.closest("[role='dialog'], [role='menu']")) return;
+        e.preventDefault();
+        e.stopPropagation();
+        store.openSettings();
+        return;
+      }
+
       // Settings owns the keyboard while it is open (the recorder
       // already claimed its keys above).
       if (store.settingsActive) return;

@@ -52,6 +52,17 @@ export const COMMANDS = [
     osDefaults: { mac: ["meta+s"] },
   },
   {
+    id: "open_settings",
+    scope: "global",
+    group: "application",
+    labelKey: "settings.shortcuts.commands.open_settings.label",
+    descKey: "settings.shortcuts.commands.open_settings.desc",
+    defaultBindings: ["ctrl+alt+s"],
+    // macOS Option+S yields "ß" in event.key and letter chords keep
+    // character semantics, so use the platform-standard Preferences chord.
+    osDefaults: { mac: ["meta+,"] },
+  },
+  {
     id: "workspace_undo_delete",
     scope: "global",
     group: "workspace",

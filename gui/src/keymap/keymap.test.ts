@@ -160,6 +160,8 @@ describe("resolveKeymap", () => {
     const mac = resolveKeymap(settings(), "mac");
     expect(mac.editor_find).toEqual(["meta+f"]);
     expect(mac.save).toEqual(["meta+s"]);
+    expect(resolveKeymap(settings(), "windows").open_settings).toEqual(["ctrl+alt+s"]);
+    expect(mac.open_settings).toEqual(["meta+,"]);
     expect(mac.workspace_undo_delete).toEqual(["meta+z"]);
     expect(mac.workspace_redo_delete).toEqual(["meta+y", ["meta", "shift", "z"].join("+")]);
     const linux = resolveKeymap(settings(), "linux");
@@ -206,6 +208,24 @@ describe("matchCommand", () => {
     expect(
       matchCommand(keyEvent({ key: "z", ctrlKey: true, shiftKey: true }), "global", keymap),
     ).toBe("workspace_redo_delete");
+  });
+
+  it("binds Ctrl+Alt+S to opening settings without stealing Ctrl+S", () => {
+    expect(
+      matchCommand(
+        keyEvent({ key: "s", code: "KeyS", ctrlKey: true, altKey: true }),
+        "global",
+        keymap,
+      ),
+    ).toBe("open_settings");
+    expect(matchCommand(keyEvent({ key: "s", ctrlKey: true }), "global", keymap)).toBe("save");
+    expect(
+      matchCommand(
+        keyEvent({ key: "s", ctrlKey: true, altKey: true, shiftKey: true }),
+        "global",
+        keymap,
+      ),
+    ).toBeNull();
   });
 
   it("matches editor commands with exact modifiers only", () => {

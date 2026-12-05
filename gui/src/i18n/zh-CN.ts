@@ -829,6 +829,10 @@ const zhCN = {
           label: "保存",
           desc: "保存当前文件；设置页打开时保存设置草稿",
         },
+        open_settings: {
+          label: "打开设置",
+          desc: "打开设置标签页；若已打开则切换到前台",
+        },
         workspace_undo_delete: {
           label: "撤销工作区删除",
           desc: "恢复最近删除的文件或文件夹",

@@ -843,6 +843,10 @@ const en = {
           label: "Save",
           desc: "Save the active file; saves the settings draft while Settings is open",
         },
+        open_settings: {
+          label: "Open settings",
+          desc: "Open the Settings tab, or bring it to the front if it is already open",
+        },
         workspace_undo_delete: {
           label: "Undo workspace delete",
           desc: "Restore the last deleted file or folder",
