@@ -58,6 +58,8 @@ export function upsertHistory(
   const fresh = new Map<string, HistoryEntry>();
   let selectedId = "";
   for (const result of results) {
+    // `# @no-log` keeps sensitive exchanges out of the on-disk history.
+    if (result.request.flags.no_log) continue;
     const id = makeHistoryId(path, result.request);
     fresh.set(id, { id, path, fileName, ranAt: now, result });
     if (!selectedId) selectedId = id;

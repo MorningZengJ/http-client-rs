@@ -19,6 +19,13 @@ GET https://examples.http-client.intellij.net/status/301
 # @no-cookie-jar
 GET https://examples.http-client.intellij.net/cookies
 
+### GET request with per-request timeouts and no history entry
+# @timeout 10
+# @connection-timeout 5
+# @no-log
+GET https://examples.http-client.intellij.net/get
+Accept: application/json
+
 ### GET request with cookie passed through headers
 GET https://examples.http-client.intellij.net/cookies
 Cookie: theme=darcula; last_searched_location=IJburg

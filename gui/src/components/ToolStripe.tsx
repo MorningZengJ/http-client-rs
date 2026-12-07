@@ -28,6 +28,7 @@ export const ToolStripe = memo(function ToolStripe({ edge }: Props) {
   const toggleTool = useLayout((s) => s.toggleTool);
   const unread = useUnreadCount();
   const consoleUnread = useStore((s) => s.scriptConsoleUnread);
+  const streamUnread = useStore((s) => s.streamUnread);
   const settings = useStore((s) => s.settings);
   const keymap = resolveKeymap(settings);
 
@@ -67,6 +68,9 @@ export const ToolStripe = memo(function ToolStripe({ edge }: Props) {
             <span className="stripe-badge">{unread > 9 ? "9+" : unread}</span>
           )}
           {id === "console" && consoleUnread && (
+            <span className="stripe-badge stripe-badge-dot" aria-hidden />
+          )}
+          {id === "streams" && streamUnread && (
             <span className="stripe-badge stripe-badge-dot" aria-hidden />
           )}
         </button>

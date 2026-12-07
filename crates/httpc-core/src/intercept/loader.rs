@@ -278,6 +278,18 @@ pub(crate) fn resolve_specifier(base: &str, name: &str) -> rquickjs::Result<Stri
     if Path::new(name).is_absolute() {
         return Ok(name.to_string());
     }
+    // Common blocks in `.http` files often use a bare local module name
+    // (`import { x } from "logger"`). Try `<dir>/name` and
+    // `<dir>/name.js` before rejecting the specifier.
+    if !name.contains(':') {
+        let base_path = Path::new(base);
+        let dir = base_path.parent().unwrap_or_else(|| Path::new("."));
+        for candidate in [dir.join(name), dir.join(format!("{name}.js"))] {
+            if candidate.is_file() {
+                return Ok(normalize_path(&candidate).to_string_lossy().into_owned());
+            }
+        }
+    }
     Err(JsError::new_resolving_message(
         base,
         name,

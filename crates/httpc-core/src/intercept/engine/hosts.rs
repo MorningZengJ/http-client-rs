@@ -3,6 +3,7 @@
 
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 use rquickjs::prelude::*;
 use rquickjs::{Ctx, Function};
@@ -311,6 +312,218 @@ pub(super) fn install_resend_request_host(
 /// (`{file, phase, line?, column?}` or null) comes from the JS dispatch
 /// helpers, which know which interceptor is executing and where the
 /// call happened.
+/// Install `__httpcSleep(ms) -> Promise<void>` for the `sleep()` global.
+/// Capped at 30 seconds; the inline-script deadline is the real bound.
+pub(super) fn install_sleep_host(ctx: &Ctx<'_>) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        Async(move |milliseconds: f64| async move {
+            let millis = if milliseconds.is_finite() && milliseconds > 0.0 {
+                milliseconds.min(30_000.0) as u64
+            } else {
+                0
+            };
+            tokio::time::sleep(std::time::Duration::from_millis(millis)).await;
+        }),
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcSleep", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Install the synchronous `__httpcCrypto(op, argsJson)` host used by the
+/// `crypto.*` / `crypto.subtle` / `jwt.*` facades. Key handles live in
+/// this context's store, so they disappear with the run.
+pub(super) fn install_crypto_host(ctx: &Ctx<'_>) -> std::result::Result<(), JsFailure> {
+    let store = Arc::new(Mutex::new(crate::crypto::CryptoStore::default()));
+    let host = Function::new(
+        ctx.clone(),
+        move |op: std::string::String, args: std::string::String| -> std::string::String {
+            let envelope = match crate::crypto::dispatch(&store, &op, &args) {
+                Ok(value) => value,
+                Err(error) => serde_json::json!({ "error": error }),
+            };
+            envelope.to_string()
+        },
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcCrypto", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Install the `__httpcStreamNext/Close/Send` hosts behind the
+/// `response.body.onEachLine/onEachMessage` facades. `next` is async so
+/// the JS loop yields to other script work; `close` aborts the reader.
+pub(super) fn install_stream_hosts(
+    ctx: &Ctx<'_>,
+    streams: Arc<crate::text_stream::StreamRegistry>,
+) -> std::result::Result<(), JsFailure> {
+    let next_streams = Arc::clone(&streams);
+    let next_host = Function::new(
+        ctx.clone(),
+        Async(move |id: f64| {
+            let streams = Arc::clone(&next_streams);
+            async move {
+                match streams.next(id as u64).await {
+                    crate::text_stream::StreamItem::Value(value) => {
+                        serde_json::json!({ "value": value })
+                    }
+                    crate::text_stream::StreamItem::Error(error) => {
+                        serde_json::json!({ "error": error })
+                    }
+                    crate::text_stream::StreamItem::Done => {
+                        serde_json::json!({ "done": true })
+                    }
+                }
+                .to_string()
+            }
+        }),
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcStreamNextHost", next_host)
+        .map_err(|err| JsFailure::from_js(ctx, err))?;
+
+    let close_streams = Arc::clone(&streams);
+    let close_host = Function::new(ctx.clone(), move |id: f64| {
+        close_streams.close(id as u64);
+    })
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcStreamCloseHost", close_host)
+        .map_err(|err| JsFailure::from_js(ctx, err))?;
+
+    let send_streams = Arc::clone(&streams);
+    let send_host = Function::new(
+        ctx.clone(),
+        Async(move |id: f64, text: std::string::String| {
+            let streams = Arc::clone(&send_streams);
+            async move {
+                match streams.send(id as u64, text).await {
+                    Ok(()) => "{}".to_string(),
+                    Err(error) => serde_json::json!({ "error": error }).to_string(),
+                }
+            }
+        }),
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcStreamSendHost", send_host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Install the synchronous and asynchronous shell hosts behind the
+/// `exec*` / `spawn*` facades. Both fail closed when shell execution is
+/// disabled, so a missing setting can never be bypassed by calling the
+/// host directly.
+pub(super) fn install_exec_hosts(
+    ctx: &Ctx<'_>,
+    enabled: bool,
+    script_timeout: Duration,
+) -> std::result::Result<(), JsFailure> {
+    let sync_host = Function::new(
+        ctx.clone(),
+        move |op: std::string::String, args: std::string::String| -> std::string::String {
+            if !enabled {
+                return crate::shell::disabled_envelope().to_string();
+            }
+            let envelope = match crate::shell::parse(&op, &args) {
+                Ok(request) => {
+                    let result = tokio::task::block_in_place(|| {
+                        tokio::runtime::Handle::current()
+                            .block_on(crate::shell::execute(request, script_timeout))
+                    });
+                    crate::shell::envelope(&result)
+                }
+                Err(error) => serde_json::json!({ "error": error }),
+            };
+            envelope.to_string()
+        },
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcExecSyncHost", sync_host)
+        .map_err(|err| JsFailure::from_js(ctx, err))?;
+
+    let async_host = Function::new(
+        ctx.clone(),
+        Async(
+            move |op: std::string::String, args: std::string::String| async move {
+                if !enabled {
+                    return crate::shell::disabled_envelope().to_string();
+                }
+                let envelope = match crate::shell::parse(&op, &args) {
+                    Ok(request) => crate::shell::envelope(
+                        &crate::shell::execute(request, script_timeout).await,
+                    ),
+                    Err(error) => serde_json::json!({ "error": error }),
+                };
+                envelope.to_string()
+            },
+        ),
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcExecAsyncHost", async_host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Install the synchronous `__httpcParseHTML(html)` host used by the
+/// `DOMParser` facade. Returns `{document}` or `{error}`.
+pub(super) fn install_html_host(ctx: &Ctx<'_>) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        |html: std::string::String| -> std::string::String {
+            match crate::dom::parse_html(&html) {
+                Ok(document) => serde_json::json!({ "document": document }).to_string(),
+                Err(error) => serde_json::json!({ "error": error }).to_string(),
+            }
+        },
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcParseHTML", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Install the synchronous `__httpcParseXML(xml)` host used by the
+/// `DOMParser` facade. Returns `{document}` or `{error}`.
+pub(super) fn install_dom_host(ctx: &Ctx<'_>) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        |xml: std::string::String| -> std::string::String {
+            match crate::dom::parse_xml(&xml) {
+                Ok(document) => serde_json::json!({ "document": document }).to_string(),
+                Err(error) => serde_json::json!({ "error": error }).to_string(),
+            }
+        },
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcParseXML", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
+/// Install the synchronous `__httpcXPath(xml, expression)` host used by
+/// the `xpath()` script helper. Returns a JSON `{value}` or `{error}`.
+pub(super) fn install_xpath_host(ctx: &Ctx<'_>) -> std::result::Result<(), JsFailure> {
+    let host = Function::new(
+        ctx.clone(),
+        |xml: std::string::String, expression: std::string::String| -> std::string::String {
+            match crate::xpath::evaluate(&xml, &expression) {
+                Ok(value) => serde_json::json!({ "value": value.to_json() }).to_string(),
+                Err(error) => serde_json::json!({ "error": error }).to_string(),
+            }
+        },
+    )
+    .map_err(|err| JsFailure::from_js(ctx, err))?;
+    ctx.globals()
+        .set("__httpcXPath", host)
+        .map_err(|err| JsFailure::from_js(ctx, err))
+}
+
 pub(super) fn install_log_host(
     ctx: &Ctx<'_>,
     logs: Arc<Mutex<Vec<ScriptLog>>>,

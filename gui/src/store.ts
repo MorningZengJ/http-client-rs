@@ -22,6 +22,7 @@ import { createHistorySlice } from "./store/slices/history";
 import { createSettingsSlice } from "./store/slices/settings";
 import { createTabsSlice } from "./store/slices/tabs";
 import { createRunSlice } from "./store/slices/run";
+import { createStreamSlice } from "./store/slices/streams";
 import { createWorkspaceSlice } from "./store/slices/workspace";
 import { rememberActiveEnv } from "./store/envByFile";
 import { activeTab } from "./store/selectors";
@@ -560,6 +561,7 @@ const createInitialState: StateCreator<AppState> = (set, get, store) => {
 
   return {
     ...createConsoleSlice(set, get, store),
+    ...createStreamSlice(set, get, store),
     ...createHistorySlice(set, get, store),
     ...createSettingsSlice(set, get, store),
     ...conflicts.slice,

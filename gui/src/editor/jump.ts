@@ -49,10 +49,23 @@ function fileRefTokens(line: string): JumpToken[] {
     });
     return out;
   }
+  // File-level common block: `= path.js` (not `={%...%}`).
+  const common = line.match(/^\s*=\s+(\S.*\.(?:js|mjs|cjs))\s*$/i);
+  if (common) {
+    const start = line.indexOf(common[1]);
+    out.push({
+      kind: "fileRef",
+      ref: common[1].trim(),
+      start,
+      end: start + common[1].length,
+    });
+    return out;
+  }
   // Body file reference: `< path` (whitespace required after `<` so
-  // XML-ish `<root>` is never treated as a link).
+  // XML-ish `<root>` is never treated as a link). `< {%` is a handler
+  // script, not a file reference.
   const body = line.match(/^\s*<\s+(\S.*)$/);
-  if (body) {
+  if (body && !body[1].trimStart().startsWith("{%")) {
     const start = line.indexOf(body[1]);
     out.push({
       kind: "fileRef",

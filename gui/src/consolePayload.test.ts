@@ -16,6 +16,7 @@ function result(patch: {
   status?: number;
   logs?: RunResult["logs"];
   traces?: ScriptTrace[];
+  tests?: RunResult["tests"];
 }): RunResult {
   return {
     selected_environment: null,
@@ -45,6 +46,7 @@ function result(patch: {
     saved: [],
     logs: patch.logs ?? [],
     ...(patch.traces === undefined ? {} : { traces: patch.traces }),
+    ...(patch.tests === undefined ? {} : { tests: patch.tests }),
   } as RunResult;
 }
 
@@ -72,6 +74,16 @@ describe("consoleRunsFromResults", () => {
   it("defaults traces to an empty list for untraced results", () => {
     const runs = consoleRunsFromResults([result({})]);
     expect(runs[0].traces).toEqual([]);
+    expect(runs[0].tests).toEqual([]);
+  });
+
+  it("carries client.test results", () => {
+    const tests = [
+      { name: "status", passed: true },
+      { name: "body", passed: false, message: "expected 200" },
+    ];
+    const runs = consoleRunsFromResults([result({ tests })]);
+    expect(runs[0].tests).toEqual(tests);
   });
 });
 
@@ -99,6 +111,9 @@ describe("hasConsoleOutput", () => {
           }),
         ]),
       ),
+    ).toBe(true);
+    expect(
+      hasConsoleOutput(consoleRunsFromResults([result({ tests: [{ name: "ok", passed: true }] })])),
     ).toBe(true);
   });
 });

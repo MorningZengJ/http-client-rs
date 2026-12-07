@@ -40,6 +40,60 @@ there.
 The cURL importer parses text with `curlconverter` + `web-tree-sitter`; OpenAPI
 and HAR imports are parsed as data. None of them execute imported content.
 
+## Shell execution (separate high-risk opt-in)
+
+Handler scripts can call Node-style `exec` / `execFile` / `spawn` and their
+`*Sync` variants. This is **not** covered by the interceptor switch: it has
+its own setting, `script_exec_enabled`, which is **off by default**, and a
+separate CLI flag, `--allow-script-exec`.
+
+- When enabled, a script can run arbitrary commands with the user's
+  privileges. There is no OS sandbox, no command allowlist, and the workspace
+  file policy (`< file` / `>>`) does **not** constrain child processes.
+- `exec` uses `cmd.exe /C` on Windows and `/bin/sh -c` elsewhere; `execFile`
+  and `spawn` start the file directly unless `shell: true` or a shell path is
+  passed.
+- `cwd`, `env`, `input`, `timeout` and `maxBuffer` are supported. Processes
+  are killed when `timeout` fires, when `maxBuffer` is exceeded, or when the
+  run's script deadline is reached.
+- Async calls buffer stdout/stderr and emit their stream events after the
+  process finishes; `kill()` is not supported (use `timeout`). The `signal`
+  option is rejected.
+- Only enable this for repositories and scripts you trust. A malicious `.http`
+  with this option on is equivalent to running its commands in a terminal.
+
+## Streaming and WebSocket requests
+
+`text/event-stream`, NDJSON, `WEBSOCKET` and GraphQL subscriptions are
+outbound connections available to the same trusted handler scripts.
+
+- SSE/NDJSON bodies are read incrementally into a bounded-in-practice queue
+  (10,000 messages / 64 MiB). A stream is limited by the per-script deadline;
+  `unsubscribe()` aborts the reader task and closes the connection.
+- `WEBSOCKET` / GraphQL messages use the same message and byte limits. The
+  initial `===` blocks are sent by the request task; `response.body.send()`
+  writes further frames.
+- In the desktop app, an observed stream is also shown live in the Streams
+  tool window. The backend hands its handle to the panel, so the connection
+  can outlive the response handler (and even the run) until the user closes
+  it, the server ends it, or a limit fires. The panel's Close/Clear actions
+  stop the reader; a webview reload closes orphaned streams on startup.
+  Observed SSE streams get a 30-minute safety window instead of the script
+  deadline.
+- WebSocket honors the run proxy (environment / system / manual) and the
+  `trust_all_certs` / `--insecure` opt-in. HTTP CONNECT, SOCKS5 and
+  `https://` proxies (TLS to the proxy) are supported, including nested TLS
+  for `wss://` through an HTTPS proxy. The certificate opt-in also applies to
+  the proxy connection.
+- `# @proxy <url>` on a request overrides the run proxy for that request;
+  `# @no-proxy` / `# @proxy direct` bypasses it. Both apply to HTTP and
+  WebSocket/GraphQL WebSocket requests. Proxy credentials may use
+  `{{variables}}`; serialized history and the Exchange panel show the URL
+  with userinfo stripped, never the resolved credentials.
+- Streaming responses have an empty `response.body` string in history and
+  in `>>` saves; the live data is only available through
+  `onEachLine`/`onEachMessage` and the Streams panel.
+
 ## Content Security Policy
 
 Production builds (`gui/src-tauri/tauri.conf.json` → `app.security.csp`)

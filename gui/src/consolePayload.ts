@@ -7,7 +7,7 @@
  * Pure data — no React or store imports — so the store builds payloads
  * and the tests validate the shape in isolation.
  */
-import type { RunErrorDto, RunResult, ScriptLog, ScriptTrace } from "./types";
+import type { RunErrorDto, RunResult, ScriptLog, ScriptTest, ScriptTrace } from "./types";
 
 /** One request's console output within a run batch. */
 export interface ConsoleRun {
@@ -18,6 +18,8 @@ export interface ConsoleRun {
   logs: ScriptLog[];
   /** Hook timeline rows; empty unless script-debug tracing was on. */
   traces: ScriptTrace[];
+  /** `client.test()` results from this request's response handler. */
+  tests: ScriptTest[];
 }
 
 /** One run's payload in the script console tool window: a standalone
@@ -63,10 +65,11 @@ export function consoleRunsFromResults(results: RunResult[]): ConsoleRun[] {
     status: result.response.status,
     logs: result.logs,
     traces: result.traces ?? [],
+    tests: result.tests ?? [],
   }));
 }
 
 /** True when any run produced console output worth surfacing. */
 export function hasConsoleOutput(runs: ConsoleRun[]): boolean {
-  return runs.some((run) => run.logs.length > 0 || run.traces.length > 0);
+  return runs.some((run) => run.logs.length > 0 || run.traces.length > 0 || run.tests.length > 0);
 }

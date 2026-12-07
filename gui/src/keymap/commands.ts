@@ -122,6 +122,14 @@ export const COMMANDS = [
     defaultBindings: ["alt+5"],
   },
   {
+    id: "tool_streams",
+    scope: "global",
+    group: "tools",
+    labelKey: "settings.shortcuts.commands.tool_streams.label",
+    descKey: "settings.shortcuts.commands.tool_streams.desc",
+    defaultBindings: ["alt+6"],
+  },
+  {
     id: "run_request",
     scope: "editor",
     group: "editor",
@@ -317,6 +325,7 @@ export const TOOL_COMMAND_IDS: Record<string, CommandId> = {
   response: "tool_exchange",
   notifications: "tool_notifications",
   console: "tool_console",
+  streams: "tool_streams",
 };
 
 export function commandForTool(toolId: string): CommandId | undefined {

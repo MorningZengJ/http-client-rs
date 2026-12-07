@@ -67,6 +67,7 @@ const en = {
       exchange: "Exchange",
       notifications: "Notifications",
       console: "Script console",
+      streams: "Streams",
     },
     stripeDragHint: "{{title}} ({{binding}}) — drag to re-dock",
     stripeDragHintUnbound: "{{title}} — drag to re-dock",
@@ -173,6 +174,7 @@ const en = {
       misplacedFileRefInHeader: "Unsupported file reference/script in the header section",
       missingHeader: "Header is missing 'Name: Value'",
       unsupportedDirective: "Unsupported > script or invalid directive at the start of the body",
+      scriptsUnsupported: "Handler scripts are preserved as-is; formatting is not supported yet",
       fileRefSkipped: "Body contains a `< file` reference; skipped",
       emptyFile: "File is empty",
       noRequestBlocks: "No request blocks found",
@@ -298,6 +300,8 @@ const en = {
     selectHistory: "Select a history entry to view its execution summary",
     headersCount_one: "{{count}} Header",
     headersCount_other: "{{count}} Headers",
+    testsSummary: "{{passed}}/{{total}} tests",
+    testsTitle: "client.test() results from the response handler",
     requestInfo: "{{bytes}} · {{count}} headers",
     requestEnv: "env {{name}}",
     copyRequestUrl: "Copy request URL",
@@ -375,11 +379,41 @@ const en = {
     failed: "failed",
     timeline: "Execution timeline",
     output: "Console output",
+    tests: "Tests",
+    testsCount: "{{passed}}/{{total}} tests",
+    globals: "Global variables and headers",
+    globalsTitle: "client.global",
+    globalsVariables: "Variables",
+    globalsHeaders: "Global headers",
+    globalsEmpty: "Nothing has been set in this application session.",
     jumpToFrame: "Jump to source",
     status: {
       ok: "ok",
       error: "error",
       timeout: "timeout",
+    },
+  },
+  streams: {
+    empty:
+      "No live streams yet. Run an SSE/NDJSON request or a WebSocket/GraphQL connection to see its messages here.",
+    noMessages: "Waiting for messages…",
+    incoming: "Incoming",
+    outgoing: "Outgoing",
+    open: "open",
+    closed: "closed",
+    error: "error",
+    closeConnection: "Close connection",
+    clearAll: "Clear all streams",
+    messages: "{{count}} messages",
+    emptyMessage: "(empty message)",
+    sendPlaceholder: "Type a message and press Enter (Shift+Enter for a new line)",
+    send: "Send",
+    sendFailed: "Could not send the message",
+    kind: {
+      sse: "SSE",
+      ndjson: "NDJSON",
+      websocket: "WebSocket",
+      graphql: "GraphQL",
     },
   },
   requestList: {
@@ -532,6 +566,12 @@ const en = {
     newEnv: "New environment file…",
     placeholder: "environment",
     runAll: "Run all",
+    iterate: "Iterate",
+    iterateTitle: "Run all with iteration",
+    iterateHint:
+      "Run every request once per element of a JSON-array variable (IDEA collection iteration). The console shows each pass; history keeps one row per request block.",
+    iterateVariable: "Variable",
+    iterateRun: "Iterate run",
     scriptPreview: "Script:",
     runScript: "Run script",
   },
@@ -666,6 +706,10 @@ const en = {
         label: "Request timeout (seconds)",
         description: "Overall timeout for a single request",
       },
+      scriptTimeout: {
+        label: "Handler script timeout (seconds)",
+        description: "Wall-clock budget for each inline pre-request/response script",
+      },
       idleSave: {
         label: "Idle auto-save (seconds)",
         description:
@@ -680,6 +724,13 @@ const en = {
         scriptDebug: "Script debug tracing",
         scriptDebugDescription:
           "Record each hook's phase, duration and a request/response snapshot into the run's execution timeline (Script console).",
+        scriptExec: "Allow shell execution",
+        scriptExecDescription:
+          "HIGH RISK: handler scripts can run arbitrary commands with your user privileges. Off by default; enabling interceptors does not turn this on.",
+        scriptExecConfirmTitle: "Enable shell execution?",
+        scriptExecConfirmBody:
+          "This lets handler scripts run arbitrary commands with your user privileges. Only enable it for repositories and scripts you trust.",
+        scriptExecConfirmAction: "Enable shell execution",
       },
       cache: {
         title: "Script cache",
@@ -875,6 +926,10 @@ const en = {
         tool_console: {
           label: "Toggle Script console",
           desc: "Show or hide interceptor script output",
+        },
+        tool_streams: {
+          label: "Toggle Streams tool window",
+          desc: "Show or hide live SSE, WebSocket and GraphQL messages",
         },
         run_request: {
           label: "Run current request",

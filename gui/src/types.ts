@@ -33,7 +33,7 @@ export interface Diagnostic {
   message: string;
 }
 
-export type CompletionKind = "method" | "header" | "variable";
+export type CompletionKind = "method" | "header" | "variable" | "directive";
 
 export interface CompletionItem {
   label: string;
@@ -80,7 +80,13 @@ export interface RequestFlags {
   no_redirect: boolean;
   no_cookie_jar: boolean;
   no_auto_encoding: boolean;
+  /** `# @no-log` — do not record this request in history. */
+  no_log?: boolean;
 }
+
+/** Protocol version token on the request line. */
+export type HttpVersion =
+  "HTTP/1.0" | "HTTP/1.1" | "HTTP/2" | "HTTP/2 (Prior Knowledge)" | "HTTP/3";
 
 export interface SaveTarget {
   path: string;
@@ -92,6 +98,53 @@ export interface ExtractRule {
   source: string;
 }
 
+/** One inline `< {% ... %}` / `> {% ... %}` handler script. */
+export interface InlineScript {
+  source: string;
+  /** 1-based line of the opening `<` / `>` line. */
+  line: number;
+}
+
+/** Mirrors Rust `ScriptSource`. */
+export type ScriptSource = { Inline: InlineScript } | { File: { path: string; line: number } };
+
+/** One `client.test()` result from a response handler. */
+export interface ScriptTest {
+  name: string;
+  passed: boolean;
+  message?: string | null;
+  line?: number | null;
+}
+
+/** Process-scoped `client.global` values, for the console's Globals view. */
+export interface ScriptGlobalsSnapshot {
+  variables: Record<string, string>;
+  headers: [string, string][];
+}
+
+/** Wire kind of a live stream (mirrors Rust `StreamKind`). */
+export type StreamKind = "sse" | "ndjson" | "websocket" | "graphql";
+export type StreamDirection = "incoming" | "outgoing";
+
+/** Payloads of the `stream-event` Tauri event (serde tag = `type`). */
+export type StreamEventDto =
+  | {
+      type: "opened";
+      id: number;
+      kind: StreamKind;
+      name: string | null;
+      method: string;
+      url: string;
+      /** Epoch milliseconds. */
+      at: number;
+    }
+  | { type: "message"; id: number; direction: StreamDirection; text: string; at: number }
+  | { type: "error"; id: number; message: string; at: number }
+  | { type: "closed"; id: number; at: number };
+
+/** `# @proxy` / `# @no-proxy` override; manual URLs are redacted in DTOs. */
+export type RequestProxy = { kind: "direct" } | { kind: "manual"; url: string };
+
 export interface HttpRequest {
   name: string | null;
   method: string;
@@ -102,6 +155,18 @@ export interface HttpRequest {
   flags: RequestFlags;
   save_targets: SaveTarget[];
   extract: ExtractRule[];
+  /** Requested protocol version; absent for reqwest's default negotiation. */
+  version?: HttpVersion | null;
+  /** `@timeout` (read timeout for new packets). */
+  timeout?: Duration | null;
+  /** `@connection-timeout`. */
+  connection_timeout?: Duration | null;
+  /** Per-request proxy override; absent inherits the run-wide setting. */
+  proxy?: RequestProxy | null;
+  /** `< {% ... %}` scripts, run before variable substitution. */
+  pre_scripts?: ScriptSource[];
+  /** `> {% ... %}` scripts, run after the response. */
+  response_scripts?: ScriptSource[];
 }
 
 /** Payload of `resolve_request` (mirrors Rust `ResolvedRequest`). */
@@ -173,8 +238,8 @@ export interface ScriptFrame {
 
 /** Structured view of a fatal run error (mirrors Rust `ErrorInfo`). */
 export interface RunErrorDto {
-  /** `interceptor` when a script failed, else `other`. */
-  kind: "interceptor" | "other";
+  /** `interceptor` / `script` when a handler failed, else `other`. */
+  kind: "interceptor" | "script" | "other";
   /** `{phase}: {detail}` for script errors; the cause chain otherwise. */
   message: string;
   file?: string;
@@ -224,6 +289,8 @@ export interface RunResult {
   /** Traced hook lifecycle records when the script-debug toggle was
    *  on; absent on history entries written before tracing existed. */
   traces?: ScriptTrace[];
+  /** `client.test()` results from response handler scripts. */
+  tests?: ScriptTest[];
 }
 
 /** Payload of the `run` command (mirrors Rust `RunOutcome`). */
@@ -236,6 +303,8 @@ export interface RunOutcome {
   pending_logs: ScriptLog[];
   /** Buffered trace records of a failed run. */
   pending_traces: ScriptTrace[];
+  /** Buffered test results of a failed run. */
+  pending_tests?: ScriptTest[];
 }
 
 /** Payload of the `run_script` command (mirrors ScriptPreviewReport). */
@@ -328,7 +397,7 @@ export interface RedoOutcome {
 export type SkinKind = "console" | "rack" | "ide";
 
 export type ProxyMode = "system" | "direct" | "manual";
-export type ProxyProtocol = "http" | "socks5";
+export type ProxyProtocol = "http" | "https" | "socks5";
 
 /** Where imported requests are inserted when appending to a `.http` file. */
 export type ImportAppendPosition = "head" | "tail";
@@ -428,6 +497,11 @@ export interface AppSettings {
   /** Trace interceptor hook lifecycle into each run's results (the
    *  execution timeline); off by default. */
   script_debug: boolean;
+  /** Wall-clock budget per inline handler script, in seconds. */
+  script_timeout_secs: number;
+  /** Allow handler scripts to run shell commands. Separate high-risk
+   *  opt-in, off by default; the interceptor switch does not enable it. */
+  script_exec_enabled: boolean;
   /** Check GitHub Releases at startup and when Settings opens. */
   auto_check_updates: boolean;
   /** Download an available update in the background; install still asks. */

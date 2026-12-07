@@ -25,6 +25,8 @@ const mockSettings: AppSettings = {
   trust_all_certs: false,
   interceptors_enabled: true,
   script_debug: false,
+  script_timeout_secs: 30,
+  script_exec_enabled: false,
   auto_check_updates: true,
   auto_download_updates: false,
   ignored_dirs: ["node_modules", "target", "dist", "build"],
@@ -256,12 +258,20 @@ export function mockState(): Partial<AppState> {
         status: 200,
         logs: [result.logs[0]],
         traces: [],
+        tests: [{ name: "status is 200", passed: true }],
       },
       {
         label: "POST https://api.internal.example.com/monitor-alarms/alarm/list",
         status: 400,
         logs: [result.logs[1]],
         traces: [],
+        tests: [
+          {
+            name: "response schema",
+            passed: false,
+            message: "expected 200, got 400",
+          },
+        ],
       },
     ],
   };

@@ -5,11 +5,47 @@
 //! Code convention. The same functions power the Tauri GUI today and can
 //! back an LSP server later.
 
+use std::collections::HashSet;
 use std::path::Path;
+use std::sync::OnceLock;
+
+use regex::Regex;
 
 use crate::error::HttpcError;
 use crate::parser::parse_str;
 use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, SubstError, VarMap, resolve_dynamic};
+
+/// Variables a handler script defines with `request.variables.set` /
+/// `client.global.set`. Handlers are opaque to Monaco's `.http` grammar,
+/// but these names are valid `{{placeholders}}` in the request they
+/// configure or in later requests, so diagnostics and completions must
+/// know about them.
+fn script_set_variables(content: &str) -> HashSet<String> {
+    static SET_RE: OnceLock<Regex> = OnceLock::new();
+    let ranges = crate::parser::script_line_ranges(content);
+    if ranges.is_empty() {
+        return HashSet::new();
+    }
+    let set_re = SET_RE.get_or_init(|| {
+        Regex::new(
+            r#"(?:request\.variables|client\.variables\.request|client\.global|client\.variables\.global)\.set\(\s*["']([^"']+)["']"#,
+        )
+        .expect("static script-set regex is valid")
+    });
+    let mut out = HashSet::new();
+    for (start, end) in ranges {
+        let script: String = content
+            .lines()
+            .skip(start)
+            .take(end.saturating_sub(start) + 1)
+            .collect::<Vec<_>>()
+            .join("\n");
+        for captures in set_re.captures_iter(&script) {
+            out.insert(captures[1].to_string());
+        }
+    }
+    out
+}
 
 /// Marker severity, editor-agnostic (map to Monaco `MarkerSeverity` /
 /// LSP `DiagnosticSeverity` at the boundary).
@@ -39,6 +75,7 @@ pub enum CompletionKind {
     Method,
     Header,
     Variable,
+    Directive,
 }
 
 /// One completion candidate.
@@ -102,11 +139,17 @@ fn parse_error_diagnostic(error: &HttpcError, content: &str) -> Option<Diagnosti
 /// Warnings for placeholders that cannot be resolved.
 fn undefined_variable_diagnostics(content: &str, vars: &VarMap) -> Vec<Diagnostic> {
     let line_starts = line_start_offsets(content);
+    let script_ranges = crate::parser::script_line_ranges(content);
+    let script_vars = script_set_variables(content);
     let mut out = Vec::new();
     for caps in PLACEHOLDER.captures_iter(content) {
         let whole = caps.get(0).expect("capture 0 exists");
+        let (line, _) = offset_to_position(&line_starts, content, whole.start());
+        if crate::parser::line_in_script_ranges(&script_ranges, line) {
+            continue;
+        }
         let name = caps[1].trim();
-        if vars.contains_key(name) {
+        if vars.contains_key(name) || script_vars.contains(name) {
             continue;
         }
         let message = match resolve_dynamic(name) {
@@ -154,6 +197,12 @@ pub fn completions(
     let Some(current) = lines.get(line) else {
         return Vec::new();
     };
+    // Script bodies are JavaScript: no `.http` completions inside them.
+    let script_ranges = crate::parser::script_line_ranges(content);
+    if crate::parser::line_in_script_ranges(&script_ranges, line) {
+        return Vec::new();
+    }
+    let script_vars = script_set_variables(content);
     let before = safe_prefix(current, column);
 
     // Inside an unclosed `{{ …` on this line.
@@ -161,7 +210,11 @@ pub fn completions(
         && !before[open + 2..].contains("}}")
     {
         let partial = before[open + 2..].trim_start();
-        return variable_completions(partial, vars, ignore_case);
+        let mut known = vars.clone();
+        for name in &script_vars {
+            known.insert(name.clone(), String::new());
+        }
+        return variable_completions(partial, &known, ignore_case);
     }
 
     let trimmed = before.trim_start();
@@ -196,6 +249,12 @@ pub fn completions(
                         Some("response header name"),
                         "header.",
                     ),
+                    item(
+                        "xpath.",
+                        CompletionKind::Variable,
+                        Some("XPath 1.0 expression against the XML response body"),
+                        "xpath.",
+                    ),
                 ]
                 .into_iter()
                 .filter(|candidate| prefix_matches(&candidate.label, partial, ignore_case))
@@ -204,7 +263,10 @@ pub fn completions(
         };
     }
 
-    // A comment line gets no completions.
+    // A comment line gets no completions, except for `@directive` names.
+    if let Some(partial) = directive_partial(trimmed) {
+        return directive_completions(partial, ignore_case);
+    }
     if trimmed.starts_with('#') || trimmed.starts_with("//") {
         return Vec::new();
     }
@@ -258,12 +320,64 @@ fn item(
 
 fn method_completions(prefix: &str, ignore_case: bool) -> Vec<CompletionItem> {
     const METHODS: &[&str] = &[
-        "GET", "POST", "PUT", "DELETE", "PATCH", "HEAD", "OPTIONS", "TRACE", "PURGE",
+        "GET",
+        "POST",
+        "PUT",
+        "DELETE",
+        "PATCH",
+        "HEAD",
+        "OPTIONS",
+        "TRACE",
+        "PURGE",
+        "WEBSOCKET",
+        "GRAPHQL",
     ];
     METHODS
         .iter()
         .filter(|method| prefix_matches(method, prefix, ignore_case))
         .map(|method| item(method, CompletionKind::Method, Some("HTTP method"), method))
+        .collect()
+}
+
+/// Text after `@` when the cursor is on a `# @directive` /
+/// `// @directive` line.
+fn directive_partial(line: &str) -> Option<&str> {
+    let comment = line
+        .strip_prefix("//")
+        .or_else(|| line.strip_prefix('#'))?
+        .trim_start();
+    comment.strip_prefix('@')
+}
+
+fn directive_completions(partial: &str, ignore_case: bool) -> Vec<CompletionItem> {
+    // (name without `@`, takes a value)
+    const DIRECTIVES: &[(&str, bool)] = &[
+        ("no-redirect", false),
+        ("no-cookie-jar", false),
+        ("no-auto-encoding", false),
+        ("no-log", false),
+        ("no-proxy", false),
+        ("proxy", true),
+        ("timeout", true),
+        ("connection-timeout", true),
+    ];
+    DIRECTIVES
+        .iter()
+        .filter(|(name, _)| prefix_matches(name, partial, ignore_case))
+        .map(|(name, takes_value)| {
+            let label = format!("@{name}");
+            let insert = if *takes_value {
+                format!("{label} ")
+            } else {
+                label.clone()
+            };
+            item(
+                &label,
+                CompletionKind::Directive,
+                Some("request directive"),
+                &insert,
+            )
+        })
         .collect()
 }
 
@@ -548,10 +662,61 @@ mod tests {
         let out = comp(content, 1, 21, &VarMap::new());
         let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
         assert!(labels.contains(&"body") && labels.contains(&"header."));
+        assert!(labels.contains(&"xpath."));
 
         // Before `=` the user is typing the variable name: nothing to offer.
         let content = "GET http://a/\n> tok";
         assert!(comp(content, 1, 4, &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn script_set_variables_are_known_to_diagnostics_and_completions() {
+        let content =
+            "< {%\nrequest.variables.set(\"pet\", \"Bella\");\n%}\nGET http://a/{{pet}}\n";
+        assert!(diag(content, &VarMap::new()).is_empty());
+
+        let content = "< {%\nrequest.variables.set(\"pet\", \"Bella\");\n%}\nGET http://a/{{pe";
+        let out = comp(content, 3, 17, &VarMap::new());
+        assert!(out.iter().any(|item| item.label == "pet"), "{out:?}");
+
+        let content = "GET http://a/\n> {%\nclient.global.set(\"token\", \"t\");\n%}\nGET http://a/{{token}}\n";
+        assert!(diag(content, &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn script_bodies_are_opaque_to_variable_diagnostics_and_completions() {
+        let content = "GET http://a/\n> {%\nclient.log(\"{{missing}}\");\n%}\n";
+        assert!(diag(content, &VarMap::new()).is_empty());
+        assert!(comp(content, 2, 5, &VarMap::new()).is_empty());
+    }
+
+    #[test]
+    fn directive_completion_in_comments() {
+        let out = comp("GET http://a/\n# @no-", 1, 7, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"@no-redirect"), "{labels:?}");
+        assert!(labels.contains(&"@no-log"), "{labels:?}");
+        assert!(labels.contains(&"@no-proxy"), "{labels:?}");
+        assert!(out.iter().all(|c| c.kind == CompletionKind::Directive));
+
+        let out = comp("GET http://a/\n# @pro", 1, 6, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"@proxy"), "{labels:?}");
+        let proxy = out.iter().find(|c| c.label == "@proxy").unwrap();
+        assert_eq!(proxy.insert_text, "@proxy ");
+
+        let out = comp("GET http://a/\n// @time", 1, 10, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"@timeout"), "{labels:?}");
+        let timeout = out.iter().find(|c| c.label == "@timeout").unwrap();
+        assert_eq!(timeout.insert_text, "@timeout ");
+
+        let out = comp("GET http://a/\n# @conn", 1, 8, &VarMap::new());
+        let labels: Vec<&str> = out.iter().map(|c| c.label.as_str()).collect();
+        assert!(labels.contains(&"@connection-timeout"), "{labels:?}");
+
+        // A bare comment is not a directive.
+        assert!(comp("GET http://a/\n# comment", 1, 9, &VarMap::new()).is_empty());
     }
 
     #[test]

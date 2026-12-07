@@ -187,8 +187,8 @@ describe("history → response merge migration", () => {
     )!;
     expect(clean.zones.bottomLeft).toEqual(["requests"]);
     // The payload keeps `response` bottomRight; the introduced script
-    // console appends to the same default zone behind it.
-    expect(clean.zones.bottomRight).toEqual(["response", "console"]);
+    // console and stream panel append to the same default zone behind it.
+    expect(clean.zones.bottomRight).toEqual(["response", "console", "streams"]);
   });
 
   it("reveals the merged window when only history was visible", () => {

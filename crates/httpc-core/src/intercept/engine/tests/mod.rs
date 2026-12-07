@@ -43,6 +43,12 @@ fn sample_request() -> HttpRequest {
         flags: Default::default(),
         save_targets: vec![],
         extract: vec![],
+        version: None,
+        timeout: None,
+        connection_timeout: None,
+        proxy: None,
+        pre_scripts: Vec::new(),
+        response_scripts: Vec::new(),
     }
 }
 
@@ -54,7 +60,7 @@ async fn prepare_mock(
     // Default empty variable view; tests that exercise `runRequest`
     // against a live chain go through `run_str` / `run_all_str`.
     let vars: VarsProvider = Arc::new(VarMap::new);
-    InterceptorSet::prepare_with_fetcher(&http_path(dir), options, mock, vars).await
+    InterceptorSet::prepare_with_fetcher(&http_path(dir), options, mock, vars, false).await
 }
 
 /// `expect_err` without the `Debug` bound (`InterceptorSet` holds a

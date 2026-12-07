@@ -46,11 +46,12 @@ export function ProxySettings({ draft, patchProxy, probe, setProbe, runProbe }: 
               value={manual.protocol}
               data={[
                 { label: "HTTP", value: "http" },
+                { label: "HTTPS", value: "https" },
                 { label: "SOCKS5", value: "socks5" },
               ]}
               onChange={(value) =>
                 patchManual({
-                  protocol: value === "socks5" ? "socks5" : "http",
+                  protocol: value === "socks5" ? "socks5" : value === "https" ? "https" : "http",
                 })
               }
             />

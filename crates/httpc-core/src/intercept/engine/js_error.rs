@@ -185,3 +185,62 @@ pub(super) fn timeout_error(file: &Path, phase: &str, budget: Duration) -> Httpc
         stack: Vec::new(),
     }
 }
+
+/// Remap a JS stack from an inline eval to the `.http` file. The eval
+/// filename is the `.http` path, so frames already carry it; their line
+/// numbers are wrapper-relative and gain the script opener's offset.
+pub(super) fn js_script_error(
+    file: &Path,
+    phase: &str,
+    failure: &JsFailure,
+    line_offset: usize,
+) -> HttpcError {
+    let file_text = file.to_string_lossy();
+    let mut frames = failure.frames.clone();
+    for frame in &mut frames {
+        if frame.file == file_text {
+            frame.line = frame.line.saturating_add(line_offset as u32);
+        }
+    }
+    let position = frames
+        .iter()
+        .find(|frame| frame.file == file_text)
+        .map(|frame| ScriptPosition {
+            line: frame.line,
+            column: frame.column,
+        });
+    let line = position
+        .as_ref()
+        .map(|position| position.line as usize)
+        .unwrap_or(line_offset.saturating_add(1));
+    let message = if failure.message.is_empty() {
+        phase.to_string()
+    } else {
+        format!("{phase}: {}", failure.message)
+    };
+    HttpcError::Script {
+        path: file.to_path_buf(),
+        line,
+        phase: phase.to_string(),
+        message,
+        position,
+        stack: frames,
+    }
+}
+
+/// Inline-script wall-clock timeout, attributed to the opener line.
+pub(super) fn script_timeout_error(
+    file: &Path,
+    phase: &str,
+    line: usize,
+    budget: Duration,
+) -> HttpcError {
+    HttpcError::Script {
+        path: file.to_path_buf(),
+        line,
+        phase: phase.to_string(),
+        message: format!("{phase} timed out after {}s", budget.as_secs()),
+        position: None,
+        stack: Vec::new(),
+    }
+}

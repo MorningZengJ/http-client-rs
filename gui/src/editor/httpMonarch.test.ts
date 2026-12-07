@@ -96,4 +96,19 @@ describe("httpMonarchTokenizer", () => {
       expect(next.tokens[0]?.type).toBe("separator.http");
     }
   });
+
+  it("keeps handler script internals out of .http tokens", () => {
+    const lexer = createLexer();
+    const first = lexer.tokenize("> {%", true, lexer.getInitialState());
+    expect(first.tokens[0]?.type).toBe("annotation.http");
+
+    const body = lexer.tokenize("client.log('{{x}} # y');", true, first.endState);
+    expect(body.tokens.length).toBeGreaterThan(0);
+    expect(body.tokens.every((token) => token.type === "source.js.http")).toBe(true);
+
+    const close = lexer.tokenize("%}", true, body.endState);
+    expect(close.tokens[0]?.type).toBe("annotation.http");
+    const next = lexer.tokenize("### next", true, close.endState);
+    expect(next.tokens[0]?.type).toBe("separator.http");
+  });
 });

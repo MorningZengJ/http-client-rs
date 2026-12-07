@@ -1,6 +1,12 @@
 import { useState } from "react";
-import { Button, CheckIcon, Select } from "@mantine/core";
-import { IconBraces, IconFileImport, IconPlayerPlay, IconPlus } from "@tabler/icons-react";
+import { Button, CheckIcon, Group, Modal, Select, Stack, Text, TextInput } from "@mantine/core";
+import {
+  IconBraces,
+  IconFileImport,
+  IconPlayerPlay,
+  IconPlus,
+  IconRepeat,
+} from "@tabler/icons-react";
 import { isTauri } from "@tauri-apps/api/core";
 import { useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
@@ -34,6 +40,8 @@ export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
   const runScript = useStore((s) => s.runScript);
   const newEnvironmentFile = useStore((s) => s.newEnvironmentFile);
   const [importOpen, setImportOpen] = useState(false);
+  const [iterateOpen, setIterateOpen] = useState(false);
+  const [iterateVar, setIterateVar] = useState("");
 
   if (!tab) return null;
 
@@ -112,6 +120,17 @@ export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
       />
       <span className="toolbar-spacer" />
       <Button
+        className="btn-ghost"
+        variant="default"
+        size="xs"
+        leftSection={<IconRepeat size={13} />}
+        onClick={() => setIterateOpen(true)}
+        disabled={runDisabled}
+        title={t("toolbar.iterateHint")}
+      >
+        {t("toolbar.iterate")}
+      </Button>
+      <Button
         className="btn-run"
         size="xs"
         leftSection={<IconPlayerPlay size={13} />}
@@ -121,6 +140,41 @@ export function EditorToolbar({ tab: tabProp }: { tab?: OpenTab | null }) {
         {t("toolbar.runAll")}
       </Button>
       <ImportDialog opened={importOpen} onClose={() => setImportOpen(false)} />
+      <Modal
+        opened={iterateOpen}
+        onClose={() => setIterateOpen(false)}
+        title={t("toolbar.iterateTitle")}
+        centered
+      >
+        <Stack gap="sm">
+          <Text size="xs" c="dimmed">
+            {t("toolbar.iterateHint")}
+          </Text>
+          <TextInput
+            label={t("toolbar.iterateVariable")}
+            placeholder="items"
+            value={iterateVar}
+            autoFocus
+            onChange={(event) => setIterateVar(event.currentTarget.value)}
+          />
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" size="xs" onClick={() => setIterateOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              className="btn-run"
+              size="xs"
+              disabled={iterateVar.trim() === ""}
+              onClick={() => {
+                setIterateOpen(false);
+                void runAll(iterateVar.trim());
+              }}
+            >
+              {t("toolbar.iterateRun")}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
     </div>
   );
 }

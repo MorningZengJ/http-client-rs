@@ -46,13 +46,28 @@ directory-scoped interceptors, and a Monaco-based desktop UI.
 - **Programmable interceptors** — directory-scoped `.interceptor.js` / `.interceptor.ts`
   hooks (`onRequest`, `onResponse`) run in an embedded QuickJS runtime with
   `fetch`, `runRequest`, and `resendRequest`.
+- **IDEA handler scripts** — `< {% %}` pre-request and `> {% %}` response scripts
+  with `client`, `request`, `response`, DOM/XPath, cookies, `crypto`/`jwt`/WebCrypto,
+  external script files, common blocks, and ES module imports.
+- **Streaming and realtime** — SSE/NDJSON with `onEachLine`, `WEBSOCKET` requests
+  with `===` message blocks, GraphQL over HTTP or WebSocket, and
+  `onEachMessage` with `unsubscribe`/`output`. The Streams tool window shows
+  frames live, keeps the connection after the run, and can send frames or
+  close it.
+- **Opt-in shell execution** — Node-style `exec` / `execFile` / `spawn` and their
+  sync variants, behind a separate high-risk switch that is off by default.
+- **Collection iteration** — run every request once per element of a JSON-array
+  variable, with `request.iteration()` and `templateValue(i)` in scripts.
 - **Desktop workbench** — multi-root workspace tree, Monaco editor with diagnostics,
-  completions and go-to-definition, request/response inspectors, history, and
-  dockable tool windows.
+  completions and go-to-definition, request/response inspectors, history, a Tests
+  section in the script console, a global-variable viewer, and dockable tool windows.
 - **Import from existing tools** — cURL, Postman, OpenAPI, and HAR, with a preview
   before appending to an existing file or creating a new one.
-- **Transport control** — direct, system, manual HTTP, or SOCKS5 proxies; per-run
-  cookie jar; TLS options; and a connection probe with classified errors.
+- **Transport control** — direct, system, manual HTTP, HTTPS, or SOCKS5 proxies;
+  per-request `@proxy` / `@no-proxy` overrides; per-run cookie jar; TLS options;
+  and a connection probe with classified errors. WebSocket and GraphQL
+  connections share the same proxy and certificate settings, including
+  TLS-to-proxy for `https://` proxies.
 - **Bilingual and self-updating** — English and Simplified Chinese UI, plus signed
   updates from GitHub Releases.
 
@@ -126,9 +141,19 @@ Or open the folder in the desktop app, select `demo.http`, and press
 | `@no-redirect` | Do not follow redirects |
 | `@no-cookie-jar` | Do not read or write cookies for this request |
 | `@no-auto-encoding` | Send a form body exactly as written |
+| `@no-log` | Do not record this request in history |
+| `@timeout 5s` / `@connection-timeout 2s` | Per-request read / connect timeouts |
+| `@proxy <url>` / `@no-proxy` | Per-request proxy override / bypass the run proxy |
+| `< {% %}` / `> {% %}` | Pre-request / response handler scripts |
+| `={% %}` / `= common.js` | File-level common block / imports |
+| `WEBSOCKET ws://…` + `===` | WebSocket messages; `=== wait-for-server` waits for a frame |
+| `GRAPHQL http://…` / `ws://…` | GraphQL over HTTP or WebSocket |
+| `@items = ["a","b"]` + `--iterate items` | Run all requests once per array element |
 | `{{$uuid}}`, `{{$timestamp}}` | Built-in dynamic values; `$random.*` is also available |
 
 Environment variables, session values, and CLI overrides are applied in that order.
+Handler scripts default to a 30-second budget (`--script-timeout`); shell execution
+is a separate opt-in (`--allow-script-exec` or Settings → General).
 See [`fixtures/`](fixtures) for runnable examples.
 
 ## Interceptors

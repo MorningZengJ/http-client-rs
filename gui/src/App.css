@@ -4158,6 +4158,91 @@ button.script-frame-link {
   letter-spacing: 0.05em;
 }
 
+.script-tests {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.script-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.script-test-mark {
+  flex: 0 0 auto;
+  width: 12px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.script-test-passed .script-test-mark {
+  color: var(--s2xx);
+}
+
+.script-test-failed .script-test-mark {
+  color: var(--s5xx);
+}
+
+.script-test-name {
+  color: var(--fg);
+}
+
+.script-test-message {
+  color: var(--s5xx);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.script-test-count {
+  margin-left: auto;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.script-test-count.ok,
+.sum-tests.ok {
+  color: var(--s2xx);
+}
+
+.script-test-count.failed,
+.sum-tests.failed {
+  color: var(--s5xx);
+}
+
+/* `client.global` viewer (Script console → braces button). */
+.globals-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.globals-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 38%) minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11px;
+}
+
+.globals-row code {
+  color: var(--lamp);
+  word-break: break-all;
+}
+
+.globals-row span {
+  color: var(--text);
+  word-break: break-all;
+}
+
 .script-traces {
   display: flex;
   flex-direction: column;
@@ -4627,4 +4712,213 @@ button.st-seg:hover {
     justify-content: flex-start;
     max-width: none;
   }
+}
+
+/* ---- live streams tool window (SSE / WebSocket / GraphQL) ---- */
+
+.stream-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* One tab per connection; horizontal scroll keeps narrow docks usable. */
+.stream-sessions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+}
+
+.stream-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.stream-session:hover {
+  color: var(--text);
+}
+
+.stream-session.active {
+  color: var(--text);
+  background: var(--raised);
+  border-color: var(--line);
+}
+
+.stream-session-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-session-kind {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stream-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.stream-dot.open {
+  background: var(--s2xx);
+}
+
+.stream-dot.error {
+  background: var(--s4xx);
+}
+
+.stream-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.stream-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stream-state {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stream-state.open {
+  color: var(--s2xx);
+}
+
+.stream-state.error {
+  color: var(--s4xx);
+}
+
+.stream-head-method {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.stream-head-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+
+.stream-error,
+.stream-send-error {
+  padding: 5px 8px;
+  border: 1px solid var(--s4xx);
+  border-radius: 4px;
+  color: var(--s4xx);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The frame log: fixed header/composer, this area scrolls. */
+.stream-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.stream-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.stream-msg-time {
+  flex: 0 0 auto;
+  padding-top: 2px;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.stream-msg-dir {
+  flex: 0 0 auto;
+  padding-top: 1px;
+  color: var(--faint);
+}
+
+.stream-msg-incoming .stream-msg-dir {
+  color: var(--s2xx);
+}
+
+.stream-msg-outgoing .stream-msg-dir {
+  color: var(--lamp);
+}
+
+.stream-msg-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stream-composer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.stream-composer-input {
+  flex: 1;
+  min-height: 42px;
+  max-height: 140px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.stream-composer-input:focus {
+  outline: none;
+  border-color: var(--lamp);
+}
+
+.stream-send-btn {
+  align-self: stretch;
 }

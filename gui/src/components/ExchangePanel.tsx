@@ -16,6 +16,18 @@ function bodySize(body: string | null): number {
   return new TextEncoder().encode(body).length;
 }
 
+/** Compact chip text for a serde `Duration` (`600s`, `100ms`, `2m`). */
+function formatDurationValue(
+  duration: { secs: number; nanos: number } | null | undefined,
+): string | null {
+  if (!duration) return null;
+  const ms = duration.secs * 1000 + Math.floor(duration.nanos / 1_000_000);
+  if (ms === 0) return "0ms";
+  if (ms % 60_000 === 0) return `${ms / 60_000}m`;
+  if (ms % 1000 === 0) return `${ms / 1000}s`;
+  return `${ms}ms`;
+}
+
 interface SectionProps {
   which: "request" | "response";
   collapsed: boolean;
@@ -121,6 +133,13 @@ export function ExchangePanel() {
         request.flags.no_redirect && "no-redirect",
         request.flags.no_cookie_jar && "no-cookie-jar",
         request.flags.no_auto_encoding && "no-auto-encoding",
+        request.flags.no_log && "no-log",
+        request.version,
+        request.timeout && `timeout ${formatDurationValue(request.timeout)}`,
+        request.connection_timeout &&
+          `connection-timeout ${formatDurationValue(request.connection_timeout)}`,
+        request.proxy?.kind === "direct" && "proxy direct",
+        request.proxy?.kind === "manual" && `proxy ${request.proxy.url}`,
         entry?.result.selected_environment &&
           t("exchange.requestEnv", {
             name: entry.result.selected_environment,

@@ -69,6 +69,7 @@ const zhCN = {
       exchange: "Exchange",
       notifications: "通知",
       console: "脚本控制台",
+      streams: "流",
     },
     stripeDragHint: "{{title}}（{{binding}}）—— 拖动可重新停靠",
     stripeDragHintUnbound: "{{title}} —— 拖动可重新停靠",
@@ -174,6 +175,7 @@ const zhCN = {
       misplacedFileRefInHeader: "header 区出现不支持的文件引用/脚本",
       missingHeader: "header 缺少 'Name: Value'",
       unsupportedDirective: "body 起始处不支持 > 脚本/非法指令",
+      scriptsUnsupported: "处理器脚本保持原样，暂不支持格式化",
       fileRefSkipped: "body 含 `< file` 引用，已跳过",
       emptyFile: "文件为空",
       noRequestBlocks: "未找到请求块",
@@ -298,6 +300,8 @@ const zhCN = {
     selectHistory: "选择历史记录以查看执行摘要",
     headersCount_one: "{{count}} 个 Header",
     headersCount_other: "{{count}} 个 Header",
+    testsSummary: "{{passed}}/{{total}} 个测试",
+    testsTitle: "响应处理器中 client.test() 的结果",
     requestInfo: "{{bytes}} · {{count}} 个 headers",
     requestEnv: "env {{name}}",
     copyRequestUrl: "复制请求 URL",
@@ -375,11 +379,40 @@ const zhCN = {
     failed: "失败",
     timeline: "执行时间线",
     output: "控制台输出",
+    tests: "测试",
+    testsCount: "{{passed}}/{{total}} 个测试",
+    globals: "全局变量与 Header",
+    globalsTitle: "client.global",
+    globalsVariables: "变量",
+    globalsHeaders: "全局 Header",
+    globalsEmpty: "本次应用会话尚未设置任何值。",
     jumpToFrame: "跳转到源码",
     status: {
       ok: "成功",
       error: "错误",
       timeout: "超时",
+    },
+  },
+  streams: {
+    empty: "暂无实时流。运行 SSE/NDJSON 请求或 WebSocket/GraphQL 连接后，消息会显示在这里。",
+    noMessages: "等待消息…",
+    incoming: "接收",
+    outgoing: "发送",
+    open: "已连接",
+    closed: "已关闭",
+    error: "错误",
+    closeConnection: "关闭连接",
+    clearAll: "清除全部流",
+    messages: "{{count}} 条消息",
+    emptyMessage: "(空消息)",
+    sendPlaceholder: "输入消息后按 Enter 发送（Shift+Enter 换行）",
+    send: "发送",
+    sendFailed: "消息发送失败",
+    kind: {
+      sse: "SSE",
+      ndjson: "NDJSON",
+      websocket: "WebSocket",
+      graphql: "GraphQL",
     },
   },
   requestList: {
@@ -525,6 +558,12 @@ const zhCN = {
     newEnv: "新建环境文件…",
     placeholder: "环境",
     runAll: "运行全部",
+    iterate: "迭代",
+    iterateTitle: "按集合变量迭代运行全部",
+    iterateHint:
+      "每个请求按 JSON 数组变量的每个元素各执行一次（IDEA 集合迭代）。控制台显示每一轮，历史每个请求块保留一行。",
+    iterateVariable: "变量名",
+    iterateRun: "迭代运行",
     scriptPreview: "脚本：",
     runScript: "运行脚本",
   },
@@ -657,6 +696,10 @@ const zhCN = {
         label: "请求超时（秒）",
         description: "单次请求的整体超时时间",
       },
+      scriptTimeout: {
+        label: "处理器脚本超时（秒）",
+        description: "每个内联预请求/响应脚本的墙钟时间上限",
+      },
       idleSave: {
         label: "空闲自动保存（秒）",
         description:
@@ -670,6 +713,13 @@ const zhCN = {
         scriptDebug: "脚本调试追踪",
         scriptDebugDescription:
           "记录每个 hook 的阶段、耗时与请求/响应快照，形成运行的执行时间线（脚本控制台）。",
+        scriptExec: "允许执行 Shell 命令",
+        scriptExecDescription:
+          "高风险：处理脚本可用你的用户权限执行任意命令。默认关闭；启用拦截器不会同时打开此项。",
+        scriptExecConfirmTitle: "启用 Shell 执行？",
+        scriptExecConfirmBody:
+          "这会让处理脚本以你的用户权限执行任意命令。只对可信的仓库和脚本启用。",
+        scriptExecConfirmAction: "启用 Shell 执行",
       },
       cache: {
         title: "脚本缓存",
@@ -861,6 +911,10 @@ const zhCN = {
         tool_console: {
           label: "开关脚本控制台",
           desc: "显示或隐藏拦截器脚本输出",
+        },
+        tool_streams: {
+          label: "开关实时流工具窗口",
+          desc: "显示或隐藏 SSE、WebSocket 与 GraphQL 实时消息",
         },
         run_request: {
           label: "运行当前请求",

@@ -46,12 +46,26 @@
 - **可编程拦截器** — 目录级的 `.interceptor.js` / `.interceptor.ts` 钩子
   （`onRequest`、`onResponse`）在嵌入式 QuickJS 运行时中执行，可使用
   `fetch`、`runRequest` 和 `resendRequest`。
+- **IDEA 处理脚本** — `< {% %}` 预请求与 `> {% %}` 响应脚本，提供
+  `client`、`request`、`response`、DOM/XPath、cookies、`crypto`/`jwt`/WebCrypto、
+  外部脚本文件、common block 与 ES module 导入。
+- **流式与实时请求** — SSE/NDJSON 的 `onEachLine`、带 `===` 消息块的
+  `WEBSOCKET`、HTTP 或 WebSocket 的 GraphQL，以及
+  `onEachMessage` 的 `unsubscribe`/`output`。Streams 工具窗口会实时显示
+  消息帧，连接在运行结束后仍可查看，并可发送消息或主动关闭。
+- **按需启用的 Shell 执行** — Node 风格 `exec` / `execFile` / `spawn` 及同步版本，
+  由独立的高危开关控制，默认关闭。
+- **集合迭代** — 按 JSON 数组变量的每个元素执行全部请求，脚本中可使用
+  `request.iteration()` 与 `templateValue(i)`。
 - **桌面工作台** — 多根工作区树、带诊断/补全/跳转定义的 Monaco 编辑器、
-  请求与响应检查器、历史记录，以及可停靠的工具窗口。
+  请求与响应检查器、历史记录、脚本控制台中的 Tests 区块、全局变量查看器，
+  以及可停靠的工具窗口。
 - **从现有工具导入** — 支持 cURL、Postman、OpenAPI 和 HAR；可预览后再
   追加到现有文件或创建新文件。
-- **传输控制** — 直连、系统、手动 HTTP 或 SOCKS5 代理；单次运行共享的
-  Cookie Jar；TLS 选项；以及带错误分类的连接探测。
+- **传输控制** — 直连、系统、手动 HTTP、HTTPS 或 SOCKS5 代理；请求级
+  `@proxy` / `@no-proxy` 覆盖；单次运行共享的 Cookie Jar；TLS 选项；以及带错误
+  分类的连接探测。WebSocket 与 GraphQL 连接同样使用这些代理和证书设置，
+  `https://` 代理支持到代理本身的 TLS（TLS-to-proxy）。
 - **双语与自动更新** — 英文和简体中文界面，以及来自 GitHub Releases 的
   签名自动更新。
 
@@ -124,9 +138,19 @@ httpc run demo.http --env dev --var host=https://httpbin.org
 | `@no-redirect` | 不跟随重定向 |
 | `@no-cookie-jar` | 本条请求不读取也不写入 Cookie |
 | `@no-auto-encoding` | 按原文发送表单请求体 |
+| `@no-log` | 不把本条请求写入历史 |
+| `@timeout 5s` / `@connection-timeout 2s` | 请求级读取 / 连接超时 |
+| `@proxy <url>` / `@no-proxy` | 请求级代理覆盖 / 绕过运行级代理 |
+| `< {% %}` / `> {% %}` | 预请求 / 响应处理脚本 |
+| `={% %}` / `= common.js` | 文件级 common block / 导入 |
+| `WEBSOCKET ws://…` + `===` | WebSocket 消息；`=== wait-for-server` 等待服务端消息 |
+| `GRAPHQL http://…` / `ws://…` | HTTP 或 WebSocket 上的 GraphQL |
+| `@items = ["a","b"]` + `--iterate items` | 按数组元素对全部请求各执行一次 |
 | `{{$uuid}}`、`{{$timestamp}}` | 内置动态值；也支持 `$random.*` |
 
 环境变量、会话值和命令行覆盖按上述顺序生效。
+处理脚本默认 30 秒预算（`--script-timeout`）；Shell 执行需要单独开启
+（`--allow-script-exec` 或 设置 → 通用）。
 可运行的示例见 [`fixtures/`](fixtures)。
 
 ## 拦截器

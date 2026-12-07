@@ -1,0 +1,26 @@
+={%
+import { greet } from "./scripts/helper.js";
+%}
+
+### Pre-request and response scripts
+
+< {%
+const token = crypto.sha256().updateWithText("payload").digest().toHex();
+request.variables.set("token", token);
+%}
+GET https://examples.http-client.intellij.net/anything?token={{token}}
+> {%
+client.test("status", () => client.assert(response.status === 200));
+client.test("token-length", () => client.assert(request.variables.get("token").length === 64));
+client.log("token=" + request.variables.get("token"));
+%}
+
+### Common block imports
+
+< {%
+request.variables.set("greeting", greet("httpc"));
+%}
+GET https://examples.http-client.intellij.net/anything?greeting={{greeting}}
+> {%
+client.test("greeting", () => client.assert(response.status === 200));
+%}

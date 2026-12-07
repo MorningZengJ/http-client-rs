@@ -164,12 +164,30 @@ function spawnNpm(args, options = {}) {
 }
 
 /**
+ * HTTP/3 is compiled behind reqwest's experimental cfg. `.cargo/config.toml`
+ * supplies it; a release built without it silently loses the HTTP/3 token.
+ * Release builds must not rely on the developer's RUSTFLAGS.
+ */
+function checkReqwestUnstableCfg() {
+  const configPath = path.join(root, ".cargo", "config.toml");
+  const text = existsSync(configPath) ? readFileSync(configPath, "utf8") : "";
+  if (!text.includes("reqwest_unstable")) {
+    fail(
+      "HTTP/3 preflight failed: .cargo/config.toml must set " +
+        'rustflags = ["--cfg", "reqwest_unstable"]',
+    );
+  }
+  console.log("  ✓ reqwest_unstable cfg present");
+}
+
+/**
  * Local quality gate before the (slow) release build. CI is not configured,
  * so this is the only place these checks are enforced. `--skip-checks` is an
  * escape hatch for resuming a release whose checks already passed.
  */
 function runPreflightChecks(version) {
   console.log("\n==> Running preflight checks (pass --skip-checks to bypass)");
+  checkReqwestUnstableCfg();
   const inherit = { stdio: "inherit" };
   spawn("cargo", ["fmt", "--all", "--check"], inherit);
   spawn(

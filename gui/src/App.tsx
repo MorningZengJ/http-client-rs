@@ -11,6 +11,8 @@ import { ExternalConflictDialog } from "./components/ExternalConflictDialog";
 import { NotificationBanners } from "./components/NotificationBanners";
 import { NotificationsPanel } from "./components/NotificationsPanel";
 import { ScriptConsole } from "./components/ScriptConsole";
+import { StreamPanel } from "./components/StreamPanel";
+import { api } from "./api";
 import { StatusBar } from "./components/StatusBar";
 import { TitleBar } from "./components/TitleBar";
 import { UpdateBanner } from "./components/UpdateBanner";
@@ -19,6 +21,7 @@ import { BoundaryFallback, ErrorBoundary } from "./components/ErrorBoundary";
 import { ToolStripe } from "./components/ToolStripe";
 import { ToolWindow } from "./components/ToolWindow";
 import { useStore } from "./store";
+import type { StreamEventDto } from "./types";
 import { matchCommand, resolveKeymap } from "./keymap/keymap";
 import { useUpdates } from "./updates";
 import { bumpDebug } from "./debug";
@@ -47,6 +50,7 @@ const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   response: () => <HistoryExchangePanel />,
   notifications: () => <NotificationsPanel />,
   console: () => <ScriptConsole />,
+  streams: () => <StreamPanel />,
 };
 
 /**
@@ -234,6 +238,11 @@ function App() {
   // prompt. Tauri focus/close events also drive IDEA-style saving.
   useEffect(() => {
     if (!isTauri() || isMockRequested()) return;
+    // A webview reload loses the Stream panel's session list; close the
+    // backend connections it can no longer show or stop.
+    void api.streamCloseAll().catch(() => {
+      /* no streams yet, or the command is unavailable */
+    });
     let disposed = false;
     const stops: UnlistenFn[] = [];
     const keep = (stop: UnlistenFn) => {
@@ -259,6 +268,14 @@ function App() {
       .then(keep)
       .catch(() => {
         /* watcher unavailable: the focus fallback still checks */
+      });
+
+    void listen<StreamEventDto>("stream-event", (event) => {
+      useStore.getState().applyStreamEvent(event.payload);
+    })
+      .then(keep)
+      .catch(() => {
+        /* no live stream panel without the desktop backend */
       });
 
     const appWindow = getCurrentWindow();

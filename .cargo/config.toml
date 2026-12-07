@@ -1,0 +1,6 @@
+# reqwest gates its experimental HTTP/3 client behind this cfg. It must
+# be present for `RequestBuilder::version(HTTP_3)` and the `http3_*`
+# builder methods to work. A `RUSTFLAGS` environment variable overrides
+# this file, so CI and release builds must keep the flag as well.
+[build]
+rustflags = ["--cfg", "reqwest_unstable"]

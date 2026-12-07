@@ -175,6 +175,47 @@ pub struct ScriptTrace {
     pub summary: Option<TraceSummary>,
 }
 
+/// One `client.test()` result from a response handler script.
+#[derive(Debug, Clone, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct ScriptTest {
+    /// Test name passed to `client.test`.
+    pub name: String,
+    /// Whether the callback completed without throwing.
+    pub passed: bool,
+    /// Failure message when [`passed`](Self::passed) is false.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub message: Option<String>,
+    /// 1-based `.http` line of the test declaration, when known.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub line: Option<u32>,
+}
+
+/// Outcome of one or more inline handler scripts.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct ScriptOutcome {
+    /// Full `client.global` snapshot after the scripts ran.
+    pub globals: VarMap,
+    /// Global headers in insertion order.
+    pub headers: Vec<(String, String)>,
+    /// Per-request variables set by a pre-request script.
+    pub request_vars: VarMap,
+    /// `client.test` results (response handlers only).
+    pub tests: Vec<ScriptTest>,
+    /// The script called `client.exit()`.
+    pub exited: bool,
+}
+
+impl ScriptOutcome {
+    /// Merge a later script's snapshot into this one.
+    pub(crate) fn merge(&mut self, next: ScriptOutcome) {
+        self.globals = next.globals;
+        self.headers = next.headers;
+        self.request_vars = next.request_vars;
+        self.tests.extend(next.tests);
+        self.exited = next.exited;
+    }
+}
+
 /// Whether directory interceptors run for a request.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub enum InterceptorMode {

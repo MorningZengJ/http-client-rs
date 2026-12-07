@@ -64,3 +64,14 @@ describe("isResponseReferenceLine", () => {
     expect(tokensInLine(line)).toHaveLength(1);
   });
 });
+
+describe("common block file references", () => {
+  it("links = helper.js and ignores inline ={% blocks", () => {
+    const line = "= scripts/helper.js";
+    expect(tokenAt(line, line.indexOf("helper"))).toMatchObject({
+      kind: "fileRef",
+      ref: "scripts/helper.js",
+    });
+    expect(tokensInLine("={%")).toEqual([]);
+  });
+});

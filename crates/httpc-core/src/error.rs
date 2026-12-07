@@ -67,6 +67,9 @@ pub enum HttpcError {
     #[error("invalid variable assignment {0:?}; expected KEY=VALUE")]
     InvalidVarAssignment(String),
 
+    #[error("iteration variable {0:?} must resolve to a JSON array")]
+    InvalidIteration(String),
+
     #[error("invalid dynamic variable {{{{{0}}}}}: {1}")]
     InvalidDynamicVariable(String, String),
 
@@ -106,8 +109,31 @@ pub enum HttpcError {
     #[error("invalid method {0:?}")]
     InvalidMethod(String),
 
+    #[error(
+        "HTTP/3 is not supported by this build; rebuild with `--cfg reqwest_unstable` \
+         or use HTTP/2 or HTTP/1.1"
+    )]
+    UnsupportedHttpVersion(crate::parser::HttpVersion),
+
+    /// A request carries `< {% ... %}` / `> {% ... %}` scripts while the
+    /// interceptor/script switch is off. Failing closed avoids silently
+    /// skipping variable setup or response assertions.
+    #[error(
+        "{path}:{line}: handler scripts are disabled; enable interceptors in settings \
+         or omit --no-interceptor"
+    )]
+    ScriptsDisabled { path: PathBuf, line: usize },
+
     #[error("invalid URL {0:?}: {1}")]
     InvalidUrl(String, String),
+
+    /// A WebSocket connection, handshake, or frame operation failed.
+    #[error("WebSocket failed: {0}")]
+    WebSocket(String),
+
+    /// A `GRAPHQL` request was malformed (missing query or bad JSON).
+    #[error("GraphQL request failed: {0}")]
+    GraphQl(String),
 
     #[error("invalid header name {0:?}")]
     InvalidHeaderName(String),
@@ -145,6 +171,24 @@ pub enum HttpcError {
         position: Option<crate::intercept::ScriptPosition>,
         /// Full parsed call stack (internal `<eval>` frames included)
         /// for complete display; empty for Rust-side failures.
+        stack: Vec<crate::intercept::ScriptFrame>,
+    },
+
+    /// An inline `< {% ... %}` / `> {% ... %}` handler script failed.
+    /// `message` embeds the phase (`preRequest` / `responseHandler`) as
+    /// `"{phase}: {detail}"`; `line` is the 1-based `.http` script line
+    /// after stack remapping. `Display` keeps the same stack rendering
+    /// as [`Self::Interceptor`].
+    #[error("script {path}:{line} failed: {message}{}", crate::intercept::render_stack(.stack))]
+    Script {
+        path: PathBuf,
+        line: usize,
+        phase: String,
+        message: String,
+        /// Topmost `.http` frame of the JS stack, when available.
+        position: Option<crate::intercept::ScriptPosition>,
+        /// Full parsed call stack for display; empty for Rust-side
+        /// failures and timeouts.
         stack: Vec<crate::intercept::ScriptFrame>,
     },
 
@@ -216,6 +260,21 @@ impl HttpcError {
                 message: message.clone(),
                 file: Some(file.to_string_lossy().into_owned()),
                 phase: phase.clone(),
+                position: *position,
+                stack: stack.clone(),
+            },
+            HttpcError::Script {
+                path,
+                line: _,
+                phase,
+                message,
+                position,
+                stack,
+            } => ErrorInfo {
+                kind: "script",
+                message: message.clone(),
+                file: Some(path.to_string_lossy().into_owned()),
+                phase: Some(phase.clone()),
                 position: *position,
                 stack: stack.clone(),
             },

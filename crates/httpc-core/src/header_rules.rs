@@ -842,6 +842,12 @@ mod tests {
             flags: Default::default(),
             save_targets: vec![],
             extract: vec![],
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: None,
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
         }
     }
 

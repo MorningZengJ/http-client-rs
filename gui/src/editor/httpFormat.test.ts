@@ -56,6 +56,43 @@ describe("formatHttpDocument — whole file", () => {
     expect(result.foldLines).toEqual([9]);
   });
 
+  it("preserves handler scripts and reports them as unsupported", async () => {
+    const input = [
+      "< {%",
+      'request.variables.set("pet", "Bella")',
+      "%}",
+      "POST https://x/pets/{{pet}}",
+      "> {%",
+      'client.test("ok", () => client.assert(response.status === 200));',
+      "%}",
+      "",
+      '{"name":"Bella"}',
+    ].join("\n");
+    const result = await run(input);
+    expect(result.mode).toBe("whole");
+    expect(result.content).toContain("request.variables.set");
+    expect(result.content).toContain("response.status === 200");
+    expect(result.skipped.some((skip) => skip.reason.includes("处理器脚本"))).toBe(true);
+  });
+
+  it("keeps a ### separator inside a script from splitting the block", async () => {
+    const input = [
+      "GET https://x/a",
+      "> {%",
+      "### not a request separator",
+      "client.log(1);",
+      "%}",
+      "",
+      "### real",
+      "GET https://x/b",
+    ].join("\n");
+    const result = await run(input);
+    // The first block is preserved (script unsupported); the second still
+    // parses as its own request.
+    expect(result.content).toContain("### not a request separator");
+    expect(result.content).toContain("### real");
+  });
+
   it("normalizes headers and blanks but keeps extra request gaps", async () => {
     const input = [
       "### a",
@@ -314,6 +351,40 @@ describe("formatHttpDocument — selection", () => {
     expect(result.mode).toBe("blocks");
     expect(result.content).toBe(
       ["### a", "GET u", "", "{", '  "a": 1', "}", "", "### b", "", "", '{"b":2}'].join("\n"),
+    );
+  });
+
+  it("keeps WebSocket message blocks intact", async () => {
+    const input = [
+      "WEBSOCKET ws://127.0.0.1:9000/ws",
+      "",
+      "===",
+      "hello",
+      "=== wait-for-server",
+      "second",
+      "",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.content === null ? input : result.content).toBe(input);
+    expect(result.skipped).toEqual([]);
+  });
+});
+
+describe("formatHttpDocument — common block", () => {
+  it("preserves the file-level common block instead of treating it as a request", async () => {
+    const input = [
+      "={%",
+      'import { label } from "./helper.js";',
+      "%}",
+      "",
+      "GET https://x/a",
+      "",
+    ].join("\n");
+    const result = await run(input);
+    expect(result.errors).toEqual([]);
+    expect(result.skipped.length).toBeGreaterThan(0);
+    expect(result.content === null ? input : result.content).toContain(
+      'import { label } from "./helper.js";',
     );
   });
 });

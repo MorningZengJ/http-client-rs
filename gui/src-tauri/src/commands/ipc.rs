@@ -87,14 +87,18 @@ fn code_of(error: &HttpcError) -> &'static str {
         | HttpcError::EnvParse { .. } => "environment",
         HttpcError::HeadersFile { .. } => "headers",
         HttpcError::InvalidVarAssignment(_) => "invalid_var",
+        HttpcError::InvalidIteration(_) => "invalid_iteration",
         HttpcError::Unsupported { .. } => "unsupported",
+        HttpcError::UnsupportedHttpVersion(_) => "unsupported",
         HttpcError::Extract { .. } => "extract",
         HttpcError::SessionParse { .. } | HttpcError::SessionLocked { .. } => "session",
         HttpcError::InvalidMethod(_)
         | HttpcError::InvalidUrl(..)
         | HttpcError::InvalidHeaderName(_)
         | HttpcError::InvalidHeaderValue(..) => "invalid_request",
+        HttpcError::WebSocket(_) | HttpcError::GraphQl(_) => "websocket",
         HttpcError::Interceptor { .. } => "interceptor",
+        HttpcError::Script { .. } | HttpcError::ScriptsDisabled { .. } => "script",
         HttpcError::Request(_) => "request",
     }
 }
@@ -115,6 +119,7 @@ fn path_of(error: &HttpcError) -> Option<String> {
         | HttpcError::SessionLocked { path } => path,
         HttpcError::NoRequests(path) => path,
         HttpcError::Interceptor { file, .. } => file,
+        HttpcError::Script { path, .. } | HttpcError::ScriptsDisabled { path, .. } => path,
         _ => return None,
     };
     Some(path.to_string_lossy().into_owned())

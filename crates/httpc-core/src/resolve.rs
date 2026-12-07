@@ -185,6 +185,12 @@ mod tests {
             flags: Default::default(),
             save_targets: Vec::new(),
             extract: Vec::new(),
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: None,
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
         }
     }
 

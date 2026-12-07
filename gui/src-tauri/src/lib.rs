@@ -79,6 +79,8 @@ pub fn run() {
         .manage(path_policy::PathPolicy::default())
         .manage(context_cache::ContextCache::default())
         .manage(proxy_cache::ProxyCache::default())
+        .manage(commands::execution::ScriptGlobalsState::default())
+        .manage(commands::execution::LiveStreamsState::default())
         .setup(|app| {
             // `<app_config_dir>/settings.toml` — the single source of
             // truth for run/scan/completion behavior.
@@ -98,6 +100,10 @@ pub fn run() {
             commands::editor::diagnostics,
             commands::editor::completions,
             commands::execution::run,
+            commands::execution::script_globals,
+            commands::execution::stream_send,
+            commands::execution::stream_close,
+            commands::execution::stream_close_all,
             commands::editor::resolve_request,
             commands::editor::preview_inherited_headers,
             commands::execution::run_script,

@@ -1,0 +1,27 @@
+### WebSocket messages
+
+WEBSOCKET wss://examples.http-client.intellij.net/websocket
+
+hello
+=== wait-for-server
+second
+> {%
+const messages = [];
+let subscription;
+subscription = response.body.onEachMessage((message, unsubscribe, output) => {
+    messages.push(message);
+    if (messages.length === 1) unsubscribe();
+}, () => {
+    client.test("ws-message", () => client.assert(messages.length === 1));
+});
+%}
+
+### GraphQL over HTTP
+
+GRAPHQL https://examples.http-client.intellij.net/graphql
+Content-Type: application/json
+
+query { __typename }
+> {%
+client.test("graphql-status", () => client.assert(response.status === 200));
+%}

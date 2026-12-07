@@ -21,6 +21,7 @@
 //! sequentially, letting extracted variables flow forward.
 
 use std::path::PathBuf;
+use std::sync::{Arc, RwLock};
 
 use crate::exec::{ExecOptions, ExecResponse};
 use crate::parser::HttpRequest;
@@ -29,6 +30,8 @@ use crate::vars::VarMap;
 mod analyze;
 mod chain;
 mod context;
+mod crypto;
+mod dom;
 mod env;
 mod error;
 pub mod exec;
@@ -42,17 +45,25 @@ mod navigate;
 pub mod parser;
 mod paths;
 mod resolve;
+mod script;
 mod session;
+mod shell;
 #[cfg(test)]
 mod test_support;
 mod text;
+mod text_stream;
 mod vars;
+mod websocket;
 mod workspace;
+mod xml;
+mod xpath;
 
 pub use chain::{
     RunReport, context_vars, context_vars_union, run_all, run_all_str, run_file, run_str,
 };
 pub use error::{ErrorInfo, HttpcError, display_chain};
+pub use script::ScriptGlobals;
+pub use text_stream::StreamObserverHandle;
 
 /// Optional filesystem allowlist for request-controlled file references.
 ///
@@ -102,6 +113,27 @@ pub struct RunOptions {
     /// setting; script preview forces it on). Off by default so runs
     /// that don't debug stay lean in memory and `history.json`.
     pub trace_scripts: bool,
+    /// Process-scoped `client.global` store shared by handler scripts.
+    /// `None` gives each run a fresh store (CLI one-shots and tests);
+    /// the GUI injects its app-level store so values survive separate
+    /// runs until the application exits, matching IDEA.
+    pub script_globals: Option<Arc<RwLock<ScriptGlobals>>>,
+    /// Optional recipient of live SSE/NDJSON/WebSocket/GraphQL events.
+    /// The GUI injects one so its Stream panel can display messages while
+    /// they arrive; an observed stream is handed to the observer, which
+    /// may keep it open after the response handler ends. `None` keeps the
+    /// transport silent and closes unread streams with the run.
+    pub stream_observer: Option<StreamObserverHandle>,
+    /// Wall-clock budget per inline handler script. `None` uses the
+    /// 30-second default. Interceptors keep their own 5-second budget.
+    pub script_timeout: Option<std::time::Duration>,
+    /// Allow handler scripts to execute shell commands. **Off by default.**
+    /// This is a separate high-risk opt-in: enabling interceptors does not
+    /// enable shell execution.
+    pub script_exec_enabled: bool,
+    /// Run every request once per element of this variable's JSON array
+    /// (IDEA collection iteration). `None` runs each request once.
+    pub iteration_variable: Option<String>,
 }
 
 /// A file written by a `>>` directive.
@@ -141,4 +173,7 @@ pub struct RunResult {
     /// history entries written before tracing existed simply lack the
     /// field on the frontend, which treats it as optional.
     pub traces: Vec<intercept::ScriptTrace>,
+    /// `client.test()` results from `> {% ... %}` response handlers.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub tests: Vec<intercept::ScriptTest>,
 }

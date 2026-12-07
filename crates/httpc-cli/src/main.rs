@@ -50,6 +50,10 @@ struct RunArgs {
     #[arg(long, conflicts_with = "name", conflicts_with = "index")]
     all: bool,
 
+    /// Iterate a JSON-array variable over every request; requires --all
+    #[arg(long = "iterate", value_name = "VAR", requires = "all")]
+    iterate: Option<String>,
+
     /// Environment name from http-client.env.json
     #[arg(short = 'e', long)]
     env: Option<String>,
@@ -74,9 +78,18 @@ struct RunArgs {
     #[arg(short = 'v', long)]
     verbose: bool,
 
-    /// Disable directory interceptors (*.interceptor.js/ts)
+    /// Disable directory interceptors and inline handler scripts
     #[arg(long)]
     no_interceptor: bool,
+
+    /// Handler-script timeout in seconds
+    #[arg(long = "script-timeout", default_value_t = 30)]
+    script_timeout: u64,
+
+    /// Allow handler scripts to run shell commands (HIGH RISK: arbitrary
+    /// command execution with your user privileges; off by default)
+    #[arg(long = "allow-script-exec")]
+    allow_script_exec: bool,
 
     /// Trace interceptor hook lifecycle: `trace:` lines with phase,
     /// duration, and a request/response snapshot per hook
@@ -192,6 +205,13 @@ fn build_options(args: &RunArgs) -> Result<RunOptions> {
         // The CLI is a local power tool: request file references are not
         // sandboxed (the GUI supplies a workspace policy).
         file_access: None,
+        // One process = one IDEA session; values survive only this command.
+        script_globals: None,
+        // No GUI live-stream panel in the CLI; streams stay script-only.
+        stream_observer: None,
+        script_timeout: Some(Duration::from_secs(args.script_timeout)),
+        script_exec_enabled: args.allow_script_exec,
+        iteration_variable: args.iterate.clone(),
     })
 }
 
@@ -331,8 +351,12 @@ fn format_summary(summary: &httpc_core::facade::intercept::TraceSummary) -> Stri
 /// Best-effort source excerpt around a structured script error: two
 /// context lines, the failing line, and a caret under the column.
 fn print_error_snippet(error: &httpc_core::facade::error::HttpcError) {
-    let httpc_core::facade::error::HttpcError::Interceptor { file, position, .. } = error else {
-        return;
+    let (file, position) = match error {
+        httpc_core::facade::error::HttpcError::Interceptor { file, position, .. } => {
+            (file, position)
+        }
+        httpc_core::facade::error::HttpcError::Script { path, position, .. } => (path, position),
+        _ => return,
     };
     let Some(position) = position else {
         return;

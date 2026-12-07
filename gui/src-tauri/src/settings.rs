@@ -47,6 +47,8 @@ pub enum ProxyMode {
 pub enum ProxyProtocol {
     #[default]
     Http,
+    /// TLS to the proxy itself (`https://` proxy URL).
+    Https,
     Socks5,
 }
 
@@ -91,6 +93,7 @@ impl ManualProxy {
     pub fn to_url(&self) -> String {
         let scheme = match self.protocol {
             ProxyProtocol::Http => "http",
+            ProxyProtocol::Https => "https",
             ProxyProtocol::Socks5 => "socks5",
         };
         httpc_core::facade::run::manual_proxy_url(
@@ -253,6 +256,12 @@ pub struct AppSettings {
     /// (phase, duration, boundary snapshot — the execution timeline).
     /// Off by default; script preview runs always trace.
     pub script_debug: bool,
+    /// Wall-clock budget per inline handler script, in seconds.
+    pub script_timeout_secs: u64,
+    /// Allow handler scripts to run shell commands. This is a separate
+    /// high-risk opt-in and is **off by default**: enabling interceptors
+    /// never enables shell execution.
+    pub script_exec_enabled: bool,
     /// Automatically check GitHub Releases at startup and when the
     /// settings dialog opens. Manual "check now" is unaffected.
     pub auto_check_updates: bool,
@@ -314,6 +323,8 @@ impl Default for AppSettings {
             trust_all_certs: false,
             interceptors_enabled: true,
             script_debug: false,
+            script_timeout_secs: 30,
+            script_exec_enabled: false,
             auto_check_updates: true,
             auto_download_updates: false,
             ignored_dirs: [
@@ -584,6 +595,9 @@ mod tests {
 
         manual.protocol = ProxyProtocol::Socks5;
         assert_eq!(manual.to_url(), "socks5://127.0.0.1:7897");
+
+        manual.protocol = ProxyProtocol::Https;
+        assert_eq!(manual.to_url(), "https://127.0.0.1:7897");
 
         manual.protocol = ProxyProtocol::Http;
         manual.username = Some("us:er".into());

@@ -56,6 +56,8 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
 
   const { request, response } = entry.result;
   const bodyText = responseView(response).pretty;
+  const tests = entry.result.tests ?? [];
+  const passedTests = tests.filter((test) => test.passed).length;
 
   return (
     <div className="exec-summary" aria-label={t("exchange.summaryAria")}>
@@ -79,6 +81,21 @@ export function ExecutionSummary({ entry }: { entry: HistoryEntry | null }) {
       <span className="sum-metric">
         {t("exchange.headersCount", { count: response.headers.length })}
       </span>
+      {tests.length > 0 && (
+        <>
+          {separator()}
+          <span
+            className={
+              passedTests === tests.length
+                ? "sum-metric sum-tests ok"
+                : "sum-metric sum-tests failed"
+            }
+            title={t("exchange.testsTitle")}
+          >
+            {t("exchange.testsSummary", { passed: passedTests, total: tests.length })}
+          </span>
+        </>
+      )}
       {separator()}
       <span
         className="sum-metric sum-clock"

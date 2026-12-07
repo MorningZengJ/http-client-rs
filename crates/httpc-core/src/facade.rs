@@ -23,6 +23,14 @@ pub mod run {
     pub use crate::{FileAccessPolicy, RunOptions, RunResult, SavedFile};
 }
 
+/// Live streams: the observer seam used by the GUI Stream panel.
+pub mod stream {
+    pub use crate::text_stream::{
+        StreamDirection, StreamEvent, StreamHandle, StreamInfo, StreamKind, StreamObserver,
+        StreamObserverHandle,
+    };
+}
+
 /// Errors and their user-facing rendering.
 pub mod error {
     pub use crate::error::{ErrorInfo, HttpcError, display_chain};

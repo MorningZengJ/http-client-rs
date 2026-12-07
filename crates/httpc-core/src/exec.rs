@@ -1,16 +1,75 @@
 //! Execute resolved HTTP requests via reqwest.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
+use futures_util::StreamExt;
 use regex::Regex;
 use reqwest::cookie::Jar;
 use reqwest::header::{HeaderName, HeaderValue};
-use reqwest::{Client, Method, Proxy, redirect};
+use reqwest::{Client, Method, Proxy, Version, redirect};
 use serde_json::Value;
 
 use crate::error::{HttpcError, Result};
-use crate::parser::HttpRequest;
+use crate::parser::{HttpRequest, HttpVersion, RequestProxy};
+use crate::text_stream::{
+    StreamContext, StreamHandle, StreamKind, StreamLimits, StreamObserver, TextStream,
+};
+
+/// Per-request transport overrides. Empty values reuse the run-wide
+/// clients from [`ClientPool`]; any non-empty value needs a dedicated
+/// client because reqwest's timeouts, proxy and HTTP/2 prior knowledge
+/// are client-level settings.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Hash)]
+struct ClientOverrides {
+    read_timeout: Option<Duration>,
+    connect_timeout: Option<Duration>,
+    http2_prior_knowledge: bool,
+    http3_prior_knowledge: bool,
+    /// `# @proxy` / `# @no-proxy` — overrides the run-wide proxy when set.
+    proxy: Option<crate::parser::RequestProxy>,
+}
+
+impl ClientOverrides {
+    fn from_request(request: &HttpRequest) -> Self {
+        Self {
+            read_timeout: request.timeout,
+            connect_timeout: request.connection_timeout,
+            http2_prior_knowledge: request.version == Some(HttpVersion::Http2PriorKnowledge),
+            http3_prior_knowledge: request.version == Some(HttpVersion::Http3),
+            proxy: request.proxy.clone(),
+        }
+    }
+
+    fn is_empty(&self) -> bool {
+        self.read_timeout.is_none()
+            && self.connect_timeout.is_none()
+            && !self.http2_prior_knowledge
+            && !self.http3_prior_knowledge
+            && self.proxy.is_none()
+    }
+}
+
+/// Keep the global total timeout from pre-empting a larger per-request
+/// timeout. Smaller per-request timeouts still apply through reqwest's
+/// read/connect timeouts.
+fn effective_total_timeout(
+    global: Option<Duration>,
+    overrides: Option<&ClientOverrides>,
+) -> Option<Duration> {
+    let global = global?;
+    let Some(overrides) = overrides else {
+        return Some(global);
+    };
+    Some(
+        overrides
+            .read_timeout
+            .into_iter()
+            .chain(overrides.connect_timeout)
+            .fold(global, |max, value| max.max(value)),
+    )
+}
 
 /// Where a client picks up its proxy configuration.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -24,8 +83,9 @@ pub enum ProxySetting {
     /// The OS proxy when configured (Windows: `Internet Settings`
     /// registry), falling back to environment detection when unset.
     System,
-    /// One full proxy URL: `http://host:port`, `socks5://host:port`,
-    /// optionally `scheme://user:pass@host:port`.
+    /// One full proxy URL: `http://host:port`, `https://host:port` (TLS to
+    /// the proxy), `socks5://host:port`, optionally
+    /// `scheme://user:{{proxyPassword}}@host:port`.
     Manual(String),
 }
 
@@ -51,6 +111,26 @@ impl Default for ExecOptions {
             proxy: ProxySetting::default(),
         }
     }
+}
+
+/// Turn a parsed per-request proxy directive into the transport setting.
+/// The manual URL is resolved (variables substituted) before this point.
+fn proxy_setting_for_override(proxy: &RequestProxy) -> ProxySetting {
+    match proxy {
+        RequestProxy::Direct => ProxySetting::Direct,
+        RequestProxy::Manual(url) => ProxySetting::Manual(url.clone()),
+    }
+}
+
+/// The proxy a request actually uses: its own `# @proxy` / `# @no-proxy`
+/// override when present, otherwise the run-wide setting. Shared by HTTP
+/// (through [`ClientOverrides`]) and the WebSocket transport.
+pub(crate) fn request_proxy_setting(request: &HttpRequest, options: &ExecOptions) -> ProxySetting {
+    request
+        .proxy
+        .as_ref()
+        .map(proxy_setting_for_override)
+        .unwrap_or_else(|| options.proxy.clone())
 }
 
 /// A completed HTTP response.
@@ -97,7 +177,7 @@ impl ExecResponse {
 /// `pub(crate)` re-used by interceptor fetches (module downloads and
 /// in-script `fetch()` follow redirects regardless of request flags).
 pub(crate) fn build_client(options: &ExecOptions, follow_redirects: bool) -> Result<Client> {
-    build_client_inner(options, follow_redirects, None)
+    build_client_inner(options, follow_redirects, None, None)
 }
 
 /// Build a client backed by `jar`: requests through it read and write
@@ -107,20 +187,42 @@ fn build_client_with_cookies(
     follow_redirects: bool,
     jar: Arc<Jar>,
 ) -> Result<Client> {
-    build_client_inner(options, follow_redirects, Some(jar))
+    build_client_inner(options, follow_redirects, Some(jar), None)
 }
 
 fn build_client_inner(
     options: &ExecOptions,
     follow_redirects: bool,
     jar: Option<Arc<Jar>>,
+    overrides: Option<&ClientOverrides>,
 ) -> Result<Client> {
     let mut builder = Client::builder();
     if let Some(jar) = jar {
         builder = builder.cookie_provider(jar);
     }
-    if let Some(timeout) = options.timeout {
+    if let Some(timeout) = effective_total_timeout(options.timeout, overrides) {
         builder = builder.timeout(timeout);
+    }
+    if let Some(overrides) = overrides {
+        if let Some(read_timeout) = overrides.read_timeout {
+            builder = builder.read_timeout(read_timeout);
+        }
+        if let Some(connect_timeout) = overrides.connect_timeout {
+            builder = builder.connect_timeout(connect_timeout);
+        }
+        if overrides.http2_prior_knowledge {
+            builder = builder.http2_prior_knowledge();
+        }
+        if overrides.http3_prior_knowledge {
+            #[cfg(reqwest_unstable)]
+            {
+                builder = builder.http3_prior_knowledge();
+            }
+            #[cfg(not(reqwest_unstable))]
+            {
+                return Err(HttpcError::UnsupportedHttpVersion(HttpVersion::Http3));
+            }
+        }
     }
     if options.insecure {
         builder = builder.danger_accept_invalid_certs(true);
@@ -130,7 +232,11 @@ fn build_client_inner(
     }
     // reqwest docs: `proxy()` / `no_proxy()` each disable its automatic
     // env detection, so every mode below is authoritative once applied.
-    match &options.proxy {
+    let proxy = overrides
+        .and_then(|overrides| overrides.proxy.as_ref())
+        .map(proxy_setting_for_override)
+        .unwrap_or_else(|| options.proxy.clone());
+    match &proxy {
         ProxySetting::Env => {}
         ProxySetting::Direct => builder = builder.no_proxy(),
         ProxySetting::System => {
@@ -152,8 +258,11 @@ fn build_client_inner(
             }
         }
         ProxySetting::Manual(url) => {
+            // `host:port` is accepted for parity with the WebSocket path
+            // and the manual settings field; reqwest needs a scheme.
+            let normalized = normalize_proxy_url(url);
             builder = builder.proxy(
-                Proxy::all(url.as_str())
+                Proxy::all(normalized.as_str())
                     .map_err(|err| HttpcError::InvalidUrl(url.clone(), err.to_string()))?,
             );
         }
@@ -388,12 +497,180 @@ pub fn effective_proxy_url(setting: &ProxySetting) -> Option<String> {
     }
 }
 
+/// Outcome of consulting the OS proxy for one WebSocket target.
+pub(crate) enum SystemProxyLookup {
+    /// No system proxy is configured; environment detection may apply.
+    Unset,
+    /// A system proxy exists but the target is in the bypass list.
+    Bypassed,
+    /// Use this proxy URL.
+    Proxy(String),
+}
+
+/// Resolve the Windows system proxy for a target URL. Kept separate
+/// from [`system_proxy`] so WebSocket can distinguish "no proxy
+/// configured" (fall back to env) from "bypassed" (go direct).
+pub(crate) fn lookup_system_proxy(url: &str) -> std::result::Result<SystemProxyLookup, String> {
+    let Some(system) = system_proxy() else {
+        return Ok(SystemProxyLookup::Unset);
+    };
+    let target = reqwest::Url::parse(url).map_err(|err| err.to_string())?;
+    if system_proxy_bypassed(&target, &compile_bypass_rules(&system.bypass)) {
+        Ok(SystemProxyLookup::Bypassed)
+    } else {
+        Ok(SystemProxyLookup::Proxy(system.url))
+    }
+}
+
+/// Normalize a proxy value that may omit its scheme (`host:port`) into a
+/// URL reqwest and the WebSocket tunnel accept.
+fn normalize_proxy_url(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if trimmed.contains("://") {
+        trimmed.to_string()
+    } else {
+        format!("http://{trimmed}")
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub(crate) enum ProxyScheme {
+    Http,
+    Https,
+    Socks5,
+}
+
+#[derive(Debug, Clone)]
+pub(crate) struct ProxyEndpoint {
+    pub(crate) scheme: ProxyScheme,
+    pub(crate) host: String,
+    pub(crate) port: u16,
+    pub(crate) username: Option<String>,
+    pub(crate) password: Option<String>,
+}
+
+/// Parse a proxy URL (or bare `host:port`) into the endpoint a
+/// WebSocket tunnel needs. `https://` proxies establish TLS to the proxy
+/// before the CONNECT exchange.
+pub(crate) fn parse_proxy_endpoint(raw: &str) -> std::result::Result<ProxyEndpoint, String> {
+    let normalized = normalize_proxy_url(raw);
+    let url = reqwest::Url::parse(&normalized)
+        .map_err(|err| format!("invalid proxy URL {raw:?}: {err}"))?;
+    let scheme = match url.scheme() {
+        "http" => ProxyScheme::Http,
+        "https" => ProxyScheme::Https,
+        "socks5" | "socks5h" => ProxyScheme::Socks5,
+        other => {
+            return Err(format!(
+                "WebSocket proxy scheme {other:?} is not supported (use http, https or socks5)"
+            ));
+        }
+    };
+    let host = url
+        .host_str()
+        .ok_or_else(|| format!("proxy URL {raw:?} has no host"))?
+        .to_string();
+    let port = url.port_or_known_default().unwrap_or(match scheme {
+        ProxyScheme::Http => 80,
+        ProxyScheme::Https => 443,
+        ProxyScheme::Socks5 => 1080,
+    });
+    let username = (!url.username().is_empty()).then(|| url.username().to_string());
+    let password = url.password().map(str::to_string);
+    Ok(ProxyEndpoint {
+        scheme,
+        host,
+        port,
+        username,
+        password,
+    })
+}
+
+/// Resolve the WebSocket proxy for a target URL from the same setting
+/// the HTTP transport uses. `Direct` is truly direct; `Env`/`System`
+/// follow the environment / OS rules; `Manual` is honored even for
+/// loopback targets.
+pub(crate) fn websocket_proxy(
+    url: &str,
+    setting: &ProxySetting,
+) -> std::result::Result<Option<ProxyEndpoint>, String> {
+    let raw = match setting {
+        ProxySetting::Direct => return Ok(None),
+        ProxySetting::Manual(raw) => raw.clone(),
+        ProxySetting::Env => match env_proxy_for(url) {
+            Some(raw) => raw,
+            None => return Ok(None),
+        },
+        ProxySetting::System => match lookup_system_proxy(url)? {
+            SystemProxyLookup::Unset => match env_proxy_for(url) {
+                Some(raw) => raw,
+                None => return Ok(None),
+            },
+            SystemProxyLookup::Bypassed => return Ok(None),
+            SystemProxyLookup::Proxy(raw) => raw,
+        },
+    };
+    parse_proxy_endpoint(&raw).map(Some)
+}
+
+fn env_proxy_for(url: &str) -> Option<String> {
+    let target = reqwest::Url::parse(url).ok()?;
+    let host = target.host_str()?;
+    let port = target
+        .port_or_known_default()
+        .unwrap_or(if target.scheme() == "wss" { 443 } else { 80 });
+    if let Ok(no_proxy) = std::env::var("NO_PROXY").or_else(|_| std::env::var("no_proxy"))
+        && no_proxy_bypassed(host, port, &no_proxy)
+    {
+        return None;
+    }
+    let keys: &[&str] = if target.scheme() == "wss" {
+        &["HTTPS_PROXY", "https_proxy", "ALL_PROXY", "all_proxy"]
+    } else {
+        &["HTTP_PROXY", "http_proxy", "ALL_PROXY", "all_proxy"]
+    };
+    keys.iter().find_map(|key| {
+        std::env::var(key)
+            .ok()
+            .map(|value| value.trim().to_string())
+            .filter(|value| !value.is_empty())
+    })
+}
+
+fn no_proxy_bypassed(host: &str, port: u16, no_proxy: &str) -> bool {
+    let host = host.to_ascii_lowercase();
+    no_proxy.split(',').any(|entry| {
+        let entry = entry.trim().to_ascii_lowercase();
+        if entry.is_empty() {
+            return false;
+        }
+        if entry == "*" {
+            return true;
+        }
+        let entry = entry
+            .trim_start_matches('*')
+            .trim_start_matches('.')
+            .to_string();
+        let (entry_host, entry_port) = match entry.rsplit_once(':') {
+            Some((host, port)) if port.chars().all(|ch| ch.is_ascii_digit()) => {
+                (host.to_string(), port.parse::<u16>().ok())
+            }
+            _ => (entry, None),
+        };
+        if entry_port.is_some_and(|expected| expected != port) {
+            return false;
+        }
+        host == entry_host || host.ends_with(&format!(".{entry_host}"))
+    })
+}
+
 /// Send a fully resolved request (no remaining `{{variables}}`).
 /// Builds a one-shot client; callers that run several requests should
 /// reuse a `ClientPool` via `execute_with_client` instead.
 pub async fn execute(request: &HttpRequest, options: &ExecOptions) -> Result<ExecResponse> {
     let follow = options.follow_redirects && !request.flags.no_redirect;
-    let client = build_client(options, follow)?;
+    let overrides = ClientOverrides::from_request(request);
+    let client = build_client_inner(options, follow, None, Some(&overrides))?;
     execute_with_client(request, &client).await
 }
 
@@ -406,20 +683,29 @@ pub async fn execute(request: &HttpRequest, options: &ExecOptions) -> Result<Exe
 /// it neither reads cookies set earlier in the run nor writes the ones
 /// it receives.
 pub(crate) struct ClientPool {
+    options: ExecOptions,
+    jar: Arc<Jar>,
     follow: Client,
     no_follow: Client,
     follow_cookies: Client,
     no_follow_cookies: Client,
+    /// Clients built for per-request timeouts / protocol overrides.
+    /// Bounded so a run over thousands of distinct directives cannot
+    /// grow without limit.
+    overrides: Mutex<HashMap<(bool, bool, ClientOverrides), Client>>,
 }
 
 impl ClientPool {
     pub(crate) fn new(options: &ExecOptions) -> Result<Self> {
         let jar = Arc::new(Jar::default());
         Ok(Self {
+            options: options.clone(),
             follow: build_client(options, true)?,
             no_follow: build_client(options, false)?,
             follow_cookies: build_client_with_cookies(options, true, Arc::clone(&jar))?,
-            no_follow_cookies: build_client_with_cookies(options, false, jar)?,
+            no_follow_cookies: build_client_with_cookies(options, false, Arc::clone(&jar))?,
+            jar,
+            overrides: Mutex::new(HashMap::new()),
         })
     }
 
@@ -434,6 +720,52 @@ impl ClientPool {
             (false, false) => &self.no_follow,
         }
     }
+
+    /// Client for one request, adding a dedicated client when the request
+    /// carries `@timeout`, `@connection-timeout`, or an HTTP version that
+    /// needs client-level configuration.
+    pub(crate) fn client_for_request(
+        &self,
+        follow_redirects: bool,
+        cookies: bool,
+        request: &HttpRequest,
+    ) -> Result<Client> {
+        let overrides = ClientOverrides::from_request(request);
+        if overrides.is_empty() {
+            return Ok(self.client_for(follow_redirects, cookies).clone());
+        }
+        let key = (follow_redirects, cookies, overrides.clone());
+        {
+            let cache = self
+                .overrides
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            if let Some(client) = cache.get(&key) {
+                return Ok(client.clone());
+            }
+        }
+        let jar = cookies.then(|| Arc::clone(&self.jar));
+        let client = build_client_inner(&self.options, follow_redirects, jar, Some(&overrides))?;
+        let mut cache = self
+            .overrides
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        if cache.len() < 32 {
+            cache.insert(key, client.clone());
+        }
+        Ok(client)
+    }
+}
+
+/// Map the `.http` request-line token to reqwest's version. HTTP/1.0 is
+/// accepted but hyper's client speaks HTTP/1.1; HTTP/2 prior knowledge is
+/// enforced by the client, not the request builder.
+fn reqwest_version(version: HttpVersion) -> Version {
+    match version {
+        HttpVersion::Http10 | HttpVersion::Http11 => Version::HTTP_11,
+        HttpVersion::Http2 | HttpVersion::Http2PriorKnowledge => Version::HTTP_2,
+        HttpVersion::Http3 => Version::HTTP_3,
+    }
 }
 
 /// Send a fully resolved request with a prebuilt client.
@@ -441,12 +773,95 @@ pub(crate) async fn execute_with_client(
     request: &HttpRequest,
     client: &Client,
 ) -> Result<ExecResponse> {
+    let (response, started) = send_request(request, client).await?;
+    let status = response.status();
+    let final_url = response.url().to_string();
+    let headers = response_headers(&response);
+    let body = response.bytes().await?.to_vec();
+    Ok(ExecResponse {
+        status: status.as_u16(),
+        reason: status.canonical_reason().unwrap_or("").to_string(),
+        url: final_url,
+        headers,
+        body,
+        elapsed: started.elapsed(),
+    })
+}
+
+/// Send a request and, when the response is SSE/NDJSON, hand the body
+/// back as a [`TextStream`] instead of buffering it. The returned
+/// [`ExecResponse`] then carries the status/headers and an empty body.
+///
+/// `observer` receives live events without consuming the script channel;
+/// an observed stream is also kept alive by the observer's handle.
+pub(crate) async fn execute_with_client_streaming(
+    request: &HttpRequest,
+    client: &Client,
+    limits: StreamLimits,
+    observer: Option<Arc<dyn StreamObserver>>,
+) -> Result<(ExecResponse, Option<StreamHandle>)> {
+    let (response, started) = send_request(request, client).await?;
+    let status = response.status();
+    let final_url = response.url().to_string();
+    let headers = response_headers(&response);
+    if let Some(kind) = streaming_kind(&headers) {
+        let stream = response.bytes_stream().map(|item| {
+            item.map(|bytes| bytes.to_vec())
+                .map_err(|err| err.to_string())
+        });
+        let handle = TextStream::spawn_lines(
+            stream,
+            limits,
+            StreamContext {
+                kind,
+                name: request.name.clone(),
+                method: request.method.clone(),
+                url: final_url.clone(),
+            },
+            observer,
+        );
+        return Ok((
+            ExecResponse {
+                status: status.as_u16(),
+                reason: status.canonical_reason().unwrap_or("").to_string(),
+                url: final_url,
+                headers,
+                body: Vec::new(),
+                elapsed: started.elapsed(),
+            },
+            Some(handle),
+        ));
+    }
+    let body = response.bytes().await?.to_vec();
+    Ok((
+        ExecResponse {
+            status: status.as_u16(),
+            reason: status.canonical_reason().unwrap_or("").to_string(),
+            url: final_url,
+            headers,
+            body,
+            elapsed: started.elapsed(),
+        },
+        None,
+    ))
+}
+
+async fn send_request(
+    request: &HttpRequest,
+    client: &Client,
+) -> Result<(reqwest::Response, Instant)> {
     let method = Method::from_bytes(request.method.as_bytes())
         .map_err(|_| HttpcError::InvalidMethod(request.method.clone()))?;
     let url = reqwest::Url::parse(&request.url)
         .map_err(|err| HttpcError::InvalidUrl(request.url.clone(), err.to_string()))?;
 
     let mut builder = client.request(method, url);
+    if let Some(version) = request.version {
+        if version == HttpVersion::Http3 && !cfg!(reqwest_unstable) {
+            return Err(HttpcError::UnsupportedHttpVersion(HttpVersion::Http3));
+        }
+        builder = builder.version(reqwest_version(version));
+    }
     for (name, value) in &request.headers {
         let header_name = HeaderName::from_bytes(name.as_bytes())
             .map_err(|_| HttpcError::InvalidHeaderName(name.clone()))?;
@@ -460,9 +875,11 @@ pub(crate) async fn execute_with_client(
 
     let started = Instant::now();
     let response = builder.send().await?;
-    let status = response.status();
-    let final_url = response.url().to_string();
-    let headers = response
+    Ok((response, started))
+}
+
+fn response_headers(response: &reqwest::Response) -> Vec<(String, String)> {
+    response
         .headers()
         .iter()
         .map(|(name, value)| {
@@ -471,18 +888,30 @@ pub(crate) async fn execute_with_client(
                 String::from_utf8_lossy(value.as_bytes()).into_owned(),
             )
         })
-        .collect();
-    let body = response.bytes().await?.to_vec();
-    let elapsed = started.elapsed();
+        .collect()
+}
 
-    Ok(ExecResponse {
-        status: status.as_u16(),
-        reason: status.canonical_reason().unwrap_or("").to_string(),
-        url: final_url,
-        headers,
-        body,
-        elapsed,
-    })
+/// Content types whose body is meant to be consumed incrementally.
+fn streaming_kind(headers: &[(String, String)]) -> Option<StreamKind> {
+    let content_type = headers
+        .iter()
+        .find(|(name, _)| name.eq_ignore_ascii_case("content-type"))
+        .map(|(_, value)| value.as_str())?;
+    let mime = content_type
+        .split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .to_ascii_lowercase();
+    match mime.as_str() {
+        "text/event-stream" => Some(StreamKind::Sse),
+        "application/x-ndjson"
+        | "application/ndjson"
+        | "application/jsonl"
+        | "application/x-json-stream"
+        | "application/stream+json" => Some(StreamKind::Ndjson),
+        _ => None,
+    }
 }
 
 /// Form bodies are written as a human-readable spec (`key = value &`
@@ -636,6 +1065,12 @@ mod tests {
             flags: Default::default(),
             save_targets: vec![],
             extract: vec![],
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: None,
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
         }
     }
 
@@ -756,6 +1191,77 @@ mod tests {
         let _ = effective_proxy_url(&ProxySetting::System);
     }
 
+    #[test]
+    fn proxy_endpoint_parses_http_and_socks5() {
+        let http = parse_proxy_endpoint("http://user:pass@127.0.0.1:7890").expect("http proxy");
+        assert_eq!(http.scheme, ProxyScheme::Http);
+        assert_eq!(http.host, "127.0.0.1");
+        assert_eq!(http.port, 7890);
+        assert_eq!(http.username.as_deref(), Some("user"));
+        assert_eq!(http.password.as_deref(), Some("pass"));
+
+        let socks = parse_proxy_endpoint("socks5://127.0.0.1").expect("socks proxy");
+        assert_eq!(socks.scheme, ProxyScheme::Socks5);
+        assert_eq!(socks.port, 1080);
+
+        let https = parse_proxy_endpoint("https://proxy.example").expect("https proxy");
+        assert_eq!(https.scheme, ProxyScheme::Https);
+        assert_eq!(https.port, 443);
+
+        let bare = parse_proxy_endpoint("127.0.0.1:8080").expect("bare proxy");
+        assert_eq!(bare.scheme, ProxyScheme::Http);
+        assert_eq!(bare.port, 8080);
+
+        assert!(parse_proxy_endpoint("ftp://proxy.example:21").is_err());
+        assert!(parse_proxy_endpoint("not a url").is_err());
+    }
+
+    #[test]
+    fn request_proxy_directive_overrides_the_run_setting() {
+        let run = ExecOptions {
+            proxy: ProxySetting::Manual("http://run-proxy:8080".into()),
+            ..Default::default()
+        };
+        let mut request = HttpRequest {
+            name: None,
+            method: "GET".into(),
+            url: "http://target.test/".into(),
+            headers: Vec::new(),
+            body: None,
+            line: 1,
+            flags: Default::default(),
+            save_targets: Vec::new(),
+            extract: Vec::new(),
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: None,
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
+        };
+        assert_eq!(
+            request_proxy_setting(&request, &run),
+            ProxySetting::Manual("http://run-proxy:8080".into())
+        );
+        request.proxy = Some(RequestProxy::Direct);
+        assert_eq!(request_proxy_setting(&request, &run), ProxySetting::Direct);
+        request.proxy = Some(RequestProxy::Manual("https://request-proxy:443".into()));
+        assert_eq!(
+            request_proxy_setting(&request, &run),
+            ProxySetting::Manual("https://request-proxy:443".into())
+        );
+    }
+
+    #[test]
+    fn no_proxy_rules_match_hosts_and_ports() {
+        assert!(no_proxy_bypassed("api.example.com", 443, ".example.com"));
+        assert!(no_proxy_bypassed("api.example.com", 443, "*.example.com"));
+        assert!(no_proxy_bypassed("example.com", 443, "example.com"));
+        assert!(no_proxy_bypassed("anything", 80, "*"));
+        assert!(!no_proxy_bypassed("other.com", 443, "example.com"));
+        assert!(!no_proxy_bypassed("example.com", 8080, "example.com:443"));
+    }
+
     /// Compile `rules` and ask whether `url` would bypass the proxy.
     fn bypassed(url: &str, rules: &[String]) -> bool {
         let url = reqwest::Url::parse(url).expect("test url parses");
@@ -810,5 +1316,61 @@ mod tests {
         assert!(!bypassed("http://intranet.corp/", &rules));
         // Nothing matches → proxied.
         assert!(!bypassed("http://example.com/", &rules));
+    }
+
+    #[test]
+    fn maps_http_versions_to_reqwest() {
+        assert_eq!(reqwest_version(HttpVersion::Http10), Version::HTTP_11);
+        assert_eq!(reqwest_version(HttpVersion::Http11), Version::HTTP_11);
+        assert_eq!(reqwest_version(HttpVersion::Http2), Version::HTTP_2);
+        assert_eq!(
+            reqwest_version(HttpVersion::Http2PriorKnowledge),
+            Version::HTTP_2
+        );
+        assert_eq!(reqwest_version(HttpVersion::Http3), Version::HTTP_3);
+    }
+
+    #[test]
+    fn builds_client_overrides_from_request_fields() {
+        let mut request = form_request();
+        request.version = Some(HttpVersion::Http2PriorKnowledge);
+        request.timeout = Some(Duration::from_secs(10));
+        request.connection_timeout = Some(Duration::from_secs(5));
+        let overrides = ClientOverrides::from_request(&request);
+        assert_eq!(overrides.read_timeout, Some(Duration::from_secs(10)));
+        assert_eq!(overrides.connect_timeout, Some(Duration::from_secs(5)));
+        assert!(overrides.http2_prior_knowledge);
+        assert!(!overrides.http3_prior_knowledge);
+        assert!(!overrides.is_empty());
+
+        let plain = form_request();
+        assert!(ClientOverrides::from_request(&plain).is_empty());
+    }
+
+    #[test]
+    fn per_request_timeouts_extend_the_global_total_only() {
+        let global = Some(Duration::from_secs(30));
+        let overrides = ClientOverrides {
+            read_timeout: Some(Duration::from_secs(60)),
+            connect_timeout: Some(Duration::from_secs(45)),
+            ..ClientOverrides::default()
+        };
+        assert_eq!(
+            effective_total_timeout(global, Some(&overrides)),
+            Some(Duration::from_secs(60))
+        );
+
+        let shorter = ClientOverrides {
+            read_timeout: Some(Duration::from_secs(5)),
+            connect_timeout: Some(Duration::from_secs(1)),
+            ..ClientOverrides::default()
+        };
+        assert_eq!(
+            effective_total_timeout(global, Some(&shorter)),
+            Some(Duration::from_secs(30))
+        );
+
+        assert_eq!(effective_total_timeout(None, Some(&shorter)), None);
+        assert_eq!(effective_total_timeout(global, None), global);
     }
 }

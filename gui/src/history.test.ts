@@ -182,6 +182,41 @@ describe("upsertHistory", () => {
     expect(both.next).toHaveLength(2);
   });
 
+  it("skips @no-log results and keeps the previous history", () => {
+    const first = upsertHistory([], "/w/a.http", "a.http", [runResult({ name: "login" })], 100);
+    const noLog = runResult({
+      name: "secret",
+      flags: { no_redirect: false, no_cookie_jar: false, no_auto_encoding: false, no_log: true },
+    });
+    const { next, selectedId } = upsertHistory(first.next, "/w/a.http", "a.http", [noLog], 200);
+    expect(next).toEqual(first.next);
+    expect(selectedId).toBe("");
+  });
+
+  it("records only the loggable half of a mixed batch", () => {
+    const { next, selectedId } = upsertHistory(
+      [],
+      "/w/a.http",
+      "a.http",
+      [
+        runResult({ name: "visible" }),
+        runResult({
+          name: "secret",
+          flags: {
+            no_redirect: false,
+            no_cookie_jar: false,
+            no_auto_encoding: false,
+            no_log: true,
+          },
+        }),
+      ],
+      100,
+    );
+    expect(next).toHaveLength(1);
+    expect(next[0].result.request.name).toBe("visible");
+    expect(selectedId).toBe(next[0].id);
+  });
+
   it("caps the list at HISTORY_CAP", () => {
     const results = Array.from({ length: HISTORY_CAP + 5 }, (_, i) => runResult({ name: `r${i}` }));
     const { next } = upsertHistory([], "/w/a.http", "a.http", results, 100);

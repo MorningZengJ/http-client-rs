@@ -192,6 +192,16 @@ pub fn substitute_request(
             })
         })
         .collect::<std::result::Result<Vec<_>, HttpcError>>()?;
+    let proxy = request
+        .proxy
+        .as_ref()
+        .map(|proxy| match proxy {
+            crate::parser::RequestProxy::Direct => Ok(crate::parser::RequestProxy::Direct),
+            crate::parser::RequestProxy::Manual(url) => substitute(url, vars)
+                .map(crate::parser::RequestProxy::Manual)
+                .map_err(map_err),
+        })
+        .transpose()?;
 
     Ok(HttpRequest {
         name: request.name.clone(),
@@ -203,6 +213,12 @@ pub fn substitute_request(
         flags: request.flags,
         save_targets,
         extract: request.extract.clone(),
+        version: request.version,
+        timeout: request.timeout,
+        connection_timeout: request.connection_timeout,
+        proxy,
+        pre_scripts: request.pre_scripts.clone(),
+        response_scripts: request.response_scripts.clone(),
     })
 }
 
@@ -392,6 +408,12 @@ mod tests {
             flags: Default::default(),
             save_targets: vec![],
             extract: vec![],
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: None,
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
         }
     }
 
@@ -473,12 +495,30 @@ mod tests {
             flags: Default::default(),
             save_targets: vec![],
             extract: vec![],
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: Some(crate::parser::RequestProxy::Manual(
+                "https://user:{{token}}@{{proxyHost}}:443".into(),
+            )),
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
         };
-        let v = vars(&[("host", "http://h"), ("token", "t0")]);
+        let v = vars(&[
+            ("host", "http://h"),
+            ("token", "t0"),
+            ("proxyHost", "proxy.test"),
+        ]);
         let resolved = substitute_request(&req, &v).unwrap();
         assert_eq!(resolved.url, "http://h/path");
         assert_eq!(resolved.headers[0].1, "t0");
         assert_eq!(resolved.body.as_deref(), Some("{\"k\":\"t0\"}"));
+        assert_eq!(
+            resolved.proxy,
+            Some(crate::parser::RequestProxy::Manual(
+                "https://user:t0@proxy.test:443".into()
+            ))
+        );
     }
 
     #[test]

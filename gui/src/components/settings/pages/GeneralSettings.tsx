@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Button, Group, SegmentedControl } from "@mantine/core";
+import { Button, Group, Modal, SegmentedControl, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { api } from "../../../api";
 import { LANGUAGES, type UiLanguage } from "../../../i18n/languages";
@@ -49,6 +49,7 @@ function ScriptCacheControl() {
 
 export function GeneralSettings({ draft, patch }: SectionProps) {
   const { t } = useTranslation();
+  const [execConfirmOpen, setExecConfirmOpen] = useState(false);
   const languageValue =
     draft.language === "auto" || LANGUAGES.some((entry) => entry.code === draft.language)
       ? draft.language
@@ -90,6 +91,18 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
           />
         </SettingsRow>
         <SettingsRow
+          label={t("settings.general.scriptTimeout.label")}
+          description={t("settings.general.scriptTimeout.description")}
+        >
+          <SettingsNumberInput
+            label={t("settings.general.scriptTimeout.label")}
+            value={draft.script_timeout_secs}
+            min={1}
+            max={300}
+            onChange={(value) => patch({ script_timeout_secs: value })}
+          />
+        </SettingsRow>
+        <SettingsRow
           label={t("settings.general.idleSave.label")}
           description={t("settings.general.idleSave.description")}
         >
@@ -120,6 +133,15 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
           checked={draft.script_debug}
           onChange={(checked) => patch({ script_debug: checked })}
         />
+        <SettingsSwitch
+          label={t("settings.general.interceptors.scriptExec")}
+          description={t("settings.general.interceptors.scriptExecDescription")}
+          checked={draft.script_exec_enabled}
+          onChange={(checked) => {
+            if (checked) setExecConfirmOpen(true);
+            else patch({ script_exec_enabled: false });
+          }}
+        />
         <SettingsRow
           label={t("settings.general.cache.title")}
           description={t("settings.general.cache.description")}
@@ -127,6 +149,32 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
           <ScriptCacheControl />
         </SettingsRow>
       </SettingsSection>
+
+      <Modal
+        opened={execConfirmOpen}
+        onClose={() => setExecConfirmOpen(false)}
+        title={t("settings.general.interceptors.scriptExecConfirmTitle")}
+        centered
+      >
+        <Stack gap="md">
+          <Text size="sm">{t("settings.general.interceptors.scriptExecConfirmBody")}</Text>
+          <Group justify="flex-end" gap="xs">
+            <Button variant="default" size="xs" onClick={() => setExecConfirmOpen(false)}>
+              {t("common.cancel")}
+            </Button>
+            <Button
+              color="red"
+              size="xs"
+              onClick={() => {
+                patch({ script_exec_enabled: true });
+                setExecConfirmOpen(false);
+              }}
+            >
+              {t("settings.general.interceptors.scriptExecConfirmAction")}
+            </Button>
+          </Group>
+        </Stack>
+      </Modal>
 
       <SettingsSection
         title={t("settings.general.importAppend.title")}

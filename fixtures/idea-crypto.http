@@ -1,0 +1,40 @@
+### JWT signing and verification
+
+< {%
+const token = jwt.sign(
+    { sub: "demo", aud: "httpc" },
+    "demo-secret",
+    { algorithm: "HS256", expiresIn: "1h" }
+);
+request.variables.set("jwt_token", token);
+%}
+GET https://examples.http-client.intellij.net/anything
+Authorization: Bearer {{jwt_token}}
+> {%
+const header = request.headers.findByName("Authorization");
+const token = header.value().replace("Bearer ", "");
+const payload = jwt.verify(token, "demo-secret", {
+    algorithm: "HS256",
+    audience: "httpc"
+});
+client.test("jwt-subject", () => client.assert(payload.sub === "demo"));
+%}
+
+### Hash and HMAC
+
+< {%
+const hash = crypto.sha256().updateWithText("abc").digest().toHex();
+const signature = crypto.hmac.sha256()
+    .withTextSecret("secret")
+    .updateWithText("payload")
+    .digest().toHex();
+request.variables.set("hash", hash);
+request.variables.set("signature", signature);
+%}
+GET https://examples.http-client.intellij.net/anything?hash={{hash}}&signature={{signature}}
+> {%
+client.test("sha256", () => client.assert(
+    crypto.sha256().updateWithText("abc").digest().toHex() ===
+    "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+));
+%}

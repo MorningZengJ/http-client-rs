@@ -35,6 +35,8 @@ function mapKind(kind: CompletionKind): monaco.languages.CompletionItemKind {
       return monaco.languages.CompletionItemKind.Keyword;
     case "variable":
       return monaco.languages.CompletionItemKind.Variable;
+    case "directive":
+      return monaco.languages.CompletionItemKind.Keyword;
   }
 }
 
@@ -52,7 +54,7 @@ export function registerCompletionProvider(): void {
   completionRegistered = true;
 
   monaco.languages.registerCompletionItemProvider(LANGUAGE_ID, {
-    triggerCharacters: ["{", " ", ":", "=", "(", "."],
+    triggerCharacters: ["{", " ", ":", "=", "(", ".", "@"],
     async provideCompletionItems(model, position) {
       const request = ++completionRequest;
       const tab = activeTab(useStore.getState());

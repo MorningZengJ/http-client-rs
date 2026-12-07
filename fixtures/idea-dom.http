@@ -1,0 +1,18 @@
+### XML DOM and XPath
+
+GET https://examples.http-client.intellij.net/xml
+> {%
+const doc = response.body;
+client.test("root", () => client.assert(doc.documentElement.tagName === "root"));
+client.test("xpath", () => client.assert(xpath(doc, "count(//item)") >= 1));
+client.log("first=" + xpath(doc, "string(//item[1])"));
+%}
+
+### HTML DOM
+
+GET https://examples.http-client.intellij.net/html
+> {%
+const title = response.body.getElementsByTagName("title")[0];
+client.test("title", () => client.assert(title != null));
+client.test("body", () => client.assert(response.body.body != null));
+%}

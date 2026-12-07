@@ -1,5 +1,6 @@
 import type { ScriptConsoleEntry } from "../consolePayload";
 import type { FileKind } from "../editor/fileLanguage";
+import type { StreamSession } from "../streamPayload";
 import type {
   AppSettings,
   DeleteOutcome,
@@ -10,6 +11,7 @@ import type {
   RequestSummary,
   RunResult,
   SkinKind,
+  StreamEventDto,
   UndoOutcome,
   WorkspaceNode,
 } from "../types";
@@ -104,6 +106,17 @@ export interface AppState {
    * drives the stripe dot badge.
    */
   scriptConsoleUnread: boolean;
+  /**
+   * Live/recent SSE, NDJSON, WebSocket and GraphQL-over-WebSocket
+   * connections, oldest first. Fed by the backend's `stream-event`
+   * events and only cleared by the Stream panel; messages persist for
+   * the app's lifetime so a finished connection stays inspectable.
+   */
+  streamSessions: StreamSession[];
+  /** Session selected in the Stream panel; null before the first one. */
+  activeStreamId: number | null;
+  /** A stream event arrived while the Stream panel was hidden. */
+  streamUnread: boolean;
   /**
    * `<>` groups to fold once the editor has applied `content` — set by
    * execute() after an auto-insert, consumed (and cleared) by the
@@ -291,7 +304,7 @@ export interface AppState {
    *  tab (split panes pass their own file explicitly). */
   setActiveEnv: (env: string | null, path?: string) => void;
   runSelected: () => Promise<void>;
-  runAll: () => Promise<void>;
+  runAll: (iterate?: string) => Promise<void>;
   /** Append a payload to the script console (revealing the window). */
   openScriptConsole: (state: ScriptConsoleState) => void;
   /** Append a payload to the script console without revealing the
@@ -301,6 +314,16 @@ export interface AppState {
   clearScriptConsole: () => void;
   /** Clear the console unread flag once the panel is on screen. */
   markScriptConsoleRead: () => void;
+  /** Apply one `stream-event` from the Tauri backend. */
+  applyStreamEvent: (event: StreamEventDto) => void;
+  /** Select a live/recent stream in the Stream panel. */
+  selectStream: (id: number | null) => void;
+  /** Optimistically mark a stream closed after `stream_close`. */
+  markStreamClosed: (id: number) => void;
+  /** Drop every stream session (the panel's clear button). */
+  clearStreams: () => void;
+  /** Clear the Stream panel unread flag once it is on screen. */
+  markStreamsRead: () => void;
   /** Run the active interceptor tab's script standalone. */
   runScript: () => Promise<void>;
   /** Re-run a history entry from its source file (re-parsed, current env). */

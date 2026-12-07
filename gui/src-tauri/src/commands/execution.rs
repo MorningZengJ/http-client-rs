@@ -1,7 +1,11 @@
 //! Request and interceptor-script execution.
 
+use std::collections::HashMap;
 use std::path::PathBuf;
+use std::sync::{Arc, Mutex, RwLock};
+use std::time::{SystemTime, UNIX_EPOCH};
 
+use httpc_core::ScriptGlobals;
 use httpc_core::facade::error::ErrorInfo;
 use httpc_core::facade::intercept::{
     InterceptorMode, ScriptLog, ScriptPreviewOptions, ScriptPreviewReport, ScriptTrace,
@@ -10,6 +14,10 @@ use httpc_core::facade::intercept::{
 use httpc_core::facade::run::{
     RunOptions, RunReport, RunResult, parse_var_assignments, run_all_str, run_str,
 };
+use httpc_core::facade::stream::{
+    StreamEvent, StreamHandle, StreamInfo, StreamKind, StreamObserver, StreamObserverHandle,
+};
+use tauri::Emitter;
 
 use crate::context_cache::ContextCache;
 use crate::output_paths;
@@ -18,6 +26,160 @@ use crate::settings::SettingsStore;
 
 use super::ipc::{IpcError, ensure_allowed, file_access_for, validated_roots};
 use super::system::script_cache_dir;
+
+/// Process-scoped `client.global` storage for handler scripts. One
+/// instance lives in Tauri app state for the application's lifetime,
+/// matching IDEA's "cleared on restart" semantics.
+#[derive(Default)]
+pub struct ScriptGlobalsState(pub Arc<RwLock<ScriptGlobals>>);
+
+/// Read-only view of the process-scoped `client.global` store.
+#[derive(Debug, serde::Serialize)]
+pub struct ScriptGlobalsSnapshot {
+    variables: std::collections::BTreeMap<String, String>,
+    headers: Vec<(String, String)>,
+}
+
+#[tauri::command]
+pub fn script_globals(state: tauri::State<'_, ScriptGlobalsState>) -> ScriptGlobalsSnapshot {
+    let globals = state.0.read().unwrap_or_else(|poison| poison.into_inner());
+    ScriptGlobalsSnapshot {
+        variables: globals
+            .variables
+            .iter()
+            .map(|(name, value)| (name.clone(), value.clone()))
+            .collect(),
+        headers: globals.headers.clone(),
+    }
+}
+
+/// Process-scoped handles for live SSE/WebSocket/GraphQL streams. The
+/// Stream tool window uses them to send messages and close connections
+/// after the run that created them has finished.
+#[derive(Default, Clone)]
+pub struct LiveStreamsState(pub Arc<Mutex<HashMap<u64, StreamHandle>>>);
+
+/// Event payload for `stream-event`. Core already serializes
+/// message/error/closed; `Opened` is emitted here because only the host
+/// side has the handle and the run it belongs to.
+#[derive(Clone, serde::Serialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+enum LiveStreamEvent {
+    Opened {
+        id: u64,
+        kind: StreamKind,
+        name: Option<String>,
+        method: String,
+        url: String,
+        at: u64,
+    },
+}
+
+/// Forwards core stream events to the webview and keeps the live handles
+/// so the panel can write to / close a connection later.
+struct TauriStreamObserver {
+    app: tauri::AppHandle,
+    streams: Arc<Mutex<HashMap<u64, StreamHandle>>>,
+}
+
+impl StreamObserver for TauriStreamObserver {
+    fn opened(&self, info: &StreamInfo) {
+        let event = LiveStreamEvent::Opened {
+            id: info.id,
+            kind: info.kind,
+            name: info.name.clone(),
+            method: info.method.clone(),
+            url: info.url.clone(),
+            at: now_ms(),
+        };
+        if let Err(error) = self.app.emit("stream-event", event) {
+            log::warn!("stream-event emit failed: {error}");
+        }
+    }
+
+    fn attach(&self, handle: StreamHandle) {
+        // A stream that ended before it could be attached has nothing to
+        // send/close; do not keep a dead handle around.
+        if handle.is_closed() {
+            return;
+        }
+        self.streams
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(handle.info().id, handle);
+    }
+
+    fn event(&self, event: StreamEvent) {
+        if let StreamEvent::Closed { id, .. } = &event {
+            self.streams
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .remove(id);
+        }
+        if let Err(error) = self.app.emit("stream-event", &event) {
+            log::warn!("stream-event emit failed: {error}");
+        }
+    }
+}
+
+fn now_ms() -> u64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_millis() as u64)
+        .unwrap_or(0)
+}
+
+/// Send one text frame on an open WebSocket/GraphQL stream.
+#[tauri::command]
+pub async fn stream_send(
+    id: u64,
+    text: String,
+    streams: tauri::State<'_, LiveStreamsState>,
+) -> Result<(), IpcError> {
+    let handle = streams
+        .0
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .get(&id)
+        .cloned()
+        .ok_or_else(|| IpcError::new("stream_closed", "the stream is not open"))?;
+    handle
+        .send(text)
+        .await
+        .map_err(|message| IpcError::new("stream_closed", message))
+}
+
+/// Close a live stream. Idempotent: a connection that already ended is
+/// not an error (the panel may race with the server).
+#[tauri::command]
+pub fn stream_close(id: u64, streams: tauri::State<'_, LiveStreamsState>) -> Result<(), IpcError> {
+    let handle = streams
+        .0
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .remove(&id);
+    if let Some(handle) = handle {
+        handle.close();
+    }
+    Ok(())
+}
+
+/// Close every live stream. The frontend calls this on startup so a
+/// webview reload cannot leave backend connections without a panel
+/// (during development hot reload, for example).
+#[tauri::command]
+pub fn stream_close_all(streams: tauri::State<'_, LiveStreamsState>) {
+    let handles: Vec<StreamHandle> = streams
+        .0
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .drain()
+        .map(|(_, handle)| handle)
+        .collect();
+    for handle in handles {
+        handle.close();
+    }
+}
 
 /// Payload of a `run` invocation. Bundled so the command keeps a
 /// manageable signature as parameters grow (all field names are single
@@ -31,6 +193,9 @@ pub struct RunRequest {
     pub all: bool,
     pub environment: Option<String>,
     pub vars: Vec<String>,
+    /// Optional JSON-array variable to iterate over (requires `all`).
+    #[serde(default)]
+    pub iterate: Option<String>,
     /// Mounted workspace roots (absolute paths) — needed to resolve
     /// settings-relative output directories.
     #[serde(default)]
@@ -62,6 +227,8 @@ pub async fn run(
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
     cache: tauri::State<'_, ContextCache>,
+    script_globals: tauri::State<'_, ScriptGlobalsState>,
+    live_streams: tauri::State<'_, LiveStreamsState>,
     app: tauri::AppHandle,
 ) -> Result<RunOutcome, IpcError> {
     ensure_allowed(&request.path, "read", &settings, &policy)?;
@@ -74,6 +241,7 @@ pub async fn run(
         environment,
         vars,
         roots,
+        iterate,
     } = request;
     let cli_vars = parse_var_assignments(&vars)?;
     let file_path = PathBuf::from(&path);
@@ -81,7 +249,14 @@ pub async fn run(
     let mut file_access = file_access_for(&file_path, &roots);
     // Copy just the transport/output-relevant bits before any await; the
     // full AppSettings (including `ignored_dirs`) need not be cloned.
-    let (exec, interceptors, output_resolution, trace_scripts) = {
+    let (
+        exec,
+        interceptors,
+        output_resolution,
+        trace_scripts,
+        script_timeout_secs,
+        script_exec_enabled,
+    ) = {
         let snapshot = settings.snapshot();
         let interceptors = InterceptorMode::from_enabled(snapshot.interceptors_enabled);
         let resolution = snapshot.response_output.enabled.then(|| {
@@ -92,6 +267,8 @@ pub async fn run(
             interceptors,
             resolution,
             snapshot.script_debug,
+            snapshot.script_timeout_secs.max(1),
+            snapshot.script_exec_enabled,
         )
     };
     // The configured output directory is an approved target: it was
@@ -121,6 +298,14 @@ pub async fn run(
         auto_save_dir,
         trace_scripts,
         file_access: Some(file_access),
+        script_globals: Some(Arc::clone(&script_globals.0)),
+        stream_observer: Some(StreamObserverHandle::new(TauriStreamObserver {
+            app: app.clone(),
+            streams: Arc::clone(&live_streams.0),
+        })),
+        script_timeout: Some(std::time::Duration::from_secs(script_timeout_secs)),
+        script_exec_enabled,
+        iteration_variable: iterate,
     };
 
     let report = if all {

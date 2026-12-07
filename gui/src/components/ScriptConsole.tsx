@@ -1,14 +1,16 @@
-import { useEffect, useRef, type ReactElement, type UIEvent } from "react";
-import { IconTrash } from "@tabler/icons-react";
+import { useEffect, useRef, useState, type ReactElement, type UIEvent } from "react";
+import { IconBraces, IconTrash } from "@tabler/icons-react";
+import { Modal, Stack, Text } from "@mantine/core";
 import { useTranslation } from "react-i18next";
 import { useVirtualizer } from "@tanstack/react-virtual";
+import { api } from "../api";
 import { useStore } from "../store";
 import type { ScriptConsoleEntry } from "../consolePayload";
 import { statusClass } from "../format";
 import { formatFrame, isLocalFrame, traceSummaryText } from "../scriptDebug";
 import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
 import { LogsView } from "./LogsView";
-import type { RunErrorDto, ScriptFrame, ScriptTrace } from "../types";
+import type { RunErrorDto, ScriptFrame, ScriptGlobalsSnapshot, ScriptTrace } from "../types";
 
 /** Scroll positions closer than this to the bottom count as "pinned";
  *  new entries only auto-scroll while pinned, so reading history is
@@ -32,6 +34,8 @@ export function ScriptConsole(): ReactElement {
   const entries = useStore((s) => s.scriptConsole);
   const clear = useStore((s) => s.clearScriptConsole);
   const markRead = useStore((s) => s.markScriptConsoleRead);
+  const [globalsOpen, setGlobalsOpen] = useState(false);
+  const [globals, setGlobals] = useState<ScriptGlobalsSnapshot | null>(null);
   const scrollRef = useRef<HTMLDivElement | null>(null);
   // True while the viewport hugs the bottom; scroll events update it,
   // entry updates consume it (see the effect below).
@@ -77,6 +81,21 @@ export function ScriptConsole(): ReactElement {
           <button
             type="button"
             className="panel-btn"
+            title={t("console.globals")}
+            onClick={() => {
+              setGlobalsOpen(true);
+              setGlobals(null);
+              void api
+                .scriptGlobals()
+                .then(setGlobals)
+                .catch(() => setGlobals({ variables: {}, headers: [] }));
+            }}
+          >
+            <IconBraces size={16} />
+          </button>
+          <button
+            type="button"
+            className="panel-btn"
             title={t("common.clearAll")}
             disabled={entries.length === 0}
             onClick={() => {
@@ -109,6 +128,56 @@ export function ScriptConsole(): ReactElement {
           entries.map((entry, index) => <ConsoleEntryBlock key={index} entry={entry} />)
         )}
       </div>
+      <Modal
+        opened={globalsOpen}
+        onClose={() => setGlobalsOpen(false)}
+        title={t("console.globalsTitle")}
+        centered
+        size="lg"
+      >
+        {globals === null ? (
+          <Text size="sm" c="dimmed">
+            {t("common.loading")}
+          </Text>
+        ) : (
+          <Stack gap="md">
+            <div>
+              <div className="script-section-title">{t("console.globalsVariables")}</div>
+              {Object.keys(globals.variables).length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  {t("console.globalsEmpty")}
+                </Text>
+              ) : (
+                <div className="globals-table">
+                  {Object.entries(globals.variables).map(([name, value]) => (
+                    <div className="globals-row" key={name}>
+                      <code>{name}</code>
+                      <span>{value}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+            <div>
+              <div className="script-section-title">{t("console.globalsHeaders")}</div>
+              {globals.headers.length === 0 ? (
+                <Text size="sm" c="dimmed">
+                  {t("console.globalsEmpty")}
+                </Text>
+              ) : (
+                <div className="globals-table">
+                  {globals.headers.map(([name, value], index) => (
+                    <div className="globals-row" key={`${name}-${index}`}>
+                      <code>{name}</code>
+                      <span>{value}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
+          </Stack>
+        )}
+      </Modal>
     </div>
   );
 }
@@ -140,6 +209,20 @@ function ConsoleEntryBlock({ entry }: { entry: ScriptConsoleEntry }): ReactEleme
                 {run.label}
               </span>
               <span className={`sum-status ${statusClass(run.status)}`}>{run.status}</span>
+              {run.tests.length > 0 && (
+                <span
+                  className={
+                    run.tests.every((test) => test.passed)
+                      ? "script-test-count ok"
+                      : "script-test-count failed"
+                  }
+                >
+                  {t("console.testsCount", {
+                    passed: run.tests.filter((test) => test.passed).length,
+                    total: run.tests.length,
+                  })}
+                </span>
+              )}
             </div>
             {run.traces.length > 0 && (
               <div className="script-section">
@@ -157,6 +240,29 @@ function ConsoleEntryBlock({ entry }: { entry: ScriptConsoleEntry }): ReactEleme
                   <div className="script-section-title">{t("console.output")}</div>
                 )}
                 <LogsView logs={run.logs} />
+              </div>
+            )}
+            {run.tests.length > 0 && (
+              <div className="script-section">
+                <div className="script-section-title">{t("console.tests")}</div>
+                <div className="script-tests">
+                  {run.tests.map((test, index) => (
+                    <div
+                      className={
+                        test.passed
+                          ? "script-test script-test-passed"
+                          : "script-test script-test-failed"
+                      }
+                      key={`${test.name}-${index}`}
+                    >
+                      <span className="script-test-mark" aria-hidden>
+                        {test.passed ? "✓" : "✕"}
+                      </span>
+                      <span className="script-test-name">{test.name}</span>
+                      {test.message && <span className="script-test-message">{test.message}</span>}
+                    </div>
+                  ))}
+                </div>
               </div>
             )}
           </div>

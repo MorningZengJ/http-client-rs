@@ -74,6 +74,10 @@ interface RawBlock {
   bodyEnd: number | null;
   runs: RawRun[];
   error: string | null;
+  /** Contains `< {% ... %}` / `> {% ... %}`; preserve the block verbatim. */
+  hasScripts: boolean;
+  /** WebSocket/GraphQL body: protocol frames or a query, not JSON/form. */
+  opaqueBody: boolean;
 }
 
 interface RefGroup {
@@ -118,6 +122,38 @@ function isExtractDirective(line: string): boolean {
   const eq = rest.indexOf("=");
   if (eq < 0) return false;
   return rest.slice(0, eq).trim() !== "" && rest.slice(eq + 1).trim() !== "";
+}
+
+/** `< {% ... %}` / `> {% ... %}` / `={% ... %}` opener, mirroring the Rust parser. */
+function scriptStart(line: string): "pre" | "response" | "common" | null {
+  const trimmed = line.trimStart();
+  let kind: "pre" | "response" | "common";
+  let rest: string;
+  if (trimmed.startsWith("<") && !trimmed.startsWith("<>")) {
+    kind = "pre";
+    rest = trimmed.slice(1);
+  } else if (trimmed.startsWith(">") && !trimmed.startsWith(">>")) {
+    kind = "response";
+    rest = trimmed.slice(1);
+  } else if (trimmed.startsWith("=") && !trimmed.startsWith("==")) {
+    kind = "common";
+    rest = trimmed.slice(1);
+  } else {
+    return null;
+  }
+  if (!rest.trimStart().startsWith("{%")) return null;
+  return kind;
+}
+
+/** Index of the line closing the script opened at `start` (or EOF). */
+function scriptEnd(lines: string[], start: number): number {
+  const trimmed = lines[start].trimStart();
+  const rest = trimmed.slice(1);
+  if (rest.trimStart().slice(2).trimEnd().endsWith("%}")) return start;
+  for (let i = start + 1; i < lines.length; i += 1) {
+    if (lines[i].trimEnd().endsWith("%}")) return i;
+  }
+  return lines.length - 1;
 }
 
 function isStructuralDirective(line: string): boolean {
@@ -176,11 +212,21 @@ function parseBlock(lines: string[], start: number, end: number, heading: number
     bodyEnd: null,
     runs: [],
     error: null,
+    hasScripts: false,
+    opaqueBody: false,
   };
 
   // Phase 1: skip blanks/comments/directives, then find the request line.
+  const noteScript = (index: number): number => {
+    block.hasScripts = true;
+    return scriptEnd(lines, index);
+  };
   let i = heading !== null ? heading + 1 : start;
   while (i < end) {
+    if (scriptStart(lines[i]) !== null) {
+      i = noteScript(i) + 1;
+      continue;
+    }
     if (isBlank(lines[i]) || isConsumedLine(lines[i])) {
       i += 1;
       continue;
@@ -196,10 +242,17 @@ function parseBlock(lines: string[], start: number, end: number, heading: number
   }
   if (i >= end) return block;
   block.requestLine = i;
+  // WebSocket frames (`===`) and GraphQL queries are protocol data, not
+  // JSON/form bodies; preserve them instead of reporting an unknown body.
+  block.opaqueBody = /^(WEBSOCKET|GRAPHQL)\b/i.test(lines[i].trimStart());
   i += 1;
 
   // Phase 2: headers until the first blank line.
   while (i < end) {
+    if (scriptStart(lines[i]) !== null) {
+      i = noteScript(i) + 1;
+      continue;
+    }
     if (isBlank(lines[i])) {
       block.bodyMarker = i;
       break;
@@ -231,7 +284,12 @@ function parseBlock(lines: string[], start: number, end: number, heading: number
 
   // Body-section start: skip blanks/comments/directives.
   let bodyFirst = block.bodyMarker + 1;
-  while (bodyFirst < end && (isBlank(lines[bodyFirst]) || isConsumedLine(lines[bodyFirst]))) {
+  while (bodyFirst < end) {
+    if (scriptStart(lines[bodyFirst]) !== null) {
+      bodyFirst = noteScript(bodyFirst) + 1;
+      continue;
+    }
+    if (!isBlank(lines[bodyFirst]) && !isConsumedLine(lines[bodyFirst])) break;
     bodyFirst += 1;
   }
   if (bodyFirst >= end) return block;
@@ -247,6 +305,7 @@ function parseBlock(lines: string[], start: number, end: number, heading: number
   let last = end - 1;
   while (last >= bodyFirst && isBlank(lines[last])) last -= 1;
   block.bodyEnd = last;
+  if (block.opaqueBody) return block;
 
   const contentTypes: string[] = [];
   for (const header of block.headerLines) {
@@ -280,6 +339,14 @@ function parseBlock(lines: string[], start: number, end: number, heading: number
 
   let runStart = -1;
   for (let k = bodyFirst; k <= last; k += 1) {
+    if (scriptStart(lines[k]) !== null) {
+      if (runStart >= 0) {
+        pushRun(runStart, k - 1);
+        runStart = -1;
+      }
+      k = noteScript(k);
+      continue;
+    }
     if (isStructuralDirective(lines[k])) {
       if (runStart >= 0) {
         pushRun(runStart, k - 1);
@@ -298,9 +365,18 @@ function parseBlocks(lines: string[]): RawBlock[] {
   const blocks: RawBlock[] = [];
   let start = 0;
   let heading: number | null = null;
-  for (let i = 0; i <= lines.length; i += 1) {
+  let i = 0;
+  while (i <= lines.length) {
+    // A `###` inside a `{% ... %}` block is JavaScript, not a separator.
+    if (i < lines.length && scriptStart(lines[i]) !== null) {
+      i = scriptEnd(lines, i) + 1;
+      continue;
+    }
     const separator = i < lines.length && lines[i].startsWith("###");
-    if (!separator && i < lines.length) continue;
+    if (!separator && i < lines.length) {
+      i += 1;
+      continue;
+    }
     if (i > start || heading !== null) {
       blocks.push(parseBlock(lines, start, i, heading));
     }
@@ -308,6 +384,7 @@ function parseBlocks(lines: string[]): RawBlock[] {
       start = i;
       heading = i;
     }
+    i += 1;
   }
   return blocks;
 }
@@ -386,8 +463,9 @@ function renderBlock(
   formatted: Map<number, string[]>,
   lastInFile: boolean,
 ): { lines: string[]; refGroups: RefGroup[] } {
-  // A block that does not parse is preserved verbatim.
-  if (block.error !== null || block.requestLine === null) {
+  // A block that does not parse, or contains handler scripts, is
+  // preserved verbatim: script internals are opaque to the formatter.
+  if (block.error !== null || block.requestLine === null || block.hasScripts) {
     return { lines: lines.slice(block.start, block.end), refGroups: [] };
   }
 
@@ -574,6 +652,13 @@ export async function formatHttpDocument(
   const formatted = new Map<number, string[]>();
   for (const block of scoped) {
     if (block.error !== null) continue;
+    if (block.hasScripts) {
+      skipped.push({
+        line: block.start + 1,
+        reason: i18n.t("editor.formatter.scriptsUnsupported"),
+      });
+      continue;
+    }
     for (const run of block.runs) {
       if (run.skip !== null) {
         skipped.push({ line: run.start + 1, reason: run.skip });

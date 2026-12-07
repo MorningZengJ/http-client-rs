@@ -18,6 +18,7 @@ import type {
   VariableEnvironment,
   WatchReport,
   WorkspaceNode,
+  ScriptGlobalsSnapshot,
 } from "./types";
 
 /** Structured error from a Tauri command (mirrors Rust `IpcError`). */
@@ -145,6 +146,7 @@ export const api = {
     environment: string | null;
     vars?: string[];
     roots: string[];
+    iterate?: string | null;
   }): Promise<RunOutcome> {
     return call<RunOutcome>("run", {
       request: {
@@ -156,6 +158,7 @@ export const api = {
         environment: options.environment,
         vars: options.vars ?? [],
         roots: options.roots,
+        iterate: options.iterate ?? null,
       },
     });
   },
@@ -301,6 +304,26 @@ export const api = {
   /** Persist the whole settings tree. */
   saveSettings(settings: AppSettings): Promise<void> {
     return call<void>("save_settings", { settings });
+  },
+
+  /** Process-scoped `client.global` variables and headers. */
+  scriptGlobals(): Promise<ScriptGlobalsSnapshot> {
+    return call<ScriptGlobalsSnapshot>("script_globals");
+  },
+
+  /** Send one frame on a live WebSocket/GraphQL stream. */
+  streamSend(id: number, text: string): Promise<void> {
+    return call<void>("stream_send", { id, text });
+  },
+
+  /** Close a live stream; already-closed ids are a no-op. */
+  streamClose(id: number): Promise<void> {
+    return call<void>("stream_close", { id });
+  },
+
+  /** Close every backend stream (webview reload cleanup). */
+  streamCloseAll(): Promise<void> {
+    return call<void>("stream_close_all");
   },
 
   /** Wipe the interceptor script cache (online modules + stripped TS). */

@@ -1,5 +1,6 @@
 import {
   IconBell,
+  IconBroadcast,
   IconExchange,
   IconFolders,
   IconList,
@@ -17,7 +18,8 @@ import {
  * The zustand store and its persistence live in `./store`.
  */
 
-export type ToolId = "workspace" | "requests" | "response" | "notifications" | "console";
+export type ToolId =
+  "workspace" | "requests" | "response" | "notifications" | "console" | "streams";
 export type EdgeId = "left" | "right" | "bottom";
 export type ZoneId =
   "leftTop" | "leftBottom" | "rightTop" | "rightBottom" | "bottomLeft" | "bottomRight";
@@ -115,6 +117,13 @@ export const TOOLS = {
     icon: IconTerminal,
     defaultZone: "bottomRight",
   },
+  // Live SSE/NDJSON/WebSocket frames and the composer for sending on an
+  // open WebSocket. Hidden until the first stream opens (stripe badge).
+  streams: {
+    titleKey: "layout.tools.streams",
+    icon: IconBroadcast,
+    defaultZone: "bottomRight",
+  },
 } as const satisfies Record<ToolId, { titleKey: string; icon: TablerIcon; defaultZone: ZoneId }>;
 
 export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
@@ -122,7 +131,7 @@ export const TOOL_IDS = Object.keys(TOOLS) as ToolId[];
 /** Tools that land hidden when a payload (or a fresh install) says nothing
  *  about them — discovered via the stripe unread badge instead of eating
  *  dock space up front. Explicit true/false in the payload still wins. */
-const HIDDEN_BY_DEFAULT: readonly ToolId[] = ["notifications", "console"];
+const HIDDEN_BY_DEFAULT: readonly ToolId[] = ["notifications", "console", "streams"];
 const isDefaultVisible = (id: ToolId) => !HIDDEN_BY_DEFAULT.includes(id);
 
 export const REQ_VIEWS = ["headers", "body", "cookies"] as const;

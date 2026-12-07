@@ -15,14 +15,20 @@ dbg_macro = "warn"
 todo = "warn"
 unimplemented = "warn"
 
+[workspace.lints.rust]
+# reqwest's experimental HTTP/3 support is opt-in via this cfg (set in
+# `.cargo/config.toml`). Declare it so `cfg(reqwest_unstable)` in our
+# sources does not trip `unexpected_cfgs`.
+unexpected_cfgs = { level = "warn", check-cfg = ["cfg(reqwest_unstable)"] }
+
 [workspace.dependencies]
-reqwest = { version = "0.13", features = ["json", "gzip", "socks", "cookies"] }
+reqwest = { version = "0.13", features = ["json", "gzip", "socks", "cookies", "http3", "stream"] }
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 thiserror = "2"
 anyhow = "1"
 clap = { version = "4.6", features = ["derive"] }
-tokio = { version = "1", features = ["macros", "rt-multi-thread", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "time", "process", "io-util", "sync"] }
 colored = "3.1"
 rand = "0.10"
 uuid = { version = "1.29", features = ["v4"] }
@@ -44,6 +50,35 @@ toml = "0.9"
 # YAML parsing for `.headers.yml|yaml` — serde-based, pure Rust,
 # deserialization only (no serialize/emitter needed).
 serde-saphyr = { version = "2.2", default-features = false, features = ["deserialize"] }
+# XPath 1.0 for `> name = xpath.…` extraction and the `xpath()` script
+# helper. Pure Rust, no system libraries; isolated behind one module so a
+# future replacement touches only that module.
+sxd-document = "0.3"
+sxd-xpath = "0.4"
+# HTML5 parsing for the DOM facade (implicit html/head/body, entities,
+# raw-text elements). `markup5ever_rcdom` provides the mutable tree.
+html5ever = "0.40"
+markup5ever_rcdom = "0.40"
+# Streaming response bodies / WebSocket frames for handler scripts.
+futures-util = "0.3"
+tokio-tungstenite = { version = "0.30", features = ["rustls-tls-webpki-roots"] }
+# Custom WebSocket transports: proxy tunnels and the insecure TLS opt-in.
+tokio-rustls = "0.26"
+rustls = { version = "0.23", features = ["aws_lc_rs"] }
+webpki-roots = "0.26"
+tokio-socks = "0.5"
+# Crypto for handler scripts (`crypto.*`, `crypto.subtle`, `jwt.*`).
+# RustCrypto primitives are pure Rust and share the same digest stack.
+md-5 = "0.11"
+sha1 = "0.11"
+sha2 = "0.11"
+sha3 = "0.12"
+hmac = "0.13"
+rsa = { version = "0.10", features = ["pkcs1v15"] }
+p256 = "0.14"
+p384 = "0.14"
+p521 = "0.14"
+base64 = "0.23"
 
 # Desktop shell and GUI-only dependencies. Keeping the versions here makes
 # member manifests declarative and avoids drift between crates.

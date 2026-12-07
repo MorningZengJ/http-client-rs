@@ -202,6 +202,9 @@ describe("matchCommand", () => {
     expect(
       matchCommand(keyEvent({ key: "5", code: "Digit5", altKey: true }), "global", keymap),
     ).toBe("tool_console");
+    expect(
+      matchCommand(keyEvent({ key: "6", code: "Digit6", altKey: true }), "global", keymap),
+    ).toBe("tool_streams");
     expect(matchCommand(keyEvent({ key: "y", ctrlKey: true }), "global", keymap)).toBe(
       "workspace_redo_delete",
     );

@@ -20,7 +20,7 @@ export interface RunSlice {
   /** A request batch or standalone script run is in flight. */
   running: boolean;
   runSelected: () => Promise<void>;
-  runAll: () => Promise<void>;
+  runAll: (iterate?: string) => Promise<void>;
   /** Run the active interceptor tab's script standalone. */
   runScript: () => Promise<void>;
   /** Re-run a history entry from its source file. */
@@ -52,6 +52,8 @@ export function createRunSlice(set: RunSet, get: RunGet, deps: RunDeps): RunSlic
      * active http tab exactly as before.
      */
     target?: { path: string; content: string; environment: string | null };
+    /** JSON-array variable to iterate over (run-all only). */
+    iterate?: string;
   }): Promise<void> {
     const { running, offline } = get();
     const target = options.target;
@@ -99,6 +101,7 @@ export function createRunSlice(set: RunSet, get: RunGet, deps: RunDeps): RunSlic
         all: options.all,
         environment,
         roots: [...get().workspaceRoots],
+        iterate: options.iterate ?? null,
       });
       const { results, error, pending_logs, pending_traces } = outcome;
       if (error) {
@@ -212,7 +215,9 @@ export function createRunSlice(set: RunSet, get: RunGet, deps: RunDeps): RunSlic
       // `###` name, else method+URL as sent) and point the
       // Request/Response panels at this batch.
       const { next, selectedId } = upsertHistory(get().history, path, basename(path), results);
-      set({ history: next, selectedHistoryId: selectedId });
+      // An all-`@no-log` batch produces no row; keep the current selection
+      // instead of clearing the Request/Response panels.
+      set(selectedId ? { history: next, selectedHistoryId: selectedId } : { history: next });
       persistHistory(next);
       // `>>` files and session values may have changed; re-analyze.
       deps.scheduleRefresh(path);
@@ -243,8 +248,8 @@ export function createRunSlice(set: RunSet, get: RunGet, deps: RunDeps): RunSlic
       return selected ? execute({ index: selected.index, all: false }) : execute({ all: false });
     },
 
-    runAll() {
-      return execute({ all: true });
+    runAll(iterate?: string) {
+      return execute({ all: true, iterate });
     },
 
     /** Run the active interceptor tab's script standalone: save the
