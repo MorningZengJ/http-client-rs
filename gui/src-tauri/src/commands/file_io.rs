@@ -2,10 +2,11 @@
 
 use std::path::{Path, PathBuf};
 
+use httpc_core::facade::http as parser;
 use httpc_core::facade::run::load_environments;
-use httpc_core::parser;
 
 use crate::context_cache::ContextCache;
+use crate::header_rules_cache::HeaderRulesCache;
 use crate::output_paths;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
@@ -19,7 +20,7 @@ const MAX_EDITOR_FILE_BYTES: u64 = 16 * 1024 * 1024;
 const MAX_EXTERNAL_CHECK_BYTES: u64 = 32 * 1024 * 1024;
 
 /// One entry of the request list.
-#[derive(serde::Serialize)]
+#[derive(Debug, serde::Serialize)]
 pub struct RequestSummary {
     pub index: usize,
     pub name: Option<String>,
@@ -65,6 +66,11 @@ pub async fn open_file(
     policy: tauri::State<'_, PathPolicy>,
 ) -> Result<OpenedFile, IpcError> {
     ensure_allowed(&path, "read", &settings, &policy)?;
+    open_file_inner(path).await
+}
+
+/// Validation-free core of [`open_file`] (unit tests call this).
+async fn open_file_inner(path: String) -> Result<OpenedFile, IpcError> {
     tokio::task::spawn_blocking(move || -> Result<OpenedFile, IpcError> {
         let file_path = PathBuf::from(&path);
         let content =
@@ -115,23 +121,30 @@ pub async fn index_response_refs(
     ensure_allowed(&path, "read", &settings, &policy)?;
     let output = settings.snapshot().response_output.clone();
     let roots = validated_roots(&roots, &settings, &policy)?;
-    tokio::task::spawn_blocking(move || -> Result<_, IpcError> {
-        let http_path = PathBuf::from(&path);
-        let dirs = output_paths::configured_dirs(&output, &http_path, &roots);
-        let mut index = std::collections::BTreeMap::new();
-        for reference in parser::response_reference_paths(&content) {
-            // Only literal bare names can be matched by directory; the
-            // regular jump resolver handles templated/path references.
-            if reference.contains("{{") || !output_paths::is_bare_filename(&reference) {
-                continue;
-            }
-            if let Some(found) = output_paths::find_output_file(&reference, &dirs) {
-                index.insert(reference, found.to_string_lossy().into_owned());
-            }
+    tokio::task::spawn_blocking(move || index_response_refs_inner(&path, &content, &output, &roots))
+        .await?
+}
+
+fn index_response_refs_inner(
+    path: &str,
+    content: &str,
+    output: &crate::settings::ResponseOutputSettings,
+    roots: &[PathBuf],
+) -> Result<std::collections::BTreeMap<String, String>, IpcError> {
+    let http_path = PathBuf::from(path);
+    let dirs = output_paths::configured_dirs(output, &http_path, roots);
+    let mut index = std::collections::BTreeMap::new();
+    for reference in parser::response_reference_paths(content) {
+        // Only literal bare names can be matched by directory; the
+        // regular jump resolver handles templated/path references.
+        if reference.contains("{{") || !output_paths::is_bare_filename(&reference) {
+            continue;
         }
-        Ok(index)
-    })
-    .await?
+        if let Some(found) = output_paths::find_output_file(&reference, &dirs) {
+            index.insert(reference, found.to_string_lossy().into_owned());
+        }
+    }
+    Ok(index)
 }
 
 /// Result of a version-checked write. `Conflict` carries the current
@@ -189,6 +202,7 @@ pub async fn save_file(
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
     cache: tauri::State<'_, ContextCache>,
+    rules_cache: tauri::State<'_, HeaderRulesCache>,
 ) -> Result<SaveOutcome, IpcError> {
     ensure_allowed(&path, "write", &settings, &policy)?;
     let outcome = save_file_inner(path, content, expected_content)
@@ -197,6 +211,8 @@ pub async fn save_file(
     // The saved file may be an environment/session file opened in the
     // editor; drop cached context so the next diagnostics call rereads.
     cache.clear();
+    // It may also be a `.headers.*` file: drop cached rules too.
+    rules_cache.clear();
     Ok(outcome)
 }
 
@@ -252,10 +268,12 @@ pub async fn create_file(
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
     cache: tauri::State<'_, ContextCache>,
+    rules_cache: tauri::State<'_, HeaderRulesCache>,
 ) -> Result<(), IpcError> {
     ensure_allowed(&path, "write", &settings, &policy)?;
     create_file_inner(path, content).await?;
     cache.clear();
+    rules_cache.clear();
     Ok(())
 }
 
@@ -505,6 +523,108 @@ mod tests {
                 .expect("missing is not an error"),
             None
         );
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn open_file_inner_returns_content_requests_and_environments() {
+        let root = temp_workspace("open-file");
+        let target = root.join("a.http");
+        let content = "### One\nGET https://example.com/one\n";
+        fs::write(&target, content).unwrap();
+        fs::write(
+            root.join(httpc_core::facade::run::SHARED_ENV_FILE),
+            r#"{"dev": {"a": "1"}, "prod": {"a": "2"}}"#,
+        )
+        .unwrap();
+
+        let opened = open_file_inner(target.to_string_lossy().into_owned())
+            .await
+            .expect("open succeeds");
+
+        assert_eq!(opened.content, content);
+        assert_eq!(opened.requests.len(), 1);
+        assert_eq!(opened.requests[0].name.as_deref(), Some("One"));
+        assert_eq!(opened.environments, vec!["dev", "prod"]);
+        assert!(opened.active_environment.is_none(), "two environments");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn open_file_inner_auto_selects_one_environment_and_keeps_broken_buffers() {
+        let root = temp_workspace("open-file-broken");
+        let target = root.join("a.http");
+        fs::write(&target, "GET http://a/\nnot-a-header\n").unwrap();
+        fs::write(
+            root.join(httpc_core::facade::run::SHARED_ENV_FILE),
+            r#"{"dev": {"a": "1"}}"#,
+        )
+        .unwrap();
+
+        let opened = open_file_inner(target.to_string_lossy().into_owned())
+            .await
+            .expect("a mid-edit file still opens");
+
+        assert!(
+            opened.requests.is_empty(),
+            "unparsable buffers keep an empty request list"
+        );
+        assert_eq!(opened.environments, vec!["dev"]);
+        assert_eq!(opened.active_environment.as_deref(), Some("dev"));
+        assert_eq!(opened.content, "GET http://a/\nnot-a-header\n");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[tokio::test]
+    async fn open_file_inner_reports_a_missing_file() {
+        let root = temp_workspace("open-file-missing");
+        let error = open_file_inner(root.join("nope.http").to_string_lossy().into_owned())
+            .await
+            .err()
+            .expect("missing files are errors");
+        assert_eq!(error.code, "io");
+
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn index_response_refs_indexes_only_existing_bare_names() {
+        let root = temp_workspace("index-refs");
+        let http = root.join("a.http");
+        fs::write(&http, "GET http://x/\n").unwrap();
+        let found = root.join("a.json");
+        fs::write(&found, "{}").unwrap();
+        fs::create_dir_all(root.join("sub")).unwrap();
+        fs::write(root.join("sub/b.json"), "{}").unwrap();
+
+        let content = "GET http://x/\n\
+                       <> a.json\n\
+                       <> {{tpl}}.json\n\
+                       <> sub/b.json\n\
+                       <> missing.json\n";
+        let output = crate::settings::ResponseOutputSettings {
+            enabled: true,
+            dir: root.to_string_lossy().into_owned(),
+            rules: Vec::new(),
+        };
+        let index = index_response_refs_inner(
+            &http.to_string_lossy(),
+            content,
+            &output,
+            std::slice::from_ref(&root),
+        )
+        .unwrap();
+
+        assert_eq!(index.len(), 1);
+        assert_eq!(
+            index.get("a.json").map(String::as_str),
+            Some(found.to_string_lossy().as_ref())
+        );
+        assert!(!index.contains_key("sub/b.json"));
+        assert!(!index.contains_key("missing.json"));
 
         let _ = fs::remove_dir_all(&root);
     }

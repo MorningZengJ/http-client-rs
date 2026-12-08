@@ -561,3 +561,72 @@ mod tests {
         assert!(spawn.op.uses_shell(&spawn.options.shell));
     }
 }
+
+#[cfg(test)]
+mod envelope_and_quote_tests {
+    use super::*;
+
+    #[test]
+    fn envelope_base64_encodes_output_and_carries_flags() {
+        let result = ProcessResult {
+            pid: Some(7),
+            status: Some(0),
+            signal: None,
+            stdout: b"hello".to_vec(),
+            stderr: b"oops".to_vec(),
+            timed_out: true,
+            max_buffer_exceeded: false,
+            error: Some("detail".to_string()),
+        };
+        let json = envelope(&result);
+        assert_eq!(json["pid"], 7);
+        assert_eq!(json["status"], 0);
+        assert_eq!(json["stdout"], STANDARD.encode(b"hello"));
+        assert_eq!(json["stderr"], STANDARD.encode(b"oops"));
+        assert_eq!(json["timedOut"], true);
+        assert_eq!(json["maxBufferExceeded"], false);
+        assert_eq!(json["error"], "detail");
+    }
+
+    #[test]
+    fn disabled_envelope_explains_the_setting() {
+        let json = disabled_envelope();
+        let error = json["error"].as_str().expect("error");
+        assert!(error.contains("disabled"), "{error}");
+        assert!(error.contains("Settings"), "{error}");
+    }
+
+    #[test]
+    fn env_values_accept_scalars_and_skip_null() {
+        assert_eq!(env_value(&json!("x")), Some("x".to_string()));
+        assert_eq!(env_value(&json!(5)), Some("5".to_string()));
+        assert_eq!(env_value(&json!(true)), Some("true".to_string()));
+        assert_eq!(env_value(&JsonValue::Null), None);
+    }
+
+    #[test]
+    fn cmd_shell_detection_uses_the_file_name() {
+        assert!(is_cmd_shell("cmd"));
+        assert!(is_cmd_shell("C:/Windows/System32/cmd.exe"));
+        assert!(!is_cmd_shell("/bin/sh"));
+        assert!(!default_shell().is_empty());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_quoting_handles_empty_spaces_and_quotes() {
+        assert_eq!(quote_arg(""), "\"\"");
+        assert_eq!(quote_arg("plain"), "plain");
+        assert_eq!(quote_arg("a b"), "\"a b\"");
+        assert_eq!(quote_arg("a\"b"), "\"a\\\"b\"");
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn unix_quoting_handles_empty_spaces_and_quotes() {
+        assert_eq!(quote_arg(""), "''");
+        assert_eq!(quote_arg("plain"), "plain");
+        assert_eq!(quote_arg("a b"), "'a b'");
+        assert_eq!(quote_arg("a'b"), "'a'\''b'");
+    }
+}

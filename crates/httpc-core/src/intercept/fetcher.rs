@@ -127,3 +127,107 @@ pub type SharedFetcher = Arc<dyn HttpFetcher>;
 pub fn fetcher_for(options: &ExecOptions) -> Result<SharedFetcher> {
     Ok(Arc::new(ReqwestFetcher::new(options)?))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::exec::{ExecOptions, ProxySetting};
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    fn spawn_server() -> (u16, std::thread::JoinHandle<()>) {
+        let listener = TcpListener::bind("127.0.0.1:0").expect("bind fetcher server");
+        let port = listener.local_addr().expect("addr").port();
+        let handle = std::thread::spawn(move || {
+            for _ in 0..2 {
+                let Ok((mut stream, _)) = listener.accept() else {
+                    break;
+                };
+                let mut buf = [0u8; 4096];
+                let mut data = Vec::new();
+                loop {
+                    let n = stream.read(&mut buf).expect("read");
+                    if n == 0 {
+                        break;
+                    }
+                    data.extend_from_slice(&buf[..n]);
+                    if data.windows(4).any(|window| window == b"\r\n\r\n") {
+                        break;
+                    }
+                    if data.len() > 64 * 1024 {
+                        break;
+                    }
+                }
+                let text = String::from_utf8_lossy(&data);
+                let body = if text.contains("payload") {
+                    "got-post"
+                } else {
+                    "ok-get"
+                };
+                let response = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nX-Test: yes\r\n\
+                     Content-Length: {}\r\nConnection: close\r\n\r\n{}",
+                    body.len(),
+                    body
+                );
+                let _ = stream.write_all(response.as_bytes());
+            }
+        });
+        (port, handle)
+    }
+
+    fn fetcher() -> ReqwestFetcher {
+        ReqwestFetcher::new(&ExecOptions {
+            proxy: ProxySetting::Direct,
+            ..Default::default()
+        })
+        .expect("fetcher")
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fetch_roundtrips_get_and_post() {
+        let (port, handle) = spawn_server();
+        let fetcher = fetcher();
+
+        let get = fetcher
+            .fetch(FetchRequest::get(format!("http://127.0.0.1:{port}/a")))
+            .expect("get");
+        assert_eq!(get.status, 200);
+        assert_eq!(get.body, "ok-get");
+        assert!(
+            get.headers
+                .iter()
+                .any(|(name, value)| name.eq_ignore_ascii_case("x-test") && value == "yes")
+        );
+
+        let post = fetcher
+            .fetch(FetchRequest {
+                url: format!("http://127.0.0.1:{port}/b"),
+                method: "POST".into(),
+                headers: vec![("Content-Type".into(), "text/plain".into())],
+                body: Some("payload".into()),
+            })
+            .expect("post");
+        assert_eq!(post.body, "got-post");
+
+        let _ = handle.join();
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn fetch_rejects_invalid_method_and_url() {
+        let fetcher = fetcher();
+
+        let method_error = fetcher
+            .fetch(FetchRequest {
+                url: "http://127.0.0.1/".into(),
+                method: "bad method".into(),
+                headers: Vec::new(),
+                body: None,
+            })
+            .unwrap_err();
+        assert!(method_error.contains("invalid method"), "{method_error}");
+
+        let url_error = fetcher.fetch(FetchRequest::get("not a url")).unwrap_err();
+        assert!(url_error.contains("invalid url"), "{url_error}");
+    }
+}

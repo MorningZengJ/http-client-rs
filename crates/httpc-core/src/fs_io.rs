@@ -60,6 +60,53 @@ pub fn write_atomic(path: &Path, contents: &[u8]) -> std::io::Result<()> {
     result
 }
 
+/// Async variant of [`write_atomic`] for request pipelines that run on
+/// Tokio worker threads. The same temp-file + rename guarantees apply.
+pub async fn write_atomic_async(path: &Path, contents: &[u8]) -> std::io::Result<()> {
+    use tokio::io::AsyncWriteExt;
+
+    let parent = path
+        .parent()
+        .filter(|parent| !parent.as_os_str().is_empty());
+    let file_name = path
+        .file_name()
+        .map(|name| name.to_string_lossy().into_owned())
+        .unwrap_or_else(|| "httpc".to_string());
+    let counter = TEMP_COUNTER.fetch_add(1, Ordering::Relaxed);
+    let temp_name = format!(".{file_name}.tmp-{}-{counter}", std::process::id());
+    let temp = match parent {
+        Some(parent) => parent.join(temp_name),
+        None => PathBuf::from(temp_name),
+    };
+
+    let result: std::io::Result<()> = async {
+        let mut file = tokio::fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&temp)
+            .await?;
+        file.write_all(contents).await?;
+        file.sync_all().await?;
+        drop(file);
+        tokio::fs::rename(&temp, path).await?;
+        // Best-effort directory sync on POSIX so the rename itself
+        // survives power loss; Windows has no equivalent directory file.
+        #[cfg(unix)]
+        if let Some(parent) = parent
+            && let Ok(dir) = std::fs::File::open(parent)
+        {
+            let _ = dir.sync_all();
+        }
+        Ok(())
+    }
+    .await;
+
+    if result.is_err() {
+        let _ = tokio::fs::remove_file(&temp).await;
+    }
+    result
+}
+
 /// Metadata fingerprint used to detect file changes without reading the
 /// contents (editor context caching).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

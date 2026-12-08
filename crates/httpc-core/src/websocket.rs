@@ -908,3 +908,70 @@ mod tests {
         assert!(graphql_payload(None).is_err());
     }
 }
+
+#[cfg(test)]
+mod url_and_graphql_tests {
+    use super::*;
+    use crate::parser::HttpRequest;
+
+    fn request(method: &str, body: Option<&str>, headers: Vec<(String, String)>) -> HttpRequest {
+        HttpRequest {
+            name: None,
+            method: method.to_string(),
+            url: "https://api.test/graphql".to_string(),
+            headers,
+            body: body.map(str::to_string),
+            line: 1,
+            flags: Default::default(),
+            save_targets: Vec::new(),
+            extract: Vec::new(),
+            version: None,
+            timeout: None,
+            connection_timeout: None,
+            proxy: None,
+            pre_scripts: Vec::new(),
+            response_scripts: Vec::new(),
+        }
+    }
+
+    #[test]
+    fn websocket_url_detection_is_prefix_based() {
+        assert!(is_websocket_url("ws://host/path"));
+        assert!(is_websocket_url("wss://host/path"));
+        assert!(!is_websocket_url("http://host/path"));
+        assert!(!is_websocket_url("https://host/path"));
+    }
+
+    #[test]
+    fn graphql_http_becomes_a_json_post_and_keeps_an_existing_content_type() {
+        let normalized =
+            normalize_graphql_http(request("GRAPHQL", Some("query { me }"), Vec::new()))
+                .expect("normalize");
+        assert_eq!(normalized.method, "POST");
+        assert_eq!(
+            normalized.body.as_deref(),
+            Some(r#"{"query":"query { me }"}"#)
+        );
+        assert!(
+            normalized
+                .headers
+                .iter()
+                .any(|(name, value)| name == "Content-Type" && value == "application/json")
+        );
+
+        let custom = normalize_graphql_http(request(
+            "GRAPHQL",
+            Some("query { me }"),
+            vec![("content-type".into(), "application/graphql".into())],
+        ))
+        .expect("normalize");
+        assert_eq!(custom.headers.len(), 1);
+        assert_eq!(custom.headers[0].1, "application/graphql");
+    }
+
+    #[test]
+    fn graphql_http_rejects_an_empty_body() {
+        let error = normalize_graphql_http(request("GRAPHQL", None, Vec::new())).unwrap_err();
+        assert!(matches!(error, HttpcError::GraphQl(_)), "{error}");
+    }
+}

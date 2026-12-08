@@ -45,3 +45,49 @@ fn contains_ascii_case_insensitive(haystack: &str, needle: &str) -> bool {
         .windows(needle.len())
         .any(|window| window.eq_ignore_ascii_case(needle))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn validate_accepts_plain_and_empty_xml() {
+        assert!(validate("").is_ok());
+        assert!(validate("<root><item>1</item></root>").is_ok());
+    }
+
+    #[test]
+    fn validate_rejects_dtd_and_entity_declarations_case_insensitively() {
+        assert!(validate("<!DOCTYPE root><root/>").is_err());
+        assert!(validate("<!doctype root><root/>").is_err());
+        assert!(validate("<!ENTITY x \"y\"><root/>").is_err());
+    }
+
+    #[test]
+    fn validate_rejects_oversized_documents() {
+        let oversized = "x".repeat(MAX_XML_BYTES + 1);
+        let error = validate(&oversized).unwrap_err();
+        assert!(error.contains("too large for XML"), "{error}");
+
+        let error = validate_html(&oversized).unwrap_err();
+        assert!(error.contains("too large for HTML"), "{error}");
+    }
+
+    #[test]
+    fn validate_html_only_enforces_the_size_cap() {
+        assert!(validate_html("<!doctype html><html></html>").is_ok());
+    }
+
+    #[test]
+    fn contains_ascii_case_insensitive_matches_any_case() {
+        assert!(contains_ascii_case_insensitive(
+            "a <!DOCTYPE x",
+            "<!doctype"
+        ));
+        assert!(contains_ascii_case_insensitive(
+            "A <!DoCtYpE X",
+            "<!DOCTYPE"
+        ));
+        assert!(!contains_ascii_case_insensitive("<!doctype", "<!entity"));
+    }
+}

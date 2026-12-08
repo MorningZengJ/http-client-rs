@@ -1,10 +1,18 @@
 //! Stable, grouped re-exports for CLI and GUI consumers.
 //!
 //! Consumers import from a facade group instead of reaching into
-//! internal modules. Everything else in the crate is private (only
-//! [`parser`](crate::parser) and [`exec`](crate::exec) remain public as
-//! the shared data-model/transport layer), so this module is the
-//! supported surface.
+//! internal modules. This is the crate's only public surface; every
+//! implementation module stays private so the pipeline can evolve.
+
+/// The parsed `.http` data model and entry points. Shared by the CLI,
+/// the GUI editor, and integration tests.
+pub mod http {
+    pub use crate::parser::{
+        ExtractRule, HttpFile, HttpRequest, HttpVersion, RequestFlags, RequestProxy, SaveTarget,
+        ScriptSource, parse_file, parse_file_with, parse_str, parse_str_with,
+        response_reference_paths,
+    };
+}
 
 /// Running requests: the orchestration entry points, their options
 /// and results, and the transport types they consume.
@@ -19,6 +27,7 @@ pub mod run {
         ExecOptions, ExecResponse, ProbeResult, ProxySetting, effective_proxy_url,
         manual_proxy_url, probe_connection,
     };
+    pub use crate::script::ScriptGlobals;
     pub use crate::session::SESSION_FILE;
     pub use crate::{FileAccessPolicy, RunOptions, RunResult, SavedFile};
 }
@@ -50,14 +59,17 @@ pub mod editor {
         CompletionItem, CompletionKind, Diagnostic, Severity, completions, diagnostics,
     };
     pub use crate::context::{ContextSnapshot, SourceStamp, StampState, context_snapshot};
-    pub use crate::header_rules::InheritedHeader;
+    pub use crate::header_rules::{
+        HeaderRules, HeaderRulesSnapshot, InheritedHeader, snapshot as header_rules_snapshot,
+    };
     pub use crate::navigate::{
         Definition, EnvironmentDefinition, environment_definitions, jumpable_variables,
         resolve_file_reference, variable_definition,
     };
     pub use crate::resolve::{
         InheritedHeadersBlock, InheritedHeadersPreview, Resolution, SoftResolution,
-        load_resolution, preview_inherited_headers, resolve_request, resolve_soft,
+        load_resolution, preview_inherited_headers, preview_inherited_headers_with,
+        resolve_request, resolve_soft, resolve_soft_with,
     };
     pub use crate::vars::{VarMap, substitute};
 }

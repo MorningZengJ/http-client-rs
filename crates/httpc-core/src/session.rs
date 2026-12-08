@@ -37,6 +37,23 @@ const LOCK_RETRY: Duration = Duration::from_millis(50);
 static SESSION_LOCKS: LazyLock<Mutex<HashMap<PathBuf, Arc<Mutex<()>>>>> =
     LazyLock::new(|| Mutex::new(HashMap::new()));
 
+/// Per-session write counter for tests that assert batching (`run_all`
+/// must flush once, not once per request). Compiled out of release.
+#[cfg(test)]
+static SESSION_WRITE_COUNTS: LazyLock<Mutex<HashMap<PathBuf, usize>>> =
+    LazyLock::new(|| Mutex::new(HashMap::new()));
+
+/// Number of `update_and_save` calls for `http_path` so far (tests only).
+#[cfg(test)]
+pub(crate) fn session_write_count(http_path: &Path) -> usize {
+    SESSION_WRITE_COUNTS
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .get(&Session::path_for(http_path))
+        .copied()
+        .unwrap_or(0)
+}
+
 /// Extracted variables for one `.http` file, grouped by environment name.
 /// The empty string key is used when no environment is selected.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -134,6 +151,13 @@ impl Session {
     /// other's keys: only same-key writes are last-writer-wins.
     pub fn update_and_save(http_path: &Path, env_key: &str, updates: &VarMap) -> Result<Self> {
         let path = Self::path_for(http_path);
+        #[cfg(test)]
+        {
+            let mut counts = SESSION_WRITE_COUNTS
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner());
+            *counts.entry(path.clone()).or_default() += 1;
+        }
         let local = path_lock(&path);
         let _local_guard = local
             .lock()

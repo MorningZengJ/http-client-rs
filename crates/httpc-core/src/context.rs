@@ -240,7 +240,10 @@ mod tests {
             snapshot.vars.get("$historyFolder").map(String::as_str),
             Some(".httpc-history")
         );
-        assert_eq!(snapshot.vars, crate::context_vars_union(&http, Some("dev")));
+        assert_eq!(
+            snapshot.vars,
+            crate::chain::context_vars_union(&http, Some("dev"))
+        );
 
         // Existing env + session files and the missing private sibling
         // are all tracked.
@@ -266,7 +269,7 @@ mod tests {
         assert_eq!(snapshot.environment, None);
         assert_eq!(snapshot.vars.get("a").map(String::as_str), Some("1"));
         assert_eq!(snapshot.vars.get("b").map(String::as_str), Some("2"));
-        assert_eq!(snapshot.vars, crate::context_vars_union(&http, None));
+        assert_eq!(snapshot.vars, crate::chain::context_vars_union(&http, None));
     }
 
     #[test]

@@ -395,6 +395,19 @@ pub struct SettingsStore {
     inner: Arc<SettingsInner>,
 }
 
+/// Result of the one-time legacy-root migration.
+///
+/// `roots` is the effective backend-owned list after the call; `adopted`
+/// contains only the roots this call actually added. Callers must grant
+/// filesystem access for `adopted` — never for the raw renderer input —
+/// so a compromised webview cannot extend the path allowlist by calling
+/// the migration command with arbitrary directories.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MigrationOutcome {
+    pub roots: Vec<String>,
+    pub adopted: Vec<String>,
+}
+
 struct SettingsInner {
     path: PathBuf,
     /// Immutable snapshots: a save publishes a new `Arc` instead of
@@ -512,12 +525,16 @@ impl SettingsStore {
     /// One-time migration of roots that older builds kept in localStorage.
     /// A non-empty backend list wins, so a compromised/replayed call
     /// cannot replace roots the user already has.
-    pub fn migrate_workspace_roots(&self, roots: Vec<String>) -> Result<Vec<String>, String> {
+    pub fn migrate_workspace_roots(&self, roots: Vec<String>) -> Result<MigrationOutcome, String> {
         let _write = self.write_guard();
         let mut snapshot = self.get();
         if !snapshot.workspace_roots.is_empty() || roots.is_empty() {
-            return Ok(snapshot.workspace_roots);
+            return Ok(MigrationOutcome {
+                roots: snapshot.workspace_roots,
+                adopted: Vec::new(),
+            });
         }
+        let mut adopted = Vec::new();
         for root in roots {
             let key = httpc_core::facade::workspace::path_key(Path::new(&root));
             if !snapshot
@@ -525,11 +542,17 @@ impl SettingsStore {
                 .iter()
                 .any(|existing| httpc_core::facade::workspace::path_key(Path::new(existing)) == key)
             {
-                snapshot.workspace_roots.push(root);
+                snapshot.workspace_roots.push(root.clone());
+                adopted.push(root);
             }
         }
-        self.persist_and_publish(snapshot)?;
-        Ok(self.current_workspace_roots())
+        if !adopted.is_empty() {
+            self.persist_and_publish(snapshot)?;
+        }
+        Ok(MigrationOutcome {
+            roots: self.current_workspace_roots(),
+            adopted,
+        })
     }
 
     /// Atomically write `snapshot` to `settings.toml`: temp file + rename,
@@ -931,29 +954,32 @@ mod tests {
             vec!["C:/ws".to_string()]
         );
 
-        // Migration is a no-op once roots exist.
-        assert_eq!(
-            store
-                .migrate_workspace_roots(vec!["C:/legacy".into()])
-                .unwrap(),
-            vec!["C:/ws".to_string()]
-        );
+        // Migration is a no-op once roots exist, and adopts nothing.
+        let outcome = store
+            .migrate_workspace_roots(vec!["C:/legacy".into()])
+            .unwrap();
+        assert_eq!(outcome.roots, vec!["C:/ws".to_string()]);
+        assert!(outcome.adopted.is_empty());
         assert!(store.remove_workspace_root("C:/ws").unwrap().is_empty());
 
         // With no backend roots, the one-time migration adopts the list.
         let fresh = SettingsStore::open(dir.join("fresh.toml"));
+        let outcome = fresh
+            .migrate_workspace_roots(vec!["C:/legacy".into(), "C:/legacy/".into()])
+            .unwrap();
+        assert_eq!(outcome.roots, vec!["C:/legacy".to_string()]);
+        assert_eq!(outcome.adopted, vec!["C:/legacy".to_string()]);
+        let outcome = fresh
+            .migrate_workspace_roots(vec!["C:/later".into()])
+            .unwrap();
         assert_eq!(
-            fresh
-                .migrate_workspace_roots(vec!["C:/legacy".into(), "C:/legacy/".into()])
-                .unwrap(),
-            vec!["C:/legacy".to_string()]
-        );
-        assert_eq!(
-            fresh
-                .migrate_workspace_roots(vec!["C:/later".into()])
-                .unwrap(),
+            outcome.roots,
             vec!["C:/legacy".to_string()],
             "a second migration cannot replace existing roots"
+        );
+        assert!(
+            outcome.adopted.is_empty(),
+            "a second migration adopts nothing"
         );
 
         let _ = std::fs::remove_dir_all(&dir);

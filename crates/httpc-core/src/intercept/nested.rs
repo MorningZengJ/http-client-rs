@@ -15,7 +15,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::FileAccessPolicy;
-use crate::error::Result;
+use crate::error::{HttpcError, Result};
 use crate::exec::{ExecOptions, ExecResponse};
 use crate::header_rules;
 use crate::parser;
@@ -61,13 +61,27 @@ pub(crate) async fn execute_nested(
     target: Target,
 ) -> Result<ExecResponse> {
     let path = resolve_path(base_http, file_arg);
-    let file = parser::parse_file_with(&path, file_access)?;
+    // Reading/parsing the target file and its header rules are blocking
+    // filesystem work; keep them off the async worker.
+    let load_path = path.clone();
+    let policy = file_access.cloned();
+    let (file, headers) = tokio::task::spawn_blocking(
+        move || -> Result<(parser::HttpFile, header_rules::HeaderRules)> {
+            let file = parser::parse_file_with(&load_path, policy.as_ref())?;
+            let headers = header_rules::load_without_positions(&load_path)?;
+            Ok((file, headers))
+        },
+    )
+    .await
+    .map_err(|error| HttpcError::Io {
+        path: path.clone(),
+        source: std::io::Error::other(error),
+    })??;
     let request = match target {
         Target::First => file.select(None, None)?.clone(),
         Target::Name(name) => file.select(Some(name.as_str()), None)?.clone(),
         Target::Index(index) => file.select(None, Some(index))?.clone(),
     };
-    let headers = header_rules::load(&path)?;
     let resolved = resolve::resolve_request(&request, vars, &headers)?;
     crate::exec::execute(&resolved, exec).await
 }

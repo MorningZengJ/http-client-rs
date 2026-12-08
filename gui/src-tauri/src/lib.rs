@@ -1,8 +1,10 @@
 mod commands;
 mod context_cache;
+mod header_rules_cache;
 mod output_paths;
 mod path_policy;
 mod proxy_cache;
+mod roots;
 mod security;
 mod settings;
 mod trash_ops;
@@ -78,6 +80,7 @@ pub fn run() {
         .manage(trash_ops::DeleteStacks::default())
         .manage(path_policy::PathPolicy::default())
         .manage(context_cache::ContextCache::default())
+        .manage(header_rules_cache::HeaderRulesCache::default())
         .manage(proxy_cache::ProxyCache::default())
         .manage(commands::execution::ScriptGlobalsState::default())
         .manage(commands::execution::LiveStreamsState::default())
@@ -98,6 +101,7 @@ pub fn run() {
             commands::editor::list_requests,
             commands::editor::requests_in_file,
             commands::editor::diagnostics,
+            commands::editor::analyze_buffer,
             commands::editor::completions,
             commands::execution::run,
             commands::execution::script_globals,

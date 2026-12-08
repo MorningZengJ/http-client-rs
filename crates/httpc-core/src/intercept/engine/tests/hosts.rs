@@ -605,7 +605,7 @@ async fn run_request_sees_live_chain_vars_mid_run_all() {
     let path = dir.join("main.http");
     // Request 1 extracts `token` into the chain; request 2's hook must
     // see it through the live VarsProvider when resolving the target.
-    let report = crate::run_all(&path, &local_options()).await;
+    let report = crate::chain::run_all(&path, &local_options()).await;
     if let Some(error) = report.error {
         panic!("chain runs: {error}");
     }
@@ -660,7 +660,7 @@ async fn run_request_applies_target_directory_header_rules() {
     );
 
     let path = dir.join("caller.http");
-    let report = crate::run_all(&path, &local_options()).await;
+    let report = crate::chain::run_all(&path, &local_options()).await;
     if let Some(error) = report.error {
         panic!("run: {error}");
     }
@@ -715,7 +715,7 @@ async fn run_request_without_header_file_gets_401() {
     );
 
     let path = dir.join("caller.http");
-    let report = crate::run_all(&path, &local_options()).await;
+    let report = crate::chain::run_all(&path, &local_options()).await;
     if let Some(error) = report.error {
         panic!("run: {error}");
     }
@@ -801,7 +801,8 @@ async fn run_result_carries_console_logs() {
 
     let path = dir.join("demo.http");
     let content = std::fs::read_to_string(&path).unwrap();
-    let result = expect_run(crate::run_str(&content, &path, None, None, &local_options()).await);
+    let result =
+        expect_run(crate::chain::run_str(&content, &path, None, None, &local_options()).await);
     assert_eq!(result.logs.len(), 1, "{:?}", result.logs);
     assert_eq!(result.logs[0].level, "log");
     assert_eq!(result.logs[0].message, "seen GET");
@@ -898,7 +899,8 @@ export async function onResponse(response, request) {
 
     let path = dir.join("main.http");
     let content = std::fs::read_to_string(&path).unwrap();
-    let result = expect_run(crate::run_str(&content, &path, None, None, &local_options()).await);
+    let result =
+        expect_run(crate::chain::run_str(&content, &path, None, None, &local_options()).await);
     assert_eq!(result.response.status, 200, "{:?}", result.response);
     assert!(
         result.response.body_text().contains("ok"),

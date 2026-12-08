@@ -8,6 +8,7 @@
 //! hooks are not part of resolution — they run after it.
 
 use std::path::Path;
+use std::sync::Arc;
 
 use crate::error::{HttpcError, Result};
 use crate::header_rules::{self, HeaderRules, InheritedHeader};
@@ -30,11 +31,11 @@ pub struct Resolution {
 /// [`context_vars`](crate::context_vars) plus the directory header
 /// rules.
 pub fn load_resolution(http_path: &Path, env_name: Option<&str>) -> Result<Resolution> {
-    let (environment, vars) = crate::context_vars(http_path, env_name)?;
+    let (environment, vars) = crate::chain::context_vars(http_path, env_name)?;
     Ok(Resolution {
         environment,
         vars,
-        headers: header_rules::load(http_path)?,
+        headers: header_rules::load_without_positions(http_path)?,
     })
 }
 
@@ -70,17 +71,31 @@ pub fn resolve_soft(
     http_path: &Path,
     env_name: Option<&str>,
 ) -> SoftResolution {
-    let (vars, mut warning) = match crate::context_vars(http_path, env_name) {
+    let rules = header_rules::load_without_positions(http_path).map(Arc::new);
+    resolve_soft_with(request, http_path, env_name, rules)
+}
+
+/// [`resolve_soft`] with pre-loaded rules, so the GUI can reuse its
+/// validated cache. The rules result is consumed only after substitution,
+/// keeping the warning precedence (environment first, rules second)
+/// unchanged.
+pub fn resolve_soft_with(
+    request: &HttpRequest,
+    http_path: &Path,
+    env_name: Option<&str>,
+    rules: Result<Arc<HeaderRules>>,
+) -> SoftResolution {
+    let (vars, mut warning) = match crate::chain::context_vars(http_path, env_name) {
         Ok((_, vars)) => (vars, None),
         Err(error) => (VarMap::new(), Some(error)),
     };
-    let (mut resolved, substituted) = match vars::substitute_request(request, &vars) {
+    let (mut resolved, substituted) = match vars::substitute_request_for_editor(request, &vars) {
         Ok(resolved) => (resolved, true),
         Err(_) => (request.clone(), false),
     };
     // Header rules still apply to the raw request: the copy shows the
     // headers a run would inject once the placeholders are fixed.
-    match header_rules::load(http_path) {
+    match rules {
         Ok(rules) => match rules.apply(resolved.clone(), &vars) {
             Ok(applied) => resolved = applied,
             Err(error) => warning = warning.or(Some(error)),
@@ -127,8 +142,22 @@ pub fn preview_inherited_headers(
     vars: &VarMap,
     display_vars: Option<&VarMap>,
 ) -> Result<InheritedHeadersPreview> {
+    let rules = header_rules::load(http_path).map(Arc::new);
+    preview_inherited_headers_with(content, http_path, vars, display_vars, rules)
+}
+
+/// [`preview_inherited_headers`] with pre-loaded rules, so the GUI can
+/// reuse its validated cache. The buffer is parsed first: a parse error
+/// still wins over a rules-load warning, exactly like the uncached path.
+pub fn preview_inherited_headers_with(
+    content: &str,
+    http_path: &Path,
+    vars: &VarMap,
+    display_vars: Option<&VarMap>,
+    rules: Result<Arc<HeaderRules>>,
+) -> Result<InheritedHeadersPreview> {
     let blocks = parser::parse_str_blocks(content, http_path)?;
-    let rules = match header_rules::load(http_path) {
+    let rules = match rules {
         Ok(rules) => rules,
         Err(error) => {
             return Ok(InheritedHeadersPreview {
@@ -145,7 +174,7 @@ pub fn preview_inherited_headers(
         // the URL alone so an undefined body/header variable mid-edit cannot
         // hide a rule that the final URL already matches.
         let mut request = block.request;
-        match vars::substitute_request(&request, vars) {
+        match vars::substitute_request_for_editor(&request, vars) {
             Ok(resolved) => request = resolved,
             Err(_) => {
                 if let Ok(url) = vars::substitute(&request.url, vars) {
@@ -218,6 +247,31 @@ mod tests {
         // The rule did not match before substitution made the URL match.
         let other = resolve_request(&request("http://h/other/"), &vars, &rules).unwrap();
         assert!(other.headers.iter().all(|(name, _)| name != "X-Token"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn soft_resolution_drops_handler_scripts_but_keeps_the_request() {
+        let dir = TempDir::new("soft-scripts");
+        let http = dir.join("a.http");
+        let mut req = request("http://h/");
+        req.pre_scripts.push(crate::parser::ScriptSource::Inline {
+            source: "client.log(1);".into(),
+            line: 1,
+        });
+        req.response_scripts
+            .push(crate::parser::ScriptSource::Inline {
+                source: "client.log(2);".into(),
+                line: 2,
+            });
+
+        let outcome = resolve_soft(&req, &http, None);
+        assert!(
+            outcome.request.pre_scripts.is_empty() && outcome.request.response_scripts.is_empty(),
+            "copy resolution never reads handler scripts"
+        );
+        assert_eq!(outcome.request.url, "http://h/");
 
         let _ = std::fs::remove_dir_all(&dir);
     }

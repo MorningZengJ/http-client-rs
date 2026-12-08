@@ -16,8 +16,11 @@ use tauri::{AppHandle, Manager};
 
 use httpc_core::facade::workspace::{path_key, path_within};
 
+use crate::commands::ipc::IpcError;
 use crate::context_cache::ContextCache;
+use crate::header_rules_cache::HeaderRulesCache;
 use crate::path_policy::PathPolicy;
+use crate::roots::{canonical_entry, canonical_roots, dedupe_topmost, removed_roots};
 use crate::settings::SettingsStore;
 
 const STACK_CAP: usize = 50;
@@ -100,26 +103,31 @@ pub async fn delete_paths(
     roots: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
-) -> Result<DeleteOutcome, String> {
+) -> Result<DeleteOutcome, IpcError> {
     let configured: Vec<PathBuf> = settings
         .workspace_roots()
         .into_iter()
         .map(PathBuf::from)
         .collect();
     for root in &roots {
-        policy.ensure(Path::new(root), &configured, "delete")?;
+        policy
+            .ensure(Path::new(root), &configured, "delete")
+            .map_err(|message| IpcError::new("file_access_denied", message).with_path(root))?;
     }
     let cache = app.state::<ContextCache>().inner().clone();
+    let rules_cache = app.state::<HeaderRulesCache>().inner().clone();
     let outcome = tokio::task::spawn_blocking(move || delete_blocking(&app, paths, roots))
         .await
-        .map_err(|error| error.to_string())??;
+        .map_err(|error| IpcError::new("trash", error.to_string()))?
+        .map_err(|message| IpcError::new("trash", message))?;
     // Deleted files may include environment or session files.
     cache.clear();
+    rules_cache.clear();
     Ok(outcome)
 }
 
 #[tauri::command]
-pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, String> {
+pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, IpcError> {
     #[cfg(any(
         target_os = "windows",
         all(
@@ -129,10 +137,13 @@ pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, String> 
     ))]
     {
         let cache = app.state::<ContextCache>().inner().clone();
+        let rules_cache = app.state::<HeaderRulesCache>().inner().clone();
         let outcome = tokio::task::spawn_blocking(move || undo_blocking(&app))
             .await
-            .map_err(|error| error.to_string())??;
+            .map_err(|error| IpcError::new("trash", error.to_string()))?
+            .map_err(|message| IpcError::new("trash", message))?;
         cache.clear();
+        rules_cache.clear();
         Ok(outcome)
     }
     #[cfg(not(any(
@@ -152,7 +163,7 @@ pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, String> 
 pub async fn redo_delete(
     app: AppHandle,
     roots: Vec<String>,
-) -> Result<Option<RedoOutcome>, String> {
+) -> Result<Option<RedoOutcome>, IpcError> {
     #[cfg(any(
         target_os = "windows",
         all(
@@ -162,10 +173,13 @@ pub async fn redo_delete(
     ))]
     {
         let cache = app.state::<ContextCache>().inner().clone();
+        let rules_cache = app.state::<HeaderRulesCache>().inner().clone();
         let outcome = tokio::task::spawn_blocking(move || redo_blocking(&app, roots))
             .await
-            .map_err(|error| error.to_string())??;
+            .map_err(|error| IpcError::new("trash", error.to_string()))?
+            .map_err(|message| IpcError::new("trash", message))?;
         cache.clear();
+        rules_cache.clear();
         Ok(outcome)
     }
     #[cfg(not(any(
@@ -410,6 +424,7 @@ fn redo_blocking(app: &AppHandle, roots: Vec<String>) -> Result<Option<RedoOutco
     }))
 }
 
+#[derive(Debug)]
 struct Candidate {
     display: String,
     raw: PathBuf,
@@ -520,73 +535,6 @@ fn prepare(paths: &[String], roots: &[String]) -> Result<Vec<Candidate>, String>
         keep.contains(&key) && seen.insert(key)
     });
     Ok(candidates)
-}
-
-fn canonical_entry(path: &Path) -> Option<PathBuf> {
-    let name = path.file_name()?;
-    let parent = path.parent()?;
-    let parent = parent.canonicalize().ok()?;
-    Some(parent.join(name))
-}
-
-fn canonical_roots(roots: &[String]) -> Result<Vec<PathBuf>, String> {
-    let mut out: Vec<PathBuf> = Vec::new();
-    for root in roots {
-        // A stale mount must not make every delete fail: the scanner
-        // and watcher skip it too, and no existing target can live
-        // under a path that no longer exists.
-        let Ok(canonical) = PathBuf::from(root).canonicalize() else {
-            continue;
-        };
-        if !canonical.is_dir() {
-            continue;
-        }
-        push_unique(&mut out, canonical);
-        // A mounted root may itself be a symlink/junction. Its children
-        // canonicalize through it, but deleting the root row itself is
-        // validated against its non-resolved parent+name form.
-        if let Some(entry) = canonical_entry(Path::new(root)) {
-            push_unique(&mut out, entry);
-        }
-    }
-    if out.is_empty() {
-        return Err("no workspace folder is mounted".to_string());
-    }
-    Ok(out)
-}
-
-fn push_unique(paths: &mut Vec<PathBuf>, candidate: PathBuf) {
-    if !paths
-        .iter()
-        .any(|existing| path_key(existing) == path_key(&candidate))
-    {
-        paths.push(candidate);
-    }
-}
-
-fn dedupe_topmost(paths: Vec<PathBuf>) -> Vec<PathBuf> {
-    let mut ordered = paths;
-    ordered.sort_by_key(|path| path.components().count());
-    let mut kept: Vec<PathBuf> = Vec::new();
-    for path in ordered {
-        if kept.iter().any(|parent| path_within(&path, parent)) {
-            continue;
-        }
-        kept.push(path);
-    }
-    kept
-}
-
-fn removed_roots(roots: &[String], deleted: &[PathBuf]) -> Vec<String> {
-    roots
-        .iter()
-        .filter(|root| {
-            deleted
-                .iter()
-                .any(|path| path_within(Path::new(root), path))
-        })
-        .cloned()
-        .collect()
 }
 
 fn match_trash_items(successful: &[(Candidate, bool)]) -> Vec<(String, trash::TrashItem)> {
@@ -744,6 +692,74 @@ mod tests {
 
         let error = canonical_roots(&[stale]).unwrap_err();
         assert!(error.contains("no workspace folder"));
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    fn temp_ws(label: &str) -> PathBuf {
+        let dir = std::env::temp_dir().join(format!(
+            "httpc-trash-{label}-{}-{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    #[test]
+    fn prepare_rejects_empty_relative_and_outside_paths() {
+        let dir = temp_ws("prepare-invalid");
+        let root = dir.join("ws");
+        let outside = dir.join("outside");
+        std::fs::create_dir_all(root.join("a")).unwrap();
+        std::fs::create_dir_all(&outside).unwrap();
+        let roots = vec![root.to_string_lossy().into_owned()];
+
+        assert!(
+            prepare(&[], &roots)
+                .unwrap_err()
+                .contains("nothing to delete")
+        );
+        assert!(
+            prepare(&["  ".to_string()], &roots)
+                .unwrap_err()
+                .contains("empty path")
+        );
+        assert!(
+            prepare(&["relative.http".to_string()], &roots)
+                .unwrap_err()
+                .contains("absolute")
+        );
+        assert!(
+            prepare(
+                &[outside.join("x.http").to_string_lossy().into_owned()],
+                &roots
+            )
+            .unwrap_err()
+            .contains("outside")
+        );
+
+        let inside = root.join("a/b.http").to_string_lossy().into_owned();
+        assert_eq!(prepare(&[inside], &roots).unwrap().len(), 1);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn prepare_collapses_nested_and_duplicate_selections() {
+        let dir = temp_ws("prepare-nested");
+        let root = dir.join("ws");
+        std::fs::create_dir_all(root.join("a/b")).unwrap();
+        let roots = vec![root.to_string_lossy().into_owned()];
+        let parent = root.join("a").to_string_lossy().into_owned();
+        let child = root.join("a/b/c.http").to_string_lossy().into_owned();
+
+        let candidates = prepare(&[child.clone(), parent.clone(), parent.clone()], &roots).unwrap();
+        assert_eq!(candidates.len(), 1);
+        assert_eq!(candidates[0].display, parent);
 
         let _ = std::fs::remove_dir_all(&dir);
     }

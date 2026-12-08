@@ -12,7 +12,7 @@ use std::sync::OnceLock;
 use regex::Regex;
 
 use crate::error::HttpcError;
-use crate::parser::parse_str;
+use crate::parser::{ScriptIndex, parse_str, scan_scripts};
 use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, SubstError, VarMap, resolve_dynamic};
 
 /// Variables a handler script defines with `request.variables.set` /
@@ -20,10 +20,9 @@ use crate::vars::{DYNAMIC_COMPLETIONS, PLACEHOLDER, SubstError, VarMap, resolve_
 /// but these names are valid `{{placeholders}}` in the request they
 /// configure or in later requests, so diagnostics and completions must
 /// know about them.
-fn script_set_variables(content: &str) -> HashSet<String> {
+fn script_set_variables(scripts: &ScriptIndex<'_>) -> HashSet<String> {
     static SET_RE: OnceLock<Regex> = OnceLock::new();
-    let ranges = crate::parser::script_line_ranges(content);
-    if ranges.is_empty() {
+    if scripts.ranges.is_empty() {
         return HashSet::new();
     }
     let set_re = SET_RE.get_or_init(|| {
@@ -32,14 +31,13 @@ fn script_set_variables(content: &str) -> HashSet<String> {
         )
         .expect("static script-set regex is valid")
     });
+    let lines: Vec<&str> = scripts.text.split('\n').collect();
     let mut out = HashSet::new();
-    for (start, end) in ranges {
-        let script: String = content
-            .lines()
-            .skip(start)
-            .take(end.saturating_sub(start) + 1)
-            .collect::<Vec<_>>()
-            .join("\n");
+    for &(start, end) in &scripts.ranges {
+        let Some(slice) = lines.get(start..=end.min(lines.len().saturating_sub(1))) else {
+            continue;
+        };
+        let script = slice.join("\n");
         for captures in set_re.captures_iter(&script) {
             out.insert(captures[1].to_string());
         }
@@ -110,7 +108,10 @@ pub fn diagnostics(content: &str, path: &Path, vars: &VarMap) -> Vec<Diagnostic>
             }
         }
     }
-    out.extend(undefined_variable_diagnostics(content, vars));
+    // One script scan shared by the placeholder filter and the
+    // script-defined variable set.
+    let scripts = scan_scripts(content);
+    out.extend(undefined_variable_diagnostics(content, vars, &scripts));
     out
 }
 
@@ -137,15 +138,18 @@ fn parse_error_diagnostic(error: &HttpcError, content: &str) -> Option<Diagnosti
 }
 
 /// Warnings for placeholders that cannot be resolved.
-fn undefined_variable_diagnostics(content: &str, vars: &VarMap) -> Vec<Diagnostic> {
+fn undefined_variable_diagnostics(
+    content: &str,
+    vars: &VarMap,
+    scripts: &ScriptIndex<'_>,
+) -> Vec<Diagnostic> {
     let line_starts = line_start_offsets(content);
-    let script_ranges = crate::parser::script_line_ranges(content);
-    let script_vars = script_set_variables(content);
+    let script_vars = script_set_variables(scripts);
     let mut out = Vec::new();
     for caps in PLACEHOLDER.captures_iter(content) {
         let whole = caps.get(0).expect("capture 0 exists");
         let (line, _) = offset_to_position(&line_starts, content, whole.start());
-        if crate::parser::line_in_script_ranges(&script_ranges, line) {
+        if crate::parser::line_in_script_ranges(&scripts.ranges, line) {
             continue;
         }
         let name = caps[1].trim();
@@ -192,17 +196,16 @@ pub fn completions(
     vars: &VarMap,
     ignore_case: bool,
 ) -> Vec<CompletionItem> {
-    let normalized = crate::text::normalize_line_endings(content);
-    let lines: Vec<&str> = normalized.split('\n').collect();
+    let scripts = scan_scripts(content);
+    let lines: Vec<&str> = scripts.text.split('\n').collect();
     let Some(current) = lines.get(line) else {
         return Vec::new();
     };
     // Script bodies are JavaScript: no `.http` completions inside them.
-    let script_ranges = crate::parser::script_line_ranges(content);
-    if crate::parser::line_in_script_ranges(&script_ranges, line) {
+    if crate::parser::line_in_script_ranges(&scripts.ranges, line) {
         return Vec::new();
     }
-    let script_vars = script_set_variables(content);
+    let script_vars = script_set_variables(&scripts);
     let before = safe_prefix(current, column);
 
     // Inside an unclosed `{{ …` on this line.

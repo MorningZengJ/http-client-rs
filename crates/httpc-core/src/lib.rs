@@ -3,7 +3,7 @@
 //! The crate is organized as small, independently usable pieces so a CLI,
 //! GUI, or editor integration can share the same pipeline:
 //!
-//! 1. [`parser`] — turn `.http` text into [`parser::HttpRequest`]s.
+//! 1. [`facade::http`] — turn `.http` text into [`facade::http::HttpRequest`]s.
 //! 2. Environment files — load `http-client.env.json` /
 //!    `http-client.private.env.json` with directory-scoped private
 //!    isolation (see [`facade::run::load_environments`]).
@@ -11,7 +11,7 @@
 //!    across runs (request chaining).
 //! 4. Variables — resolve `{{variable}}` placeholders
 //!    ([`facade::editor::substitute`]).
-//! 5. [`exec`] — send the request with reqwest.
+//! 5. [`facade::run::run_file`] — send the request with reqwest.
 //!
 //! [`facade`] is the stable surface for external consumers; internal
 //! modules are private so the pipeline can evolve. Its `run` group
@@ -31,10 +31,11 @@ mod analyze;
 mod chain;
 mod context;
 mod crypto;
+mod diagnostics;
 mod dom;
 mod env;
 mod error;
-pub mod exec;
+mod exec;
 pub mod facade;
 mod faker;
 mod fs_io;
@@ -42,8 +43,9 @@ mod header_positions;
 mod header_rules;
 mod intercept;
 mod navigate;
-pub mod parser;
+mod parser;
 mod paths;
+mod protocol;
 mod resolve;
 mod script;
 mod session;
@@ -58,12 +60,9 @@ mod workspace;
 mod xml;
 mod xpath;
 
-pub use chain::{
-    RunReport, context_vars, context_vars_union, run_all, run_all_str, run_file, run_str,
-};
-pub use error::{ErrorInfo, HttpcError, display_chain};
-pub use script::ScriptGlobals;
-pub use text_stream::StreamObserverHandle;
+pub(crate) use error::{HttpcError, display_chain};
+pub(crate) use script::ScriptGlobals;
+pub(crate) use text_stream::StreamObserverHandle;
 
 /// Optional filesystem allowlist for request-controlled file references.
 ///

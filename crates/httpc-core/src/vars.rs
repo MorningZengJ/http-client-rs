@@ -148,9 +148,12 @@ fn resolve_name(name: &str, vars: &VarMap) -> std::result::Result<String, SubstE
 /// Map a [`SubstError`] onto [`HttpcError`], attaching the sorted names
 /// of the available variables to "undefined" failures. Shared by
 /// [`substitute_request`] and the directory header-rule injection.
-pub(crate) fn subst_error(error: SubstError, available: &str) -> HttpcError {
+///
+/// The variable list is formatted only for the failure branch: building
+/// it eagerly sorted the whole map on every successful substitution.
+pub(crate) fn subst_error(error: SubstError, vars: &VarMap) -> HttpcError {
     match error {
-        SubstError::Undefined(name) => HttpcError::UndefinedVariable(name, available.to_string()),
+        SubstError::Undefined(name) => HttpcError::UndefinedVariable(name, available_vars(vars)),
         SubstError::InvalidDynamic { name, message } => {
             HttpcError::InvalidDynamicVariable(name, message)
         }
@@ -163,8 +166,26 @@ pub fn substitute_request(
     request: &HttpRequest,
     vars: &VarMap,
 ) -> std::result::Result<HttpRequest, HttpcError> {
-    let available = available_vars(vars);
-    let map_err = |error: SubstError| subst_error(error, &available);
+    substitute_request_inner(request, vars, true)
+}
+
+/// [`substitute_request`] for editor previews and copy resolution: the
+/// result drops handler scripts, which those callers never read. Inline
+/// scripts can be large, and the preview runs per keystroke over every
+/// request block.
+pub(crate) fn substitute_request_for_editor(
+    request: &HttpRequest,
+    vars: &VarMap,
+) -> std::result::Result<HttpRequest, HttpcError> {
+    substitute_request_inner(request, vars, false)
+}
+
+fn substitute_request_inner(
+    request: &HttpRequest,
+    vars: &VarMap,
+    copy_scripts: bool,
+) -> std::result::Result<HttpRequest, HttpcError> {
+    let map_err = |error: SubstError| subst_error(error, vars);
 
     let url = substitute(&request.url, vars).map_err(map_err)?;
     let headers = request
@@ -217,8 +238,16 @@ pub fn substitute_request(
         timeout: request.timeout,
         connection_timeout: request.connection_timeout,
         proxy,
-        pre_scripts: request.pre_scripts.clone(),
-        response_scripts: request.response_scripts.clone(),
+        pre_scripts: if copy_scripts {
+            request.pre_scripts.clone()
+        } else {
+            Vec::new()
+        },
+        response_scripts: if copy_scripts {
+            request.response_scripts.clone()
+        } else {
+            Vec::new()
+        },
     })
 }
 

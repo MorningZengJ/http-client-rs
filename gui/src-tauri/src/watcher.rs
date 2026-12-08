@@ -37,6 +37,7 @@ use tauri::{AppHandle, Emitter, Manager};
 
 use httpc_core::facade::workspace::{is_ignored_dir_name, path_key, strip_root};
 
+use crate::commands::ipc::IpcError;
 use crate::path_policy::PathPolicy;
 use crate::settings::SettingsStore;
 
@@ -142,38 +143,32 @@ pub async fn watch_workspace(
     folders: Vec<String>,
     settings: tauri::State<'_, SettingsStore>,
     policy: tauri::State<'_, PathPolicy>,
-) -> Result<WatchReport, String> {
+) -> Result<WatchReport, IpcError> {
     let roots: Vec<PathBuf> = settings
         .workspace_roots()
         .into_iter()
         .map(PathBuf::from)
         .collect();
     for folder in &folders {
-        policy.ensure(Path::new(folder), &roots, "watch")?;
+        policy
+            .ensure(Path::new(folder), &roots, "watch")
+            .map_err(|message| IpcError::new("file_access_denied", message).with_path(folder))?;
     }
     let ignored_dirs = settings.snapshot().ignored_dirs.clone();
     tokio::task::spawn_blocking(move || watch_blocking(&app, folders, &ignored_dirs))
         .await
-        .map_err(|error| error.to_string())?
+        .map_err(|error| IpcError::new("watcher", error.to_string()))?
+        .map_err(|message| IpcError::new("watcher", message))
 }
 
-fn watch_blocking(
-    app: &AppHandle,
-    folders: Vec<String>,
-    ignored_dirs: &[String],
-) -> Result<WatchReport, String> {
-    // (display, path handed to notify, canonical dedupe key). Watch the
-    // raw absolute path: notify reports events with the same prefix, so
-    // `strip_root` keeps matching even on Windows where canonicalize
-    // would introduce a `\\?\` prefix.
+/// Resolve requested folders to `(display, watch path, canonical key)`.
+/// Stale mounts (deleted/moved folders, file paths, relative entries) are
+/// normal after a rescan and are skipped silently; duplicates (including
+/// different spellings of the same directory) collapse to the first.
+fn watch_roots(folders: Vec<String>) -> Vec<(String, PathBuf, PathBuf)> {
     let mut roots: Vec<(String, PathBuf, PathBuf)> = Vec::new();
-    let mut failed = Vec::new();
     for folder in folders {
         let watch_path = PathBuf::from(&folder);
-        // Stale mounts (folder deleted/moved, or a file path) are
-        // normal after a rescan: `scan_workspace` silently skips them
-        // too. Never nag on every launch; only real watcher errors are
-        // reported.
         if !watch_path.is_absolute() || !watch_path.is_dir() {
             continue;
         }
@@ -185,6 +180,20 @@ fn watch_blocking(
             roots.push((folder, watch_path, key));
         }
     }
+    roots
+}
+
+fn watch_blocking(
+    app: &AppHandle,
+    folders: Vec<String>,
+    ignored_dirs: &[String],
+) -> Result<WatchReport, String> {
+    // (display, path handed to notify, canonical dedupe key). Watch the
+    // raw absolute path: notify reports events with the same prefix, so
+    // `strip_root` keeps matching even on Windows where canonicalize
+    // would introduce a `\\?\` prefix.
+    let roots = watch_roots(folders);
+    let mut failed = Vec::new();
 
     if roots.is_empty() {
         // Everything unmounted: stop watching and leave nothing behind.
@@ -274,6 +283,11 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
             {
                 cache.clear();
             }
+            if !events.is_empty()
+                && let Some(cache) = app.try_state::<crate::header_rules_cache::HeaderRulesCache>()
+            {
+                cache.clear();
+            }
             let ignored_dirs = app
                 .try_state::<SettingsStore>()
                 .map(|settings| settings.snapshot().ignored_dirs.clone())
@@ -300,6 +314,9 @@ fn on_events(app: &AppHandle, roots: &[PathBuf], result: DebounceEventResult) {
             // Overflow / backend failure means the tree (and possibly
             // env/session metadata) may be stale.
             if let Some(cache) = app.try_state::<crate::context_cache::ContextCache>() {
+                cache.clear();
+            }
+            if let Some(cache) = app.try_state::<crate::header_rules_cache::HeaderRulesCache>() {
                 cache.clear();
             }
             for error in &errors {
@@ -817,5 +834,85 @@ mod tests {
         ];
         let paths = collect_file_change_paths(&events, &roots, &[]);
         assert_eq!(paths, vec!["ws/a.http".to_string()]);
+    }
+
+    #[test]
+    fn watch_roots_skip_stale_entries_and_collapse_duplicates() {
+        let root = temp_dir("roots");
+        let dir = child(&root, "ws");
+        let file = root.join("a.http");
+        std::fs::write(&file, "GET http://x/\n").unwrap();
+        let duplicate = format!("{}/.", dir.to_string_lossy());
+
+        let roots = watch_roots(vec![
+            dir.to_string_lossy().into_owned(),
+            duplicate,
+            root.join("missing").to_string_lossy().into_owned(),
+            file.to_string_lossy().into_owned(),
+            "relative/ws".to_string(),
+        ]);
+
+        assert_eq!(roots.len(), 1, "only the real directory survives");
+        assert_eq!(roots[0].0, dir.to_string_lossy());
+        assert_eq!(roots[0].1, dir);
+        std::fs::remove_dir_all(&root).unwrap();
+    }
+
+    #[test]
+    fn events_outside_every_root_never_request_a_rescan() {
+        assert!(!path_requests_rescan(
+            &path("other/a.http"),
+            &EventKind::Create(CreateKind::File),
+            &[path("ws")],
+            &[],
+        ));
+        assert!(!path_in_watched_tree(
+            &path("other/a.http"),
+            &EventKind::Create(CreateKind::File),
+            &[path("ws")],
+            &[],
+        ));
+    }
+
+    #[test]
+    fn created_folders_are_classified_without_touching_the_disk() {
+        let roots = vec![path("ws")];
+        // The path does not exist, so only the kind can tell it is a folder.
+        assert!(path_requests_rescan(
+            &path("ws/newdir"),
+            &EventKind::Create(CreateKind::Folder),
+            &roots,
+            &[],
+        ));
+        assert!(path_in_watched_tree(
+            &path("ws/newdir"),
+            &EventKind::Create(CreateKind::Folder),
+            &roots,
+            &[],
+        ));
+        // An ignored folder name is filtered even for a fresh create.
+        assert!(!path_requests_rescan(
+            &path("ws/node_modules"),
+            &EventKind::Create(CreateKind::Folder),
+            &roots,
+            &["node_modules".to_string()],
+        ));
+        assert!(!path_in_watched_tree(
+            &path("ws/node_modules"),
+            &EventKind::Create(CreateKind::Folder),
+            &roots,
+            &["node_modules".to_string()],
+        ));
+    }
+
+    #[test]
+    fn relative_components_ignore_non_normal_components() {
+        // A root has no name of its own; deeper absolute paths contribute
+        // only their normal components.
+        assert!(relative_components(Path::new("/")).is_empty());
+        assert_eq!(
+            relative_components(Path::new("/a/b")),
+            vec!["a".to_string(), "b".to_string()]
+        );
     }
 }

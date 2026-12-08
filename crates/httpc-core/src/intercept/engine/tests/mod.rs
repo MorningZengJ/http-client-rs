@@ -72,8 +72,8 @@ fn expect_blocked(outcome: Result<Option<InterceptorSet>>) -> HttpcError {
     }
 }
 
-/// Unwrap a successful [`crate::RunReport`] into its single result.
-fn expect_run(report: crate::RunReport) -> crate::RunResult {
+/// Unwrap a successful [`crate::chain::RunReport`] into its single result.
+fn expect_run(report: crate::chain::RunReport) -> crate::RunResult {
     if let Some(error) = report.error {
         panic!("run failed: {error}");
     }

@@ -113,7 +113,7 @@ pub enum HttpcError {
         "HTTP/3 is not supported by this build; rebuild with `--cfg reqwest_unstable` \
          or use HTTP/2 or HTTP/1.1"
     )]
-    UnsupportedHttpVersion(crate::parser::HttpVersion),
+    UnsupportedHttpVersion(crate::protocol::HttpVersion),
 
     /// A request carries `< {% ... %}` / `> {% ... %}` scripts while the
     /// interceptor/script switch is off. Failing closed avoids silently
@@ -160,7 +160,7 @@ pub enum HttpcError {
     /// `Display` renders `interceptor {file} failed: {message}` plus
     /// the parsed frames — the same top-down text the raw JS stack
     /// used to produce, so string consumers keep working.
-    #[error("interceptor {file} failed: {message}{}", crate::intercept::render_stack(.stack))]
+    #[error("interceptor {file} failed: {message}{}", crate::diagnostics::render_stack(.stack))]
     Interceptor {
         file: PathBuf,
         message: String,
@@ -168,10 +168,10 @@ pub enum HttpcError {
         phase: Option<String>,
         /// Topmost interceptor-file frame of the JS stack, when a JS
         /// throw provided one.
-        position: Option<crate::intercept::ScriptPosition>,
+        position: Option<crate::diagnostics::ScriptPosition>,
         /// Full parsed call stack (internal `<eval>` frames included)
         /// for complete display; empty for Rust-side failures.
-        stack: Vec<crate::intercept::ScriptFrame>,
+        stack: Vec<crate::diagnostics::ScriptFrame>,
     },
 
     /// An inline `< {% ... %}` / `> {% ... %}` handler script failed.
@@ -179,17 +179,17 @@ pub enum HttpcError {
     /// `"{phase}: {detail}"`; `line` is the 1-based `.http` script line
     /// after stack remapping. `Display` keeps the same stack rendering
     /// as [`Self::Interceptor`].
-    #[error("script {path}:{line} failed: {message}{}", crate::intercept::render_stack(.stack))]
+    #[error("script {path}:{line} failed: {message}{}", crate::diagnostics::render_stack(.stack))]
     Script {
         path: PathBuf,
         line: usize,
         phase: String,
         message: String,
         /// Topmost `.http` frame of the JS stack, when available.
-        position: Option<crate::intercept::ScriptPosition>,
+        position: Option<crate::diagnostics::ScriptPosition>,
         /// Full parsed call stack for display; empty for Rust-side
         /// failures and timeouts.
-        stack: Vec<crate::intercept::ScriptFrame>,
+        stack: Vec<crate::diagnostics::ScriptFrame>,
     },
 
     /// Kept intentionally terse: the transport cause (TLS, DNS,
@@ -240,9 +240,9 @@ pub struct ErrorInfo {
     pub phase: Option<String>,
     /// Topmost interceptor-frame position of a JS throw.
     #[serde(skip_serializing_if = "Option::is_none")]
-    pub position: Option<crate::intercept::ScriptPosition>,
+    pub position: Option<crate::diagnostics::ScriptPosition>,
     /// Full parsed call stack (empty for Rust-side failures).
-    pub stack: Vec<crate::intercept::ScriptFrame>,
+    pub stack: Vec<crate::diagnostics::ScriptFrame>,
 }
 
 impl HttpcError {

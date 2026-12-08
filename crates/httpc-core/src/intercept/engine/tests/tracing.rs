@@ -125,7 +125,7 @@ async fn failed_run_keeps_pending_console_lines() {
     let mut opts = options();
     opts.trace_scripts = true;
     let path = dir.join("api.http");
-    let report = crate::run_str("GET http://target.test/\n", &path, None, None, &opts).await;
+    let report = crate::chain::run_str("GET http://target.test/\n", &path, None, None, &opts).await;
 
     let error = report.error.expect("interceptor failure");
     let text = error.to_string();

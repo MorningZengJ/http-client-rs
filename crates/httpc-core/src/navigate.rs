@@ -43,9 +43,9 @@ pub fn variable_definition(
     // 1. In-file extract rule `> name = source`. Reuse the parser's rule
     // semantics so `>>` save lines and `> {%` scripts are skipped exactly
     // as the executor skips them.
-    let script_ranges = parser::script_line_ranges(content);
-    for (idx, line) in content.lines().enumerate() {
-        if parser::line_in_script_ranges(&script_ranges, idx) {
+    let scripts = parser::scan_scripts(content);
+    for (idx, line) in scripts.text.lines().enumerate() {
+        if parser::line_in_script_ranges(&scripts.ranges, idx) {
             continue;
         }
         let Some(rule) = parser::parse_extract_directive(line) else {
@@ -168,14 +168,14 @@ fn find_session_key(text: &str, env_block: &str, name: &str) -> Option<(usize, u
 /// they have no definition to jump to.
 pub fn jumpable_variables(content: &str) -> Vec<String> {
     let mut out = Vec::new();
-    let script_ranges = parser::script_line_ranges(content);
+    let scripts = parser::scan_scripts(content);
     for caps in PLACEHOLDER.captures_iter(content) {
         let whole = caps.get(0).expect("capture 0 exists");
         let line = content[..whole.start()]
             .bytes()
             .filter(|byte| *byte == b'\n')
             .count();
-        if parser::line_in_script_ranges(&script_ranges, line) {
+        if parser::line_in_script_ranges(&scripts.ranges, line) {
             continue;
         }
         let name = caps[1].trim();

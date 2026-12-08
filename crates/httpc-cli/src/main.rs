@@ -6,8 +6,8 @@ use std::time::Duration;
 use anyhow::{Context, Result};
 use clap::{Args, Parser, Subcommand};
 use colored::Colorize;
+use httpc_core::facade::http as parser;
 use httpc_core::facade::run::{ExecOptions, RunOptions, parse_var_assignments};
-use httpc_core::parser;
 
 #[derive(Parser)]
 #[command(

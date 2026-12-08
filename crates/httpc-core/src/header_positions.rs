@@ -14,7 +14,7 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::text::utf16_column;
+use crate::text::utf16_len;
 
 /// 0-based source position of one header's value token.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -126,15 +126,23 @@ impl<'a> LineIndex<'a> {
     }
 
     fn position(&self, offset: usize) -> HeaderPosition {
+        let offset = offset.min(self.text.len());
         let line = self
             .starts
             .partition_point(|&start| start <= offset)
             .saturating_sub(1);
         let line_start = self.starts[line];
+        // Clamp an offset inside a char down to its start, matching
+        // `text::utf16_column`'s tolerance for bad boundaries.
+        let mut end = offset;
+        while end > line_start && !self.text.is_char_boundary(end) {
+            end -= 1;
+        }
         HeaderPosition {
             line,
-            column: utf16_column(self.text, offset)
-                .saturating_sub(utf16_column(self.text, line_start)),
+            // Count UTF-16 units only within this line instead of scanning
+            // the whole file prefix twice per header (the old O(file) cost).
+            column: utf16_len(&self.text[line_start..end]),
         }
     }
 }

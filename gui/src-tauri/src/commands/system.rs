@@ -31,6 +31,10 @@ pub(super) fn app_config_dir(app: &tauri::AppHandle) -> Result<PathBuf, IpcError
 #[tauri::command]
 pub async fn clear_script_cache(app: tauri::AppHandle) -> Result<(), IpcError> {
     let dir = script_cache_dir(&app)?;
+    clear_script_cache_at(dir).await
+}
+
+async fn clear_script_cache_at(dir: PathBuf) -> Result<(), IpcError> {
     tokio::task::spawn_blocking(move || {
         httpc_core::facade::intercept::clear_script_cache(&dir).map_err(IpcError::from)
     })
@@ -61,4 +65,27 @@ pub async fn effective_proxy(
         .ok()
         .flatten();
     Ok(proxy)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::commands::test_support::temp_workspace;
+
+    #[tokio::test]
+    async fn clear_script_cache_removes_cached_modules_and_keeps_the_root() {
+        let dir = temp_workspace("script-cache");
+        std::fs::create_dir_all(dir.join("modules")).unwrap();
+        std::fs::write(dir.join("modules/a.js"), "x").unwrap();
+        std::fs::create_dir_all(dir.join("ts")).unwrap();
+        std::fs::write(dir.join("ts/b.js"), "y").unwrap();
+
+        clear_script_cache_at(dir.clone()).await.unwrap();
+
+        assert!(!dir.join("modules").exists());
+        assert!(!dir.join("ts").exists());
+        assert!(dir.exists());
+        assert!(dir.join("last-cleared").exists());
+        let _ = std::fs::remove_dir_all(&dir);
+    }
 }

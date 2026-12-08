@@ -47,10 +47,7 @@ impl PathPolicy {
     /// session grant. Roots and grants are canonicalized when they exist,
     /// so symlinked and `..` paths agree with the picker's result.
     pub fn allows(&self, path: &Path, roots: &[PathBuf]) -> bool {
-        if roots
-            .iter()
-            .any(|root| httpc_core::facade::workspace::is_within_root(path, root))
-        {
+        if crate::roots::is_within_any(path, roots) {
             return true;
         }
         self.read()

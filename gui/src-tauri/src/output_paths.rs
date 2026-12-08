@@ -170,13 +170,7 @@ fn resolve_output_path(
 }
 
 /// Deepest mounted root containing `path` (component-aware).
-fn deepest_root_containing(path: &Path, roots: &[PathBuf]) -> Option<PathBuf> {
-    roots
-        .iter()
-        .filter(|root| path_within(path, root.as_path()))
-        .max_by_key(|root| (root.components().count(), path_key(root.as_path()).len()))
-        .cloned()
-}
+use crate::roots::deepest_root_containing;
 
 /// Candidate directories for the `<>` filename index and the jump
 /// fallback. Independent of `output.enabled` — old references must
