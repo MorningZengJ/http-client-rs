@@ -1,5 +1,12 @@
 /target
+# Vitest/Vite caches if a JS command is run from the repo root
+/node_modules
 **/*.rs.bk
+
+# Frontend test coverage output (vitest --coverage)
+/gui/coverage/
+# Playwright MCP browser session artifacts
+/.playwright-mcp/
 
 # IDE
 /.idea/
