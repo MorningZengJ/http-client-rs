@@ -1,13 +1,22 @@
-import { defineConfig } from "vite";
+import { defineConfig } from "vitest/config";
 import react from "@vitejs/plugin-react";
 import { fileURLToPath } from "node:url";
-// @ts-expect-error type error without @types/node package
 import process from "node:process";
 const host = process.env.TAURI_DEV_HOST;
 
 // https://vite.dev/config/
 export default defineConfig(() => ({
   plugins: [react()],
+
+  test: {
+    // ~73 test files, several of which dynamic-import whole modules (store,
+    // Monaco). Letting Vitest spawn one fork per file means 70+ concurrent
+    // workers each paying ~1.5s startup; under that load a trivial guard
+    // test's cold `import()` exceeded the default 5s timeout. Cap the pool
+    // and give module-loading tests enough headroom.
+    maxWorkers: "50%",
+    testTimeout: 15_000,
+  },
 
   resolve: {
     alias: [
