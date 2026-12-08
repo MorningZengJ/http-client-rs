@@ -1,0 +1,1021 @@
+/* ================= editor workspace (react-resizable-panels) =================
+   The editor area is a Workspace: tabsets are resizable windows with
+   their own tab strips, splits divide them, and tabs drag between
+   tabsets. The library renders the structure; these classes style it
+   and carry the app's visual language. */
+
+.editor-layout {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  position: relative;
+  background: var(--ink);
+}
+
+/* The Workspace root sizes itself to its container. */
+.editor-layout > [data-workspace] {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* One editor window. The library wraps each tabset in a Panel whose inner
+   element is a plain block container, so the tabset must take 100% of its
+   height explicitly (flex: 1 would be ignored there and the tab panels
+   would collapse to zero height). */
+.ws-tabset {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  width: 100%;
+  height: 100%;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+  background: var(--ink);
+}
+
+/* Tab strip + toolbar. */
+.ws-header {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+  min-height: 30px;
+}
+
+.ws-tab-list {
+  flex: 1 1 0;
+  min-width: 0;
+  display: flex;
+  align-items: stretch;
+}
+
+.ws-toolbar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+}
+
+/* Tab content area: the editor or the Settings view. */
+.ws-tab-panels {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.ws-tab-content {
+  flex: 1 1 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* position: relative hosts the Alt+Enter intention menu's caret anchor
+   (an absolutely positioned zero-size div placed at the caret). */
+.ws-tab-content .monaco-root {
+  position: relative;
+  flex: 1 1 0;
+  min-height: 0;
+}
+
+/* A split: side-by-side (horizontal) or stacked (vertical). */
+.ws-split {
+  display: flex;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+}
+
+/* Drop indicator while a tab is dragged. */
+.ws-drop-indicator {
+  background: color-mix(in srgb, var(--lamp) 20%, transparent);
+  border: 1px solid color-mix(in srgb, var(--lamp) 55%, transparent);
+}
+
+/* Floating preview that follows the pointer while a tab is dragged. */
+.ws-drag-preview {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
+}
+
+/* Split entry at the right end of each window's tab strip. */
+.split-btn {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 30px;
+  min-height: 30px;
+  padding: 0;
+  border: none;
+  border-left: 1px solid var(--line);
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition:
+    background-color 80ms ease,
+    color 80ms ease;
+}
+
+.split-btn:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.split-btn:focus-visible {
+  outline: 1px solid var(--lamp);
+  outline-offset: -1px;
+}
+
+/* ================= response rail ================= */
+
+.response-rail {
+  background: transparent;
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* Tab content area: one absolutely-positioned pane per tab, stacked.
+   Panes mount on first activation and stay mounted (visibility
+   toggled) so scroll position and the Monaco viewer survive tab
+   switches — only the active pane is visible, so exactly one scrollbar
+   set exists at a time. */
+.resp-panes {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+.resp-pane {
+  position: absolute;
+  inset: 0;
+  visibility: hidden;
+  overflow: auto;
+  padding: 6px 12px 18px;
+}
+
+.resp-pane.active {
+  visibility: visible;
+}
+
+/* Opaque veil over the panes while a request is in flight. */
+.resp-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 2;
+  background: var(--panel);
+}
+
+/* ---- instrument readout (settings-dialog probe only; the Exchange
+   panels moved their metrics into .exec-summary) ---- */
+
+.readout {
+  position: relative;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius, 8px);
+  box-shadow: var(--card-shadow, none);
+  padding: 14px 16px 12px;
+  overflow: hidden;
+  animation: readout-in 180ms ease-out;
+}
+
+@keyframes readout-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .readout {
+    animation: none;
+  }
+}
+
+/* indicator strip across the top, colored by status class */
+.readout::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--strip-h, 3px);
+  background: var(--status, var(--faint));
+}
+
+.readout .status-line {
+  display: flex;
+  align-items: baseline;
+  gap: 12px;
+}
+
+.readout .code {
+  font-family: var(--font-mono);
+  font-size: 52px;
+  font-weight: 700;
+  line-height: 1;
+  color: var(--status, var(--text));
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 22px
+    color-mix(in srgb, var(--status, transparent) var(--readout-glow, 35%), transparent);
+}
+
+.readout .reason {
+  font-family: var(--font-mono);
+  font-size: 14px;
+  font-weight: 500;
+  color: var(--text);
+  letter-spacing: 0.04em;
+}
+
+.readout .meta {
+  display: flex;
+  gap: 14px;
+  margin-top: 8px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+}
+
+.readout .meta .sep {
+  color: var(--faint);
+}
+
+.status-2xx {
+  --status: var(--s2xx);
+}
+.status-3xx {
+  --status: var(--s3xx);
+}
+.status-4xx {
+  --status: var(--s4xx);
+}
+.status-5xx {
+  --status: var(--s5xx);
+}
+.status-net {
+  --status: var(--faint);
+}
+
+/* ---- Response | Headers | Cookies | Logs tab row ---- */
+
+.resp-tabs {
+  display: flex;
+  align-items: flex-end;
+  gap: 2px;
+  padding: 4px 10px 0;
+  min-height: 30px;
+  border-bottom: 1px solid var(--line);
+  flex: 0 0 auto;
+  overflow-x: auto;
+}
+
+.resp-tab {
+  background: none;
+  border: none;
+  border-bottom: 2px solid transparent;
+  margin-bottom: -1px;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 5px 8px 7px;
+  cursor: pointer;
+  white-space: nowrap;
+  flex: 0 0 auto;
+}
+
+.resp-tab:hover {
+  color: var(--muted);
+}
+
+.resp-tab.active {
+  color: var(--text);
+  border-bottom-color: var(--lamp);
+}
+
+.cookie-attrs {
+  color: var(--faint);
+}
+
+/* Flat key-value table: no card — hairline rows on the panel bg.
+   Rows are content-width so long values scroll the pane sideways;
+   the copy button sticks to the visible right edge. */
+.headers-list {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.header-line {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: max-content;
+  min-width: 100%;
+  padding: 3px 6px;
+  border-radius: 4px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+}
+
+.header-line:hover {
+  background: var(--raised);
+}
+
+.header-line .h-name {
+  color: var(--lamp);
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.header-line .h-value {
+  color: var(--muted);
+  flex: 0 0 auto;
+  white-space: pre;
+}
+
+.header-line .h-copy {
+  position: sticky;
+  right: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: var(--panel);
+  color: var(--faint);
+  cursor: pointer;
+  flex: 0 0 auto;
+  margin-left: auto;
+}
+
+.header-line:hover .h-copy {
+  background: var(--raised);
+}
+
+.header-line .h-copy svg {
+  opacity: 0.4;
+  transition: opacity 0.1s ease-out;
+}
+
+.header-line .h-copy:hover svg,
+.header-line .h-copy:focus-visible svg {
+  opacity: 1;
+}
+
+.header-line .h-copy.copied {
+  color: var(--s2xx);
+}
+
+.header-line .h-copy.copied svg {
+  opacity: 1;
+}
+
+/* ---- interceptor console logs (ResponsePanel → Logs) ---- */
+
+.logs-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.log-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+  padding: 2px 0 8px 8px;
+  border-left: 2px solid transparent;
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.log-entry:last-child {
+  border-bottom: none;
+  padding-bottom: 2px;
+}
+
+.log-entry.log-warn {
+  border-left-color: var(--lamp);
+}
+
+.log-entry.log-error {
+  border-left-color: var(--s4xx);
+}
+
+.log-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  cursor: pointer;
+}
+
+.log-chevron {
+  flex: 0 0 auto;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+  line-height: 16px;
+  cursor: pointer;
+}
+
+.log-chevron:hover,
+.log-chevron:focus-visible {
+  color: var(--lamp);
+}
+
+.log-entry.collapsed .log-body {
+  display: none;
+}
+
+.log-head .log-level {
+  flex: 0 0 auto;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.log-entry.log-warn .log-level {
+  color: var(--lamp);
+}
+
+.log-entry.log-error .log-level {
+  color: var(--s4xx);
+}
+
+.log-head .log-origin {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--lamp);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.log-kind {
+  flex: 0 0 auto;
+  padding: 0 5px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--faint);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 16px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+}
+
+.log-head .body-seg button {
+  height: 18px;
+  padding: 0 6px;
+  font-size: 9px;
+}
+
+.log-prefix {
+  min-width: 0;
+  overflow: hidden;
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.6;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.log-note {
+  color: var(--muted);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-style: italic;
+}
+
+.log-scroll {
+  max-height: 360px;
+  overflow: auto;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.log-scroll-inner {
+  display: flex;
+  align-items: flex-start;
+  min-width: max-content;
+}
+
+.log-gutter {
+  position: sticky;
+  left: 0;
+  z-index: 1;
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 8px 6px 10px;
+  background: var(--ink);
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 18px;
+  text-align: right;
+  user-select: none;
+}
+
+.log-code {
+  flex: 0 0 auto;
+  margin: 0;
+  padding: 6px 12px 6px 10px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 18px;
+  white-space: pre;
+  tab-size: 4;
+}
+
+.log-raw {
+  max-height: 360px;
+  margin: 0;
+  overflow: auto;
+  padding: 8px 10px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-form {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  line-height: 1.7;
+}
+
+.log-form-row {
+  display: grid;
+  grid-template-columns: max-content minmax(0, 1fr);
+  gap: 12px;
+}
+
+.log-form-key {
+  color: var(--lamp);
+}
+
+.log-form-value {
+  min-width: 0;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.log-form-empty {
+  color: var(--faint);
+  font-style: italic;
+}
+
+.log-image {
+  padding: 8px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.log-image img {
+  display: block;
+  max-width: 100%;
+  max-height: 320px;
+  object-fit: contain;
+}
+
+/* ---- script console tool window (accumulated run entries) ---- */
+
+.script-console {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* Entries scroll inside this; the toolbar row stays fixed. */
+.script-console-scroll {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  min-height: 0;
+  flex: 1;
+  overflow: auto;
+  margin-top: 4px;
+}
+
+/* One run's payload: bordered block so successive runs read as
+   separate sections. */
+.script-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.script-console-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.script-console-title {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.script-chip {
+  padding: 0 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 3px;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.script-chip-ok {
+  color: var(--muted);
+}
+
+.script-chip-failed {
+  color: var(--s4xx);
+  border-color: var(--s4xx);
+}
+
+.script-meta {
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.script-error {
+  padding: 8px;
+  border: 1px solid var(--s4xx);
+  border-radius: 4px;
+}
+
+.script-error-msg {
+  color: var(--s4xx);
+  white-space: pre-wrap;
+  word-break: break-all;
+}
+
+.script-error-frames {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 6px;
+}
+
+.script-frame {
+  display: block;
+  width: 100%;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.6;
+  text-align: left;
+  word-break: break-all;
+}
+
+button.script-frame-link {
+  cursor: pointer;
+}
+
+.script-frame-link:hover,
+.script-frame-link:focus-visible {
+  color: var(--lamp);
+  text-decoration: underline;
+}
+
+.script-frame-internal {
+  color: var(--faint);
+}
+
+.script-section {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+}
+
+/* One request's console output within a run batch (IDEA Run-window
+   style): label + status chip header, then its timeline/logs. */
+.script-run {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.script-run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.script-run-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-weight: 600;
+}
+
+.script-section-title {
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.script-tests {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.script-test {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.script-test-mark {
+  flex: 0 0 auto;
+  width: 12px;
+  text-align: center;
+  font-weight: 700;
+}
+
+.script-test-passed .script-test-mark {
+  color: var(--s2xx);
+}
+
+.script-test-failed .script-test-mark {
+  color: var(--s5xx);
+}
+
+.script-test-name {
+  color: var(--fg);
+}
+
+.script-test-message {
+  color: var(--s5xx);
+  min-width: 0;
+  word-break: break-word;
+}
+
+.script-test-count {
+  margin-left: auto;
+  font-size: 10px;
+  font-variant-numeric: tabular-nums;
+}
+
+.script-test-count.ok,
+.sum-tests.ok {
+  color: var(--s2xx);
+}
+
+.script-test-count.failed,
+.sum-tests.failed {
+  color: var(--s5xx);
+}
+
+/* `client.global` viewer (Script console → braces button). */
+.globals-table {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  max-height: 40vh;
+  overflow: auto;
+}
+
+.globals-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 38%) minmax(0, 1fr);
+  gap: 10px;
+  padding: 3px 0;
+  border-bottom: 1px solid var(--line-soft);
+  font-size: 11px;
+}
+
+.globals-row code {
+  color: var(--lamp);
+  word-break: break-all;
+}
+
+.globals-row span {
+  color: var(--text);
+  word-break: break-all;
+}
+
+.script-traces {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}
+
+.script-trace {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+  font-size: 11px;
+  line-height: 1.7;
+}
+
+.trace-status {
+  flex: 0 0 auto;
+  width: 52px;
+  color: var(--muted);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.script-trace-error .trace-status {
+  color: var(--s4xx);
+}
+
+.script-trace-timeout .trace-status {
+  color: var(--lamp);
+}
+
+.trace-phase {
+  color: var(--s2xx);
+}
+
+.trace-file {
+  color: var(--muted);
+}
+
+.trace-elapsed {
+  color: var(--faint);
+}
+
+.trace-summary {
+  min-width: 0;
+  color: var(--faint);
+  word-break: break-all;
+}
+
+/* ---- body pane: format/raw toolbar + read-only Monaco viewer ---- */
+
+.body-view {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+}
+
+.body-tools {
+  flex: 0 0 28px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 6px;
+  border-bottom: 1px solid var(--line-soft);
+  background: var(--panel);
+}
+
+.body-seg {
+  display: inline-flex;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  overflow: hidden;
+}
+
+.body-seg button {
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  height: 20px;
+  padding: 0 8px;
+  cursor: pointer;
+}
+
+.body-seg button:hover {
+  color: var(--text);
+}
+
+.body-seg button.on {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.body-pane {
+  position: relative;
+  flex: 1 1 auto;
+  min-height: 0;
+}
+
+.body-viewer {
+  position: absolute;
+  inset: 0;
+}
+
+.resp-empty {
+  padding: 18px 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.resp-empty .k {
+  font-family: var(--font-mono);
+  color: var(--lamp);
+}
+
+/* Empty state with the line-art document + sparkles (mockup). */
+.resp-empty-center {
+  text-align: center;
+  padding-top: 40px;
+}
+
+.resp-empty-art {
+  position: relative;
+  width: fit-content;
+  margin: 0 auto 10px;
+  color: var(--faint);
+}
+
+.resp-empty-art .spark {
+  position: absolute;
+  top: -8px;
+  right: -16px;
+  color: var(--lamp);
+}

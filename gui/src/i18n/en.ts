@@ -325,6 +325,8 @@ const en = {
     remove: "Remove from history",
     empty: "No request history yet. Run a request and it shows up here.",
     loadFailedTitle: "Could not load request history",
+    saveFailedTitle: "Could not save request history",
+    saveFailedDetail: "New runs are still shown in this session, but they will be lost on exit.",
   },
   requestActions: {
     jump: "Jump to file location",

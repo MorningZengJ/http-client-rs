@@ -42,7 +42,7 @@ import {
 import { startResize } from "./layoutDrag";
 import { loadPersistedModel, setBootstrapping, workspaceBridge } from "./workspaceBridge";
 import { buildDefaultModel, normalizePersistedModel, reconcileModel } from "./workspaceModel";
-import "./App.css";
+import "./styles/index.css";
 
 const PANEL_BY_TOOL: Record<ToolId, () => ReactElement> = {
   workspace: () => <WorkspaceTree />,

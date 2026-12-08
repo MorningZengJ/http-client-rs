@@ -1,5 +1,6 @@
 import { invoke } from "@tauri-apps/api/core";
 import type {
+  AnalyzeBuffer,
   AppSettings,
   CompletionItem,
   DeleteOutcome,
@@ -119,6 +120,11 @@ export const api = {
 
   diagnostics(path: string, content: string, environment: string | null): Promise<Diagnostic[]> {
     return call<Diagnostic[]>("diagnostics", { path, content, environment });
+  },
+
+  /** One refresh for the editor: requests + diagnostics + inherited headers. */
+  analyzeBuffer(path: string, content: string, environment: string | null): Promise<AnalyzeBuffer> {
+    return call<AnalyzeBuffer>("analyze_buffer", { path, content, environment });
   },
 
   completions(

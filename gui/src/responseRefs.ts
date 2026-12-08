@@ -15,6 +15,9 @@ export interface ResponseRef {
  * actually change, not on every keystroke.
  */
 export function responseRefSignature(content: string): string {
+  // Ordinary edits in files without response references are the common
+  // case; avoid splitting the buffer unless `<>` exists at all.
+  if (!content.includes("<>")) return "";
   const refs: string[] = [];
   for (const line of content.split(/\r?\n/)) {
     if (/^\s*<>\s+\S/.test(line)) refs.push(line.trim());

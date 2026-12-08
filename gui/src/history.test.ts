@@ -4,6 +4,7 @@ import {
   locateHistoryRequest,
   makeHistoryId,
   sanitizeHistory,
+  sanitizeHistoryEntries,
   upsertHistory,
 } from "./history";
 import type { HttpRequest, RequestSummary, RunResult } from "./types";
@@ -343,5 +344,62 @@ describe("locateHistoryRequest", () => {
 
   it("returns undefined when nothing matches", () => {
     expect(locateHistoryRequest([], request())).toBeUndefined();
+  });
+});
+
+describe("sanitizeHistory structural rejection", () => {
+  const entry = (patch: Record<string, unknown> = {}) => ({
+    path: "/w/a.http",
+    fileName: "a.http",
+    ranAt: 1,
+    result: baseResult,
+    ...patch,
+  });
+
+  it("returns [] for invalid JSON and non-array documents", () => {
+    expect(sanitizeHistory("{nope")).toEqual([]);
+    expect(sanitizeHistoryEntries(null)).toEqual([]);
+    expect(sanitizeHistoryEntries({ items: [] })).toEqual([]);
+    expect(sanitizeHistoryEntries("x")).toEqual([]);
+  });
+
+  it("drops entries with invalid envelope fields", () => {
+    const bad = [
+      null,
+      3,
+      "x",
+      entry({ path: "" }),
+      entry({ path: 5 }),
+      entry({ fileName: "" }),
+      entry({ fileName: null }),
+      entry({ ranAt: "1" }),
+      entry({ ranAt: Number.POSITIVE_INFINITY }),
+      entry({ result: null }),
+    ];
+    expect(sanitizeHistoryEntries(bad)).toEqual([]);
+    expect(sanitizeHistoryEntries([entry(), ...bad])).toHaveLength(1);
+  });
+
+  it("rejects malformed RunResult trees", () => {
+    const broken = [
+      { request: null },
+      { request: "x" },
+      { response: null },
+      { request: { ...baseResult.request, method: 5 } },
+      { request: { ...baseResult.request, url: 5 } },
+      { request: { ...baseResult.request, headers: "x" } },
+      { response: { ...baseResult.response, status: "200" } },
+      { response: { ...baseResult.response, headers: "x" } },
+      { response: { ...baseResult.response, body: "x" } },
+      { response: { ...baseResult.response, elapsed: null } },
+      { saved: "x" },
+      { logs: null },
+    ];
+    for (const patch of broken) {
+      expect(
+        sanitizeHistoryEntries([entry({ result: { ...baseResult, ...patch } })]),
+        JSON.stringify(patch),
+      ).toEqual([]);
+    }
   });
 });

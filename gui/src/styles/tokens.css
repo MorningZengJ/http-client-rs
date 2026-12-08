@@ -1,0 +1,126 @@
+/* ============================================================
+   httpc design system — "network operations console"
+
+   Ink: blue-black rack paint. Lamp amber: indicator-lamp accent
+   for actions and focus. Status hues (2xx/3xx/4xx/5xx) belong to
+   the server's voice only. JetBrains Mono carries data and verbs;
+   IBM Plex Sans carries UI prose.
+   ============================================================ */
+
+:root {
+  --ink: #0e1116;
+  --panel: #13171e;
+  --raised: #1a1f29;
+  --raised-2: #202633;
+  --line: #262c38;
+  --line-soft: #1e242f;
+
+  --text: #e7e9ee;
+  --muted: #8b93a3;
+  --faint: #5f6675;
+
+  --lamp: #f2a93b;
+  --lamp-dim: rgba(242, 169, 59, 0.14);
+  --lamp-glow: rgba(242, 169, 59, 0.35);
+
+  --s2xx: #5bd69a;
+  --s3xx: #6ba3f7;
+  --s4xx: #ff8a70;
+  --s5xx: #f05d78;
+
+  --m-get: #6ba3f7;
+  --m-post: #a78bfa;
+  --m-put: #ff9f43;
+  --m-patch: #e8927c;
+  --m-delete: #f05d78;
+
+  --font-mono: "JetBrains Mono", ui-monospace, "Cascadia Code", Consolas, monospace;
+  --font-ui: "IBM Plex Sans", system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  --rail-left: 248px;
+  --rail-right: 416px;
+
+  /* Custom title bar: logical px; WebView2 handles display scaling. */
+  --titlebar-h: 32px;
+  --titlebar-control-w: 46px;
+  --titlebar-danger: #c42b1c;
+
+  /* Decoration points — consumed by structure rules below, overridden
+     per skin in src/skins/*.css (never branched on here). Values
+     mirror the console skin so the base doubles as its fallback. */
+  --card-shadow: none;
+  --card-radius: 8px;
+  --panel-pad: 24px;
+  --sel-dot: 0;
+  --eyebrow-dot: 1;
+  --readout-glow: 45%;
+  --strip-h: 3px;
+
+  /* Premium Dark — settings dialog palette. Namespaced (--st-*):
+     consumed ONLY by settings-dialog rules (settings- and st- class
+     families), so the app-wide design system stays untouched.
+     Accent is never stored here — dialog emphasis reads var(--lamp)
+     so every skin tints it. */
+  --st-bg: #191b20;
+  --st-sidebar: #151820;
+  --st-card: #20242d;
+  --st-input: #15181e;
+  --st-text: #f1f3f5;
+  --st-text-2: #929aa8;
+  --st-text-3: #737d8c;
+  --st-border: #303641;
+  --st-hover: #272c36;
+  --st-accent-hover: color-mix(in srgb, var(--lamp) 86%, #ffffff);
+  --st-radius: 11px;
+}
+
+* {
+  box-sizing: border-box;
+}
+
+html,
+body,
+#root {
+  height: 100%;
+  margin: 0;
+  padding: 0;
+  overflow: hidden;
+  background: var(--ink);
+  color: var(--text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  -webkit-font-smoothing: antialiased;
+}
+
+/* Dark, slim scrollbars everywhere. */
+*::-webkit-scrollbar {
+  width: 10px;
+  height: 10px;
+}
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+*::-webkit-scrollbar-thumb {
+  background: #2a3140;
+  border: 3px solid transparent;
+  background-clip: content-box;
+  border-radius: 8px;
+}
+*::-webkit-scrollbar-thumb:hover {
+  background-color: #3a4254;
+}
+
+::selection {
+  background: var(--lamp-glow);
+}
+
+:focus-visible {
+  outline: 2px solid var(--lamp);
+  outline-offset: 1px;
+}
+
+.app {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}

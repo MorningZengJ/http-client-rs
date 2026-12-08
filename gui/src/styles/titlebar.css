@@ -1,0 +1,207 @@
+/* ================= custom title bar (IDEA-style) ================= */
+
+.titlebar {
+  position: relative;
+  z-index: 40;
+  flex: 0 0 var(--titlebar-h);
+  height: var(--titlebar-h);
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding-left: 6px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  color: var(--muted);
+  user-select: none;
+  -webkit-user-select: none;
+}
+
+.titlebar-icon {
+  width: 16px;
+  height: 16px;
+  flex: 0 0 auto;
+  pointer-events: none;
+}
+
+.titlebar-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  padding: 0;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: default;
+}
+
+.titlebar-btn:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.titlebar-btn:active {
+  background: var(--raised-2);
+}
+
+.titlebar-workspace {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 360px;
+  padding: 0 6px;
+  color: var(--text);
+  font-size: 12px;
+  font-weight: 500;
+  white-space: nowrap;
+}
+
+.titlebar-workspace-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.titlebar-workspace-name.is-empty {
+  color: var(--faint);
+  font-weight: 400;
+}
+
+.titlebar-root-count {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  color: var(--faint);
+  font-family: var(--font-mono);
+  font-size: 10px;
+}
+
+.titlebar-spacer {
+  flex: 1 1 auto;
+  min-width: 0;
+  align-self: stretch;
+}
+
+.titlebar-controls {
+  display: flex;
+  align-self: stretch;
+  flex: 0 0 auto;
+  margin-left: 2px;
+}
+
+.titlebar-control {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--titlebar-control-w);
+  height: 100%;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--muted);
+  cursor: default;
+}
+
+.titlebar-control:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.titlebar-control:active {
+  background: var(--raised-2);
+}
+
+.titlebar-control.close:hover {
+  background: var(--titlebar-danger);
+  color: #fff;
+}
+
+.titlebar-control.close:active {
+  background: color-mix(in srgb, var(--titlebar-danger) 85%, #000);
+}
+
+.titlebar :focus-visible {
+  outline-offset: -2px;
+}
+
+.titlebar-menu {
+  min-width: 220px;
+}
+
+/* ---- header drag: drop zones + ghost chip ---- */
+
+.move-overlay {
+  position: absolute;
+  inset: 0;
+  z-index: 60;
+  pointer-events: none;
+}
+
+.drop-zone {
+  position: absolute;
+  background: color-mix(in srgb, var(--lamp) 6%, transparent);
+  outline: 1px dashed color-mix(in srgb, var(--lamp) 45%, transparent);
+  outline-offset: -4px;
+}
+
+.drop-zone.hot {
+  background: color-mix(in srgb, var(--lamp) 18%, transparent);
+  outline-style: solid;
+}
+
+.move-ghost {
+  position: fixed;
+  z-index: 70;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 4px;
+  background: var(--raised);
+  border: 1px solid var(--lamp);
+  color: var(--text);
+  font-size: 11px;
+  box-shadow: 0 4px 14px rgb(0 0 0 / 45%);
+  transform: translate(12px, 12px);
+}
+
+body.moving-tool {
+  user-select: none;
+}
+
+body.moving-tool,
+body.moving-tool * {
+  cursor: grabbing !important;
+}
+
+/* Cursor + selection lock while a drag is in flight. */
+body.splitting {
+  user-select: none;
+}
+
+body.splitting-col,
+body.splitting-col * {
+  cursor: col-resize !important;
+}
+
+body.splitting-row,
+body.splitting-row * {
+  cursor: row-resize !important;
+}
+
+.panel-label {
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 12px 14px 8px;
+  user-select: none;
+}

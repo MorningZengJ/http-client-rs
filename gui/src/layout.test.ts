@@ -14,7 +14,17 @@ vi.stubGlobal("localStorage", {
 });
 vi.stubGlobal("window", { innerWidth: 1200, innerHeight: 800 });
 
-const { defaultLayout, sanitize, persistOf } = await import("./layout");
+const {
+  defaultLayout,
+  sanitize,
+  persistOf,
+  clamp,
+  edgeTools,
+  edgeTotal,
+  reclampSizes,
+  hitZone,
+  dropZoneRects,
+} = await import("./layout");
 
 // A v2 payload WITHOUT the new fields, as an older build would have
 // written it.
@@ -256,5 +266,165 @@ describe("history → response merge migration", () => {
     const out = persistOf({ ...defaultLayout(), historySize: 320 }, new Set());
     expect(out.historySize).toBe(320);
     expect(sanitize(out)!.historySize).toBe(320);
+  });
+});
+
+describe("edge geometry and drop targets", () => {
+  it("clamps values to the supplied bounds", () => {
+    expect(clamp(5, 10, 20)).toBe(10);
+    expect(clamp(25, 10, 20)).toBe(20);
+    expect(clamp(15, 10, 20)).toBe(15);
+    expect(clamp(15, 20, 10)).toBe(20);
+  });
+
+  it("lists edge tools and computes the occupied width/height", () => {
+    const base = defaultLayout();
+    expect(edgeTools(base, "left")).toEqual([...base.zones.leftTop, ...base.zones.leftBottom]);
+
+    const hidden = {
+      ...base,
+      visible: Object.fromEntries(
+        Object.keys(base.visible).map((id) => [id, false]),
+      ) as unknown as typeof base.visible,
+    };
+    expect(edgeTotal(hidden, "left")).toBe(26);
+
+    const shown = { ...base, visible: { ...base.visible } };
+    for (const id of edgeTools(shown, "left")) shown.visible[id] = true;
+    expect(edgeTotal(shown, "left")).toBe(26 + shown.edgeSize.left);
+    expect(edgeTotal({ ...shown, edgeSize: { ...shown.edgeSize, bottom: 300 } }, "bottom")).toBe(
+      300,
+    );
+  });
+
+  it("prefers the bottom strip, then left and right zones", () => {
+    const rect = (x: number, y: number, w = 10, h = 10) => ({ x, y, w, h });
+    const rects = {
+      leftTop: rect(0, 0),
+      leftBottom: rect(0, 10),
+      rightTop: rect(20, 0),
+      rightBottom: rect(20, 10),
+      bottomLeft: rect(0, 20, 15, 5),
+      bottomRight: rect(15, 20, 15, 5),
+    };
+    expect(hitZone(rects, 5, 21)).toBe("bottomLeft");
+    expect(hitZone(rects, 20, 21)).toBe("bottomRight");
+    expect(hitZone(rects, 5, 5)).toBe("leftTop");
+    expect(hitZone(rects, 25, 5)).toBe("rightTop");
+    expect(hitZone(rects, 100, 100)).toBeNull();
+  });
+
+  it("tiles the viewport and keeps the corners on the bottom strip", () => {
+    vi.stubGlobal("document", {
+      querySelector: (selector: string) =>
+        selector === ".app-body"
+          ? {
+              getBoundingClientRect: () => ({
+                left: 0,
+                top: 0,
+                right: 1200,
+                bottom: 800,
+                width: 1200,
+                height: 800,
+              }),
+            }
+          : null,
+    });
+
+    const rects = dropZoneRects(defaultLayout().edgeSize);
+    expect(rects).not.toBeNull();
+    if (!rects) return;
+    expect(rects.leftTop.w).toBe(274);
+    expect(rects.rightTop.w).toBe(442);
+    expect(hitZone(rects, 5, 790)).toBe("bottomLeft");
+    expect(hitZone(rects, 1190, 790)).toBe("bottomRight");
+    expect(hitZone(rects, 5, 10)).toBe("leftTop");
+  });
+
+  it("uses the live divider between zones when the panes exist", () => {
+    const body = {
+      getBoundingClientRect: () => ({
+        left: 0,
+        top: 0,
+        right: 1200,
+        bottom: 800,
+        width: 1200,
+        height: 800,
+      }),
+    };
+    const zone = (x: number, y: number) => ({
+      getBoundingClientRect: () => ({ x, y, width: 10, height: 10 }),
+    });
+    vi.stubGlobal("document", {
+      querySelector: (selector: string) => {
+        if (selector === ".app-body") return body;
+        if (selector.includes("leftTop")) return zone(0, 300);
+        if (selector.includes("leftBottom")) return zone(0, 250);
+        if (selector.includes("rightTop")) return zone(700, 0);
+        if (selector.includes("rightBottom")) return zone(900, 300);
+        if (selector.includes("bottomLeft")) return zone(400, 780);
+        if (selector.includes("bottomRight")) return zone(800, 780);
+        return null;
+      },
+    });
+
+    const rects = dropZoneRects({ left: 248, right: 416, bottom: 480 })!;
+    // The split follows the rendered divider instead of the midpoint.
+    expect(rects.leftTop.h).toBe(250);
+    expect(rects.rightTop.h).toBe(300);
+    expect(rects.bottomLeft.w).toBe(800);
+  });
+});
+
+describe("sanitize and reclamp edge cases", () => {
+  it("rejects non-object payloads and non-array zone lists", () => {
+    expect(sanitize(null)).toBeNull();
+    expect(sanitize("nope")).toBeNull();
+    expect(sanitize({ v: 1, zones: {} })).toBeNull();
+
+    const clean = sanitize({
+      ...oldPayload(),
+      zones: {
+        leftTop: "nope",
+        leftBottom: [],
+        rightTop: [],
+        rightBottom: [],
+        bottomLeft: [],
+        bottomRight: [],
+      },
+    });
+    expect(clean).not.toBeNull();
+    // Every tool returns to its default zone because none were usable.
+    expect(clean!.zones).toEqual(defaultLayout().zones);
+  });
+
+  it("returns zero occupied width for an edge without tools", () => {
+    const empty = {
+      zones: {
+        leftTop: [],
+        leftBottom: [],
+        rightTop: [],
+        rightBottom: [],
+        bottomLeft: [],
+        bottomRight: [],
+      },
+    } as unknown as Parameters<typeof edgeTotal>[0];
+    expect(edgeTotal(empty, "left")).toBe(0);
+  });
+
+  it("clamps every stored size against the window", () => {
+    const p = {
+      ...defaultLayout(),
+      visible: { ...defaultLayout().visible, notifications: true },
+      edgeSize: { left: 5000, right: 5000, bottom: 5000 },
+      zoneSize: { left: 5000, right: 5000, bottom: 5000 },
+    };
+    const out = reclampSizes(p);
+    expect(out.edgeSize.left).toBeLessThan(5000);
+    expect(out.edgeSize.right).toBeLessThan(5000);
+    expect(out.edgeSize.bottom).toBeLessThan(5000);
+    expect(out.zoneSize.left).toBeLessThan(5000);
+    expect(out.zoneSize.right).toBeLessThan(5000);
+    expect(out.zoneSize.bottom).toBeLessThan(5000);
   });
 });

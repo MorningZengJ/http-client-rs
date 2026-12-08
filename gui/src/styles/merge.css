@@ -1,0 +1,320 @@
+/* ============================================================
+   External change dialog + three-pane merge panel
+   ============================================================ */
+
+.merge-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  height: calc(100vh - 150px);
+  min-height: 0;
+}
+
+.merge-header {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  padding: 2px 2px 0;
+}
+
+.merge-file {
+  color: var(--text);
+}
+
+.merge-hint {
+  margin-top: -4px;
+  padding: 0 2px;
+}
+
+.merge-grid {
+  flex: 1;
+  min-height: 0;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.2fr) minmax(0, 1fr);
+  gap: 8px;
+}
+
+.merge-pane {
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  background: var(--panel);
+}
+
+.merge-pane-result {
+  border-color: color-mix(in srgb, var(--lamp) 45%, var(--line));
+}
+
+.merge-pane-label {
+  flex: none;
+  padding: 4px 9px;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  background: var(--raised);
+  border-bottom: 1px solid var(--line-soft);
+}
+
+.merge-editor {
+  flex: 1;
+  min-height: 0;
+}
+
+.merge-actions {
+  flex: none;
+  padding-top: 2px;
+}
+
+.merge-conflict-line {
+  background: rgba(240, 93, 120, 0.13);
+}
+
+.merge-conflict-current {
+  background: rgba(240, 93, 120, 0.28);
+}
+
+/* ---- Settings → 快捷键 (keymap editor) ---- */
+
+.kb-search {
+  max-width: 420px;
+}
+
+.kb-control {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  align-items: center;
+  justify-content: flex-end;
+  max-width: 460px;
+}
+
+.kb-conflict {
+  flex-basis: 100%;
+}
+
+.kb-footer {
+  margin-top: 12px;
+}
+
+@media (max-width: 760px) {
+  .kb-control {
+    justify-content: flex-start;
+    max-width: none;
+  }
+}
+
+/* ---- live streams tool window (SSE / WebSocket / GraphQL) ---- */
+
+.stream-panel {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  height: 100%;
+  padding: 8px 10px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+}
+
+/* One tab per connection; horizontal scroll keeps narrow docks usable. */
+.stream-sessions {
+  display: flex;
+  flex: 0 0 auto;
+  gap: 4px;
+  overflow-x: auto;
+  padding: 2px 0 6px;
+}
+
+.stream-session {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  max-width: 260px;
+  padding: 3px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  cursor: pointer;
+}
+
+.stream-session:hover {
+  color: var(--text);
+}
+
+.stream-session.active {
+  color: var(--text);
+  background: var(--raised);
+  border-color: var(--line);
+}
+
+.stream-session-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.stream-session-kind {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stream-dot {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--faint);
+}
+
+.stream-dot.open {
+  background: var(--s2xx);
+}
+
+.stream-dot.error {
+  background: var(--s4xx);
+}
+
+.stream-detail {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 6px;
+  min-height: 0;
+}
+
+.stream-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.stream-state {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+
+.stream-state.open {
+  color: var(--s2xx);
+}
+
+.stream-state.error {
+  color: var(--s4xx);
+}
+
+.stream-head-method {
+  flex: 0 0 auto;
+  color: var(--muted);
+}
+
+.stream-head-url {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+}
+
+.stream-error,
+.stream-send-error {
+  padding: 5px 8px;
+  border: 1px solid var(--s4xx);
+  border-radius: 4px;
+  color: var(--s4xx);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+/* The frame log: fixed header/composer, this area scrolls. */
+.stream-messages {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  gap: 2px;
+  min-height: 0;
+  overflow: auto;
+  padding: 6px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.stream-msg {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  min-width: 0;
+  line-height: 1.5;
+}
+
+.stream-msg-time {
+  flex: 0 0 auto;
+  padding-top: 2px;
+  color: var(--faint);
+  font-size: 10px;
+}
+
+.stream-msg-dir {
+  flex: 0 0 auto;
+  padding-top: 1px;
+  color: var(--faint);
+}
+
+.stream-msg-incoming .stream-msg-dir {
+  color: var(--s2xx);
+}
+
+.stream-msg-outgoing .stream-msg-dir {
+  color: var(--lamp);
+}
+
+.stream-msg-text {
+  min-width: 0;
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.stream-composer {
+  display: flex;
+  flex: 0 0 auto;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.stream-composer-input {
+  flex: 1;
+  min-height: 42px;
+  max-height: 140px;
+  padding: 6px 8px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: var(--ink);
+  color: var(--text);
+  font: inherit;
+  resize: vertical;
+}
+
+.stream-composer-input:focus {
+  outline: none;
+  border-color: var(--lamp);
+}
+
+.stream-send-btn {
+  align-self: stretch;
+}

@@ -1,0 +1,1270 @@
+/* ================= editor ================= */
+
+/* IDEA-style run glyph in the gutter (one per request line). */
+.run-glyph {
+  cursor: pointer;
+}
+
+.run-glyph::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  transform: translate(-45%, -50%);
+  border-style: solid;
+  border-width: 4.5px 0 4.5px 7px;
+  border-color: transparent transparent transparent var(--lamp);
+  opacity: 0.55;
+  transition: opacity 120ms ease;
+}
+
+.run-glyph:hover::before {
+  opacity: 1;
+}
+
+.run-glyph:hover {
+  background: var(--lamp-dim);
+}
+
+/* Ctrl+click jump targets ({{variables}}, >>/< file references). */
+.jump-link {
+  cursor: pointer;
+  text-decoration: underline;
+  text-decoration-color: color-mix(in srgb, var(--lamp) 55%, transparent);
+  text-underline-offset: 3px;
+  border-radius: 2px;
+}
+
+.jump-link:hover {
+  background: var(--lamp-dim);
+  text-decoration-color: var(--lamp);
+}
+
+/* Inherited `.headers.*` preview: a Monaco view zone rendering placeholder
+   header rows under a request block. The text rows are not part of the
+   document, not selectable, not focusable. Monaco already places
+   `view-zones` in the text area, so no left inset is needed. */
+.http-inherited-headers {
+  box-sizing: border-box;
+  padding-right: 16px;
+  overflow: hidden;
+  color: var(--faint);
+  pointer-events: none;
+  user-select: none;
+}
+
+.http-inherited-header-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  white-space: pre;
+  overflow: hidden;
+}
+
+.http-inherited-header-text {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: pre;
+}
+
+.http-inherited-header-override {
+  flex: none;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--faint) 45%, transparent);
+  border-radius: 3px;
+  font-size: 0.82em;
+  line-height: 1.4;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+}
+
+/* Per-row jump arrow in the gutter next to an inherited-header row. The
+   margin node is appended by Monaco inside the margin layer; only the
+   buttons accept pointer events. */
+.http-inherited-header-margin {
+  position: relative;
+  z-index: 10;
+  pointer-events: none;
+}
+
+.http-inherited-header-jump {
+  position: absolute;
+  right: 2px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 16px;
+  padding: 0;
+  border: 0;
+  border-radius: 3px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.http-inherited-header-jump:hover {
+  color: var(--lamp);
+  background: var(--lamp-dim);
+}
+
+.http-inherited-header-jump svg {
+  width: 12px;
+  height: 12px;
+  pointer-events: none;
+}
+
+/* ================= settings dialog =================
+   Premium Dark. One dialog, one namespaced palette (--st-* in :root);
+   emphasis follows the active skin's --lamp. Bands: Mantine title bar
+   (styled through the styles API) → sidebar + scrolling panel → fixed
+   footer. Structure components live in src/components/settings/. */
+
+/* Crash fallback when the settings subtree fails to render. */
+.settings-error {
+  position: fixed;
+  bottom: 16px;
+  left: 50%;
+  transform: translateX(-50%);
+  background: var(--raised);
+  border: 1px solid var(--s4xx);
+  color: var(--text);
+  padding: 10px 16px;
+  border-radius: 8px;
+  z-index: 100;
+  font-size: 12.5px;
+  max-width: min(560px, calc(100vw - 48px));
+}
+
+.settings-error .hint {
+  color: var(--muted);
+  font-size: 11px;
+  margin-top: 4px;
+  font-family: var(--font-mono);
+}
+
+/* The settings surface fills its tab panel. `hidden` needs an explicit
+   display rule because the flex layout below would otherwise win over
+   the UA stylesheet. */
+.settings-surface[hidden] {
+  display: none;
+}
+
+.settings-surface {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- settings workspace: rail + scrolling page + footer ---- */
+
+.settings-view {
+  --settings-rail-w: 200px;
+  --settings-pad: 28px;
+  --settings-gap: 28px;
+  --settings-row-h: 68px;
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  background: var(--st-bg);
+}
+
+.settings-rail {
+  flex: 0 0 var(--settings-rail-w);
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  padding: 18px 10px;
+  overflow-y: auto;
+  background: var(--st-sidebar);
+  border-right: 1px solid var(--st-border);
+}
+
+.settings-rail-group {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.settings-rail-title {
+  padding: 0 10px 6px;
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--st-text-3);
+}
+
+.settings-rail-item {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 9px;
+  min-height: 30px;
+  padding: 6px 10px;
+  border: none;
+  border-radius: 7px;
+  background: transparent;
+  color: var(--st-text-2);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.settings-rail-item:hover {
+  background: var(--st-hover);
+  color: var(--st-text);
+}
+
+.settings-rail-icon {
+  flex: 0 0 auto;
+  color: var(--st-text-3);
+  transition: color 140ms ease;
+}
+
+.settings-rail-item:hover .settings-rail-icon {
+  color: var(--st-text-2);
+}
+
+/* Selected: soft low-saturation fill + 2px accent edge + lit icon. */
+.settings-rail-item.active {
+  background: var(--st-hover);
+  color: var(--st-text);
+  font-weight: 500;
+  box-shadow: inset 2px 0 0 var(--lamp);
+}
+
+.settings-rail-item.active .settings-rail-icon {
+  color: var(--lamp);
+}
+
+.settings-rail-label {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.settings-main {
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-scroll {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+}
+
+/* The surface is focused programmatically on activation; the visible
+   focus ring belongs to the controls, not the whole pane. */
+.settings-scroll:focus {
+  outline: none;
+}
+
+.settings-page {
+  max-width: 860px;
+  margin: 0 auto;
+  padding: var(--settings-pad) var(--settings-pad) 44px;
+}
+
+.settings-loading {
+  padding: 24px 0;
+}
+
+/* ---- page: eyebrow → title → purpose → hairline ---- */
+
+.settings-page-head {
+  padding-bottom: 18px;
+  margin-bottom: 26px;
+  border-bottom: 1px solid var(--st-border);
+}
+
+.settings-eyebrow {
+  display: flex;
+  align-items: center;
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--st-text-3);
+}
+
+/* Thin brand bar prefix before the mono eyebrow (uniform across
+   skins; `--eyebrow-dot` remains the on/off switch). */
+.settings-eyebrow::before {
+  content: "";
+  display: inline-block;
+  width: calc(var(--eyebrow-dot, 0) * 2px);
+  height: 12px;
+  margin-right: calc(var(--eyebrow-dot, 0) * 8px);
+  border-radius: 1px;
+  background: var(--lamp);
+}
+
+.settings-page-title {
+  margin-top: 8px;
+  font-family: var(--font-ui);
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.25;
+  letter-spacing: -0.01em;
+  color: var(--st-text);
+}
+
+.settings-page-desc {
+  margin-top: 6px;
+  font-size: 13px;
+  line-height: 1.5;
+  color: var(--st-text-2);
+}
+
+/* ---- section: uppercase heading + rows separated by a hairline ---- */
+
+.settings-section {
+  display: flex;
+  flex-direction: column;
+}
+
+.settings-section + .settings-section {
+  margin-top: var(--settings-gap);
+}
+
+.settings-section-head {
+  margin-bottom: 4px;
+}
+
+.settings-section-title {
+  margin: 0;
+  font-family: var(--font-ui);
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--st-text-3);
+}
+
+.settings-section-hint {
+  margin: 6px 0 0;
+  max-width: 620px;
+  font-size: 12px;
+  line-height: 1.5;
+  color: var(--st-text-3);
+}
+
+.settings-section-body {
+  display: flex;
+  flex-direction: column;
+}
+
+/* ---- row: text on the left, control on the right ---- */
+
+.settings-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 24px;
+  min-height: var(--settings-row-h);
+  padding: 10px 0;
+}
+
+.settings-row + .settings-row {
+  border-top: 1px solid var(--st-border);
+}
+
+.settings-row.stacked {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.settings-row-info {
+  min-width: 0;
+}
+
+.settings-row-label {
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  line-height: 1.4;
+  color: var(--st-text);
+}
+
+.settings-row-desc {
+  margin-top: 3px;
+  max-width: 560px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-text-3);
+}
+
+.settings-row-control {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  gap: 8px;
+  min-width: 0;
+}
+
+.settings-row.stacked .settings-row-control {
+  width: 100%;
+  justify-content: flex-start;
+}
+
+/* Full-width control placed directly under a section heading. */
+.settings-control-block {
+  padding-top: 6px;
+}
+
+.settings-control-block .st-segment {
+  width: 100%;
+}
+
+.settings-path {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+}
+
+/* ---- inline status lines ---- */
+
+.settings-status {
+  font-family: var(--font-ui);
+  font-size: 12px;
+  line-height: 1.5;
+}
+
+.settings-status--muted {
+  color: var(--st-text-3);
+}
+
+.settings-status--success {
+  color: var(--s2xx);
+}
+
+.settings-status--error {
+  color: var(--s4xx);
+}
+
+.settings-status--warning {
+  color: var(--m-put);
+}
+
+/* ---- about: wordmark hero ---- */
+
+.settings-about-hero {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  margin-bottom: var(--settings-gap);
+  padding: 20px 22px;
+  background: var(--st-card);
+  border: 1px solid var(--st-border);
+  border-radius: var(--st-radius);
+}
+
+.settings-about-mark {
+  font-family: var(--font-mono);
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.02em;
+  color: var(--lamp);
+  white-space: nowrap;
+}
+
+.settings-about-mark::before {
+  content: "▸ ";
+  opacity: 0.65;
+}
+
+.settings-about-name {
+  font-family: var(--font-ui);
+  font-size: 15px;
+  font-weight: 600;
+  color: var(--st-text);
+}
+
+.settings-about-tagline {
+  margin-top: 3px;
+  font-size: 12px;
+  line-height: 1.45;
+  color: var(--st-text-2);
+}
+
+/* ---- directory output-path tree (Settings → Workspace) ---- */
+
+.out-rule-tree {
+  max-height: 330px;
+  overflow-y: auto;
+  padding: 2px 4px 2px 0;
+  border-top: 1px solid var(--st-border);
+}
+
+.out-rule-head,
+.out-rule-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
+.out-rule-head {
+  padding: 6px 0 4px;
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+.out-rule-row {
+  min-height: 40px;
+}
+
+.out-rule-row .st-input {
+  height: 32px;
+  min-height: 32px;
+  font-size: 12px;
+}
+
+.out-rule-row[data-override="true"] .st-input {
+  border-color: color-mix(in srgb, var(--lamp) 55%, var(--st-border));
+}
+
+.out-rule-chevron {
+  flex: 0 0 18px;
+  width: 18px;
+  height: 18px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0;
+  border: 0;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--st-text-3);
+  cursor: pointer;
+}
+
+.out-rule-chevron:hover {
+  color: var(--st-text);
+  background: var(--st-hover);
+}
+
+span.out-rule-chevron {
+  cursor: default;
+}
+
+span.out-rule-chevron:hover {
+  background: transparent;
+}
+
+.out-rule-folder {
+  flex: 0 0 14px;
+  color: var(--st-text-3);
+}
+
+.out-rule-name {
+  flex: 0 1 168px;
+  min-width: 56px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 12.5px;
+  color: var(--st-text);
+}
+
+.out-rule-head .out-rule-name {
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+.out-rule-path-head {
+  flex: 1;
+  min-width: 0;
+}
+
+.out-rule-icon-spacer {
+  flex: 0 0 26px;
+}
+
+/* Hairline between fields inside a card. */
+.st-divider {
+  height: 1px;
+  margin: 2px 0;
+  background: var(--st-border);
+  border: none;
+}
+
+/* ---- fields: one class carries size, fill, border, focus ---- */
+
+.st-label {
+  color: var(--st-text);
+  font-size: 13px;
+  font-weight: 500;
+  font-family: var(--font-ui);
+}
+
+.st-desc {
+  color: var(--st-text-3);
+  font-size: 12px;
+  line-height: 1.45;
+  font-family: var(--font-ui);
+}
+
+.st-input,
+.st-textarea {
+  background: var(--st-input);
+  border-color: var(--st-border);
+  border-radius: 9px;
+  color: var(--st-text);
+  font-family: var(--font-mono);
+  font-size: 13px;
+  transition:
+    border-color 140ms ease,
+    background-color 140ms ease;
+}
+
+.st-input {
+  height: 34px;
+  min-height: 34px;
+}
+
+.st-textarea {
+  min-height: 128px;
+  line-height: 1.55;
+  resize: vertical;
+}
+
+.st-input::placeholder,
+.st-textarea::placeholder {
+  color: var(--st-text-3);
+}
+
+.st-input:hover,
+.st-textarea:hover {
+  border-color: #3a414e;
+}
+
+.st-input:focus,
+.st-textarea:focus {
+  border-color: var(--lamp);
+}
+
+/* ---- segmented control: quiet well, default thumb ---- */
+
+.st-segment {
+  background: var(--st-input);
+  border: 1px solid var(--st-border);
+  border-radius: 9px;
+  padding: 3px;
+}
+
+.st-segment-item {
+  color: var(--st-text-2);
+  font-size: 12.5px;
+  border-radius: 7px;
+  transition: color 140ms ease;
+}
+
+.st-segment-item:hover {
+  color: var(--st-text);
+}
+
+/* ---- signature: connection-probe instrument (readout language) ---- */
+
+.readout.probe-instrument {
+  background: var(--st-input);
+  border-color: var(--st-border);
+  border-radius: var(--st-radius, 11px);
+  padding-top: 12px;
+  padding-bottom: 10px;
+}
+
+.readout.probe-instrument .code {
+  font-size: 36px;
+}
+
+.readout.probe-instrument .reason,
+.readout.probe-instrument .meta {
+  color: var(--st-text-2);
+}
+
+/* Result glyph rides the shared --status hue (green/red/grey). */
+.readout.probe-instrument .meta svg {
+  display: inline-block;
+  vertical-align: -2px;
+  margin-right: 4px;
+  color: var(--status);
+}
+
+/* Idle state — success/failure reuse the shared .status-Nxx classes
+   (they only set --status). */
+.probe-idle {
+  --status: var(--st-text-3);
+}
+
+.probe-error {
+  margin-top: -4px;
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.5;
+  color: var(--s4xx);
+  white-space: pre-wrap;
+  word-break: break-word;
+}
+
+.probe-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.st-probe-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  height: 34px;
+  padding: 0 16px;
+  background: var(--st-input);
+  border: 1px solid var(--st-border);
+  border-radius: 9px;
+  color: var(--st-text);
+  font-family: var(--font-ui);
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.st-probe-btn svg {
+  display: block;
+  color: var(--lamp);
+}
+
+.st-probe-btn:hover:not(:disabled) {
+  background: var(--st-hover);
+  border-color: #3a414e;
+}
+
+.st-probe-btn:active:not(:disabled) {
+  background: #1d212a;
+}
+
+.st-probe-btn:disabled {
+  opacity: 0.55;
+  cursor: default;
+}
+
+/* Security warning tint in the server's alert hue (own class; App.css
+   loads after Mantine's stylesheet, same specificity wins by order). */
+.settings-alert {
+  background: color-mix(in srgb, var(--s4xx) 8%, var(--st-card));
+  border-color: color-mix(in srgb, var(--s4xx) 35%, transparent);
+  border-radius: 9px;
+}
+
+.settings-alert .st-alert-title {
+  color: var(--s4xx);
+}
+
+/* ---- footer: hairline, dirty marker, quiet revert, brand save ---- */
+
+.settings-footer {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  min-height: 58px;
+  padding: 10px var(--settings-pad);
+  border-top: 1px solid var(--st-border);
+  background: var(--st-bg);
+}
+
+.settings-footer-spacer {
+  flex: 1 1 auto;
+}
+
+.settings-unsaved {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--st-text-3);
+}
+
+.settings-footer .st-btn-cancel {
+  height: 34px;
+  padding: 0 16px;
+  border-radius: 8px;
+  background: #1d212a;
+  border-color: var(--st-border);
+  color: var(--st-text-2);
+  font-weight: 500;
+  transition:
+    background-color 140ms ease,
+    color 140ms ease;
+}
+
+.settings-footer .st-btn-cancel:hover {
+  background: var(--st-hover);
+  color: var(--st-text);
+}
+
+.settings-footer .st-btn-save {
+  height: 34px;
+  padding: 0 18px;
+  border-radius: 8px;
+  background: var(--lamp);
+  border-color: transparent;
+  color: #1c130a;
+  font-weight: 600;
+  transition: background-color 140ms ease;
+}
+
+.settings-footer .st-btn-save:hover {
+  background: var(--st-accent-hover);
+}
+
+.settings-footer .st-btn-save:active {
+  background: color-mix(in srgb, var(--lamp) 86%, #000000);
+}
+
+.settings-footer .st-btn-save:disabled {
+  opacity: 0.5;
+  filter: grayscale(30%);
+}
+
+/* ---- appearance: skin picker ---- */
+
+.skin-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(170px, 1fr));
+  gap: 10px;
+}
+
+.skin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  background: var(--st-input);
+  border: 1px solid var(--st-border);
+  /* Radius/shadow resolve from THIS card's data-skin-id scope, so the
+     preview honestly wears the target skin's frame (and glow). */
+  border-radius: var(--card-radius, 8px);
+  box-shadow: var(--card-shadow, none);
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  transition:
+    background-color 140ms ease,
+    border-color 140ms ease;
+}
+
+.skin-card:hover {
+  background: var(--st-hover);
+}
+
+.skin-card.active {
+  border-color: var(--lamp);
+  background: color-mix(in srgb, var(--lamp) 7%, var(--st-input));
+}
+
+.skin-mini {
+  display: grid;
+  grid-template-columns: 46px 1fr;
+  grid-template-areas:
+    "rail readout"
+    "bar bar";
+  gap: 6px;
+  padding: 6px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.skin-mini-rail {
+  grid-area: rail;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding-top: 3px;
+}
+
+.skin-mini-row {
+  height: 6px;
+  border-radius: 2px;
+  background: var(--raised-2);
+}
+
+.skin-mini-row.active {
+  background: color-mix(in srgb, var(--lamp) 24%, var(--raised-2));
+  box-shadow: inset 2px 0 0 var(--lamp);
+}
+
+.skin-mini-readout {
+  grid-area: readout;
+  position: relative;
+  overflow: hidden;
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 7px 8px 6px;
+}
+
+.skin-mini-readout::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  right: 0;
+  height: var(--strip-h, 3px);
+  background: var(--s2xx);
+}
+
+.skin-mini-num {
+  font-family: var(--font-mono);
+  font-size: 15px;
+  font-weight: 700;
+  color: var(--s2xx);
+  font-variant-numeric: tabular-nums;
+  text-shadow: 0 0 10px color-mix(in srgb, var(--s2xx) var(--readout-glow, 45%), transparent);
+}
+
+.skin-mini-line {
+  width: 64%;
+  height: 4px;
+  margin-top: 6px;
+  border-radius: 2px;
+  background: var(--line);
+}
+
+.skin-mini-bar {
+  grid-area: bar;
+  display: flex;
+  gap: 4px;
+}
+
+.skin-mini-bar i {
+  flex: 1;
+  height: 6px;
+  border-radius: 2px;
+}
+
+.skin-mini-bar i:nth-child(1) {
+  background: var(--lamp);
+}
+
+.skin-mini-bar i:nth-child(2) {
+  background: var(--s2xx);
+}
+
+.skin-mini-bar i:nth-child(3) {
+  background: var(--raised-2);
+}
+
+.skin-card-meta {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+}
+
+.skin-card-slug {
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  letter-spacing: 0.12em;
+  color: var(--st-text-3);
+}
+
+.skin-card-name {
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--st-text);
+}
+
+.skin-card-check {
+  display: none;
+  margin-left: auto;
+  color: var(--lamp);
+}
+
+.skin-card.active .skin-card-check {
+  display: flex;
+  align-items: center;
+}
+
+.skin-card-desc {
+  font-size: 11px;
+  line-height: 1.45;
+  color: var(--st-text-2);
+}
+
+/* ---- responsive: keep the rail and rows readable when narrow ---- */
+
+@media (max-width: 1000px) {
+  .settings-view {
+    --settings-rail-w: 176px;
+    --settings-pad: 22px;
+  }
+}
+
+@media (max-width: 760px) {
+  .settings-view {
+    --settings-rail-w: 54px;
+    --settings-pad: 16px;
+    --settings-row-h: 60px;
+  }
+
+  .settings-rail {
+    padding: 14px 6px;
+    gap: 12px;
+  }
+
+  .settings-rail-title {
+    display: none;
+  }
+
+  .settings-rail-item {
+    justify-content: center;
+    padding: 8px 0;
+  }
+
+  .settings-rail-label {
+    display: none;
+  }
+
+  .settings-row {
+    gap: 14px;
+  }
+
+  .settings-row-control {
+    flex: 1 1 auto;
+    justify-content: flex-end;
+  }
+
+  .settings-row.stacked .settings-row-control {
+    flex: 1 1 auto;
+  }
+
+  .settings-footer {
+    flex-wrap: wrap;
+  }
+}
+
+/* ---- reduced motion: dialog/settings transitions ---- */
+
+@media (prefers-reduced-motion: reduce) {
+  .settings-rail-item,
+  .settings-rail-icon,
+  .st-input,
+  .st-textarea,
+  .st-segment-item,
+  .st-probe-btn,
+  .skin-card,
+  .settings-footer .st-btn-cancel,
+  .settings-footer .st-btn-save,
+  .st-spin,
+  .newfile-input {
+    transition: none;
+    animation: none;
+  }
+}
+
+/* ================= editor tabs ================= */
+
+.tab-bar {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: stretch;
+  background: var(--raised);
+  border-bottom: 1px solid var(--line);
+  min-height: 30px;
+}
+
+.tab-scroll {
+  flex: 1;
+  min-width: 0;
+}
+
+.tab-strip {
+  display: flex;
+  align-items: stretch;
+  height: 30px;
+}
+
+.editor-tab {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 4px 0 12px;
+  max-width: 220px;
+  font-family: var(--font-mono);
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--raised);
+  cursor: pointer;
+  user-select: none;
+  white-space: nowrap;
+  transition:
+    background-color 80ms ease,
+    color 80ms ease;
+}
+
+.editor-tab:hover {
+  color: var(--text);
+  background: var(--raised-2);
+}
+
+.editor-tab:focus-visible {
+  outline: 1px solid var(--lamp);
+  outline-offset: -1px;
+}
+
+/* Active tab reads as the lit rack lamp: ink background, amber top edge. */
+.editor-tab.active {
+  color: var(--text);
+  background: var(--ink);
+  box-shadow: inset 0 2px 0 var(--lamp);
+}
+
+.tab-icon {
+  display: inline-flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.tab-icon.f-http {
+  color: var(--s3xx);
+}
+
+.tab-icon.f-interceptor {
+  color: var(--m-post);
+}
+
+.tab-icon.f-env {
+  color: var(--m-put);
+}
+
+/* Header rules keep the tree icon's identity color in the tab strip too
+   (`.headers.*`); without this the shared glyph inherits the tab's
+   muted text color and reads as a different icon. */
+.tab-icon.f-headers {
+  color: var(--m-patch);
+}
+
+.tab-icon.f-file {
+  color: var(--muted);
+}
+
+/* Settings is a workspace surface, not a file: tint its gear with the
+   active skin's accent so it reads as the entry point it is. */
+.tab-icon.f-settings {
+  color: var(--lamp);
+}
+
+.tab-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.tab-dirty {
+  flex: 0 0 auto;
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--lamp);
+}
+
+.tab-close {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  font-size: 14px;
+  line-height: 1;
+  cursor: pointer;
+  opacity: 0;
+  transition: opacity 0.1s;
+}
+
+.editor-tab:hover .tab-close,
+.editor-tab.active .tab-close {
+  opacity: 1;
+}
+
+.tab-close:hover {
+  background: var(--line);
+  color: var(--text);
+}
+
+/* ---- editor readout inside the bottom status bar ---- */
+
+.status-bar .lang-chip {
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--m-get);
+  border: 1px solid currentColor;
+  border-radius: 3px;
+  padding: 1px 4px;
+  opacity: 0.85;
+}
+
+.editor-empty {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 14px;
+  color: var(--muted);
+}
+
+.editor-empty .mark {
+  font-family: var(--font-mono);
+  font-size: 34px;
+  font-weight: 700;
+  color: var(--lamp);
+  letter-spacing: 0.02em;
+}
+
+.editor-empty .mark::before {
+  content: "▸ ";
+  opacity: 0.65;
+}
+
+.editor-empty p {
+  margin: 0;
+  font-size: 13.5px;
+}
+
+.editor-empty .hint {
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  color: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 12px;
+}

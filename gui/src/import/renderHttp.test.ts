@@ -97,6 +97,21 @@ describe("renderImportedHttp", () => {
     expect(text).toBe("### kept\nGET https://example.com\n");
     expect(warnings[0].code).toBe("emptyUrl");
   });
+
+  it("warns once for directive and file-reference body lines", () => {
+    const { warnings } = renderImportedHttp([
+      request({
+        body: "> extract\n> again\n\n< ./f.json\n< ./g.json\nplain",
+      }),
+    ]);
+    const conflicts = warnings.filter((warning) => warning.code === "bodyDirectiveConflict");
+    expect(conflicts).toHaveLength(2);
+    expect(conflicts.map((warning) => warning.params?.token)).toEqual([">", "< file"]);
+  });
+
+  it("renders nothing for an empty request list", () => {
+    expect(renderImportedHttp([])).toEqual({ text: "", warnings: [] });
+  });
 });
 
 describe("appendHttpText", () => {
@@ -155,5 +170,6 @@ describe("helpers", () => {
 
   it("falls back to method and path for empty names", () => {
     expect(sanitizeRequestName("", "get", "https://x.test/a?b=1")).toBe("GET /a?b=1");
+    expect(sanitizeRequestName("", "get", "{{baseUrl}}/x")).toBe("GET {{baseUrl}}/x");
   });
 });

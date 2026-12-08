@@ -1,17 +1,24 @@
+// @vitest-environment jsdom
+import { act, renderHook } from "@testing-library/react";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
 // notifications.ts only needs `visible.notifications` from the layout
 // store; mocking it keeps this a pure store test (no React/icons load).
+const { layoutState } = vi.hoisted(() => ({
+  layoutState: { visible: { notifications: false } },
+}));
 vi.mock("./layout", () => ({
   useLayout: {
-    getState: () => ({ visible: { notifications: false } }),
+    getState: () => ({ visible: layoutState.visible }),
   },
 }));
 
 import {
   MAX_VISIBLE_BANNERS,
   NOTIFY_CAP,
+  useActiveErrorCount,
   useNotifications,
+  useUnreadCount,
   type NotifyInput,
 } from "./notifications";
 
@@ -123,5 +130,98 @@ describe("notifications store", () => {
     expect(state.entries).toHaveLength(NOTIFY_CAP);
     const live = new Set(state.entries.map((entry) => entry.id));
     expect(state.bannerIds.every((id) => live.has(id))).toBe(true);
+  });
+});
+
+describe("notification log boundaries", () => {
+  beforeEach(() => {
+    layoutState.visible.notifications = false;
+    vi.useRealTimers();
+  });
+
+  it("keeps info and success entries in the log without a banner", () => {
+    const info = notify({ level: "info", title: "info" });
+    const success = notify({ level: "success", title: "success" });
+
+    expect(useNotifications.getState().entries.map((e) => e.id)).toEqual([success, info]);
+    expect(useNotifications.getState().bannerIds).toEqual([]);
+  });
+
+  it("creates entries read while the panel is open", () => {
+    layoutState.visible.notifications = true;
+    const id = notify({ level: "error", title: "boom" });
+    const entry = useNotifications.getState().entries.find((e) => e.id === id)!;
+    expect(entry.read).toBe(true);
+    expect(useNotifications.getState().bannerIds).toEqual([id]);
+  });
+
+  it("coalesces only inside the 3s window and only for the same key", () => {
+    vi.useFakeTimers();
+    vi.setSystemTime(1_000);
+
+    const first = notify({ level: "error", title: "same", source: "run" });
+    vi.setSystemTime(1_000 + 2_999);
+    const merged = notify({ level: "error", title: "same", source: "run" });
+    expect(merged).toBe(first);
+    expect(useNotifications.getState().entries).toHaveLength(1);
+
+    vi.setSystemTime(1_000 + 2_999 + 3_000);
+    const later = notify({ level: "error", title: "same", source: "run" });
+    expect(later).not.toBe(first);
+    expect(useNotifications.getState().entries).toHaveLength(2);
+
+    const otherSource = notify({ level: "error", title: "same", source: "save" });
+    expect(otherSource).not.toBe(later);
+    expect(useNotifications.getState().entries).toHaveLength(3);
+  });
+
+  it("marks all entries read and toggles row expansion", () => {
+    const first = notify({ level: "warning", title: "one" });
+    notify({ level: "error", title: "two" });
+    expect(useNotifications.getState().entries.every((e) => e.read)).toBe(false);
+
+    useNotifications.getState().markAllRead();
+    expect(useNotifications.getState().entries.every((e) => e.read)).toBe(true);
+
+    useNotifications.getState().toggleExpanded(first);
+    expect(useNotifications.getState().entries.find((e) => e.id === first)!.expanded).toBe(true);
+    useNotifications.getState().toggleExpanded(first);
+    expect(useNotifications.getState().entries.find((e) => e.id === first)!.expanded).toBe(false);
+  });
+
+  it("closes a banner without removing its log entry", () => {
+    const id = notify({ level: "error", title: "boom" });
+    useNotifications.getState().closeBanner(id);
+    expect(useNotifications.getState().bannerIds).toEqual([]);
+    expect(useNotifications.getState().entries.some((e) => e.id === id)).toBe(true);
+  });
+});
+
+describe("notification derived counters", () => {
+  it("counts unread entries and stops at the early return", () => {
+    notify({ level: "error", title: "e1" });
+    notify({ level: "warning", title: "w1" });
+    notify({ level: "info", title: "i1" });
+
+    const { result } = renderHook(() => useUnreadCount());
+    expect(result.current).toBe(3);
+
+    act(() => useNotifications.getState().markAllRead());
+    expect(result.current).toBe(0);
+
+    // Already all read: the second call returns without publishing.
+    act(() => useNotifications.getState().markAllRead());
+    expect(result.current).toBe(0);
+  });
+
+  it("counts active error banners as they close", () => {
+    const errorId = notify({ level: "error", title: "boom" });
+    notify({ level: "warning", title: "warn" });
+
+    const { result } = renderHook(() => useActiveErrorCount());
+    expect(result.current).toBe(1);
+
+    act(() => useNotifications.getState().closeBanner(errorId));
+    expect(result.current).toBe(0);
   });
 });

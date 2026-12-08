@@ -388,3 +388,70 @@ describe("formatHttpDocument — common block", () => {
     );
   });
 });
+
+describe("formatHttpDocument — structural edge cases", () => {
+  it("handles empty files, comment-only files and empty header values", async () => {
+    const empty = await run("");
+    expect(empty.mode).toBe("none");
+    expect(empty.message).toContain("空");
+
+    const comments = await run("# just a comment\n// another\n");
+    expect(comments.mode).toBe("none");
+
+    const header = await run("GET u\nX-Empty:   \n");
+    expect(header.content).toBe("GET u\nX-Empty:\n");
+  });
+
+  it("drops blank lines between a heading and its request", async () => {
+    const result = await run("### a\n\n\nGET u\n");
+    expect(result.content).toBe("### a\nGET u\n");
+  });
+
+  it("reports misplaced file refs and directives as block errors", async () => {
+    const beforeRequest = await run("< ./body.json\nGET u\n");
+    expect(beforeRequest.mode).toBe("none");
+
+    for (const input of ["GET u\n> bad\n", "GET u\nnot-a-header\n", "GET u\n\n> worst\n"]) {
+      const result = await run(input);
+      expect(result.errors, input).toHaveLength(1);
+      expect(result.content === null ? input : result.content).toContain(input.split("\n")[1]);
+    }
+  });
+
+  it("treats single-line and unclosed scripts as opaque blocks", async () => {
+    const singleInput = "GET u\n> {% client.log(1); %}\n";
+    const single = await run(singleInput);
+    expect(single.skipped.length).toBeGreaterThan(0);
+    expect(single.content ?? singleInput).toContain("> {% client.log(1); %}");
+
+    const unclosedInput = "GET u\n> {%\nclient.log(1)\n";
+    const unclosed = await run(unclosedInput);
+    expect(unclosed.skipped.length).toBeGreaterThan(0);
+    expect(unclosed.content ?? unclosedInput).toContain("client.log(1)");
+  });
+
+  it("splits body runs around scripts and keeps script blocks verbatim", async () => {
+    const input = [
+      "GET u",
+      "X-H: 1",
+      "< {%",
+      "client.log(1);",
+      "%}",
+      "",
+      '{"a":1}',
+      "> {%",
+      "client.log(2);",
+      "%}",
+      '{"b":2}',
+    ].join("\n");
+    const result = await run(input);
+    expect(result.skipped.some((skip) => skip.reason.includes("脚本"))).toBe(true);
+    expect(result.content ?? "").toContain("client.log(2);");
+    expect(result.content ?? "").toContain('{"b":2}');
+  });
+
+  it("trims blank lines at the start of a body section", async () => {
+    const result = await run('POST u\n\n\n\n{"a":1}\n');
+    expect(result.content).toBe('POST u\n\n{\n  "a": 1\n}\n');
+  });
+});

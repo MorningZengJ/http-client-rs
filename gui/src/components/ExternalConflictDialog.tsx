@@ -1,10 +1,14 @@
-import { lazy, Suspense, useEffect, useState } from "react";
+import { lazy, Suspense, useEffect, useRef, useState } from "react";
 import { Button, Group, Modal, Stack, Text } from "@mantine/core";
-import { DiffEditor } from "@monaco-editor/react";
+import { DiffEditor, type Monaco } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { languageIdForPath } from "../editor/fileLanguage";
 import { notify } from "../notifications";
+
+/** Stable model URIs so the preview models can be disposed after unmount. */
+const diffModelPath = (path: string, side: "original" | "modified") =>
+  `inmemory://conflict/${encodeURIComponent(path)}/${side}`;
 
 // The manual merge view mounts a DiffEditor over the editor runtime;
 // load it only when the user asks for it.
@@ -34,12 +38,32 @@ export function ExternalConflictDialog() {
 
   const [view, setView] = useState<View>("prompt");
   const [busy, setBusy] = useState(false);
+  const monacoRef = useRef<Monaco | null>(null);
 
   // A new file or a new disk revision always restarts at the prompt.
   useEffect(() => {
     setView("prompt");
     setBusy(false);
   }, [conflict?.path, conflict?.diskContent]);
+
+  // The preview keeps its models across unmount (the wrapper would dispose
+  // them before the diff widget resets, which Monaco reports as an error).
+  // Dispose them on the next task, once the widget is gone.
+  const previewPath = view === "preview" ? (conflict?.path ?? null) : null;
+  useEffect(() => {
+    if (previewPath === null) return;
+    const paths = [diffModelPath(previewPath, "original"), diffModelPath(previewPath, "modified")];
+    return () => {
+      setTimeout(() => {
+        const monaco = monacoRef.current;
+        if (!monaco) return;
+        for (const path of paths) {
+          const uri = monaco.Uri.parse(path);
+          monaco.editor.getModel(uri)?.dispose();
+        }
+      }, 0);
+    };
+  }, [previewPath]);
 
   if (!conflict) return null;
 
@@ -182,6 +206,13 @@ export function ExternalConflictDialog() {
           <DiffEditor
             original={conflict.bufferContent}
             modified={conflict.merged ?? ""}
+            originalModelPath={diffModelPath(conflict.path, "original")}
+            modifiedModelPath={diffModelPath(conflict.path, "modified")}
+            keepCurrentOriginalModel
+            keepCurrentModifiedModel
+            beforeMount={(monaco) => {
+              monacoRef.current = monaco;
+            }}
             language={languageIdForPath(conflict.path)}
             theme="httpc-dark"
             height="60vh"

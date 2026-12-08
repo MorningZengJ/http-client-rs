@@ -1,0 +1,745 @@
+/* ================= body layout ================= */
+
+.app-body {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  min-height: 0;
+}
+
+/* Main row: left edge | editor | right edge (split handles are absolute). */
+.main-row {
+  position: relative;
+  display: flex;
+  flex: 1;
+  min-height: 0;
+}
+
+/* ---- pane resize handles (left|editor, editor|right, workspace|requests) ---- */
+
+.split-v {
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  width: 7px;
+  z-index: 30;
+  cursor: col-resize;
+  background: transparent;
+  transition: background-color 120ms ease;
+}
+
+.split-v:hover,
+.split-v:active {
+  background: color-mix(in srgb, var(--lamp) 26%, transparent);
+}
+
+.split-h {
+  flex: 0 0 7px;
+  position: relative;
+  cursor: row-resize;
+  background: transparent;
+}
+
+.split-h::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 3px;
+  height: 1px;
+  background: var(--line);
+  transition: background-color 120ms ease;
+}
+
+.split-h:hover::before,
+.split-h:active::before {
+  background: var(--lamp);
+}
+
+/* Vertical splitter for bottom-edge tool stacks (side-by-side windows). */
+.split-v.stack-inline {
+  position: relative;
+  top: auto;
+  bottom: auto;
+  left: auto !important;
+  right: auto !important;
+  flex: 0 0 7px;
+  width: 7px;
+  height: auto;
+  cursor: col-resize;
+}
+
+.split-v.stack-inline::before {
+  content: "";
+  position: absolute;
+  top: 0;
+  bottom: 0;
+  left: 3px;
+  width: 1px;
+  background: var(--line);
+  transition: background-color 120ms ease;
+}
+
+.split-v.stack-inline:hover::before,
+.split-v.stack-inline:active::before {
+  background: var(--lamp);
+}
+
+.split-v.stack-inline:hover,
+.split-v.stack-inline:active {
+  background: transparent;
+}
+
+/* ================= tool-window edges (IDEA-style docks) ================= */
+
+.edge {
+  display: flex;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+}
+
+.edge-left,
+.edge-right {
+  flex-direction: row;
+}
+
+.edge-bottom {
+  flex-direction: column;
+}
+
+/* Stack of tool windows + chrome; sits between the editor and the stripe. */
+.edge-stack {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  background: var(--panel);
+}
+
+.edge-right {
+  /* 1px editor|edge divider drawn outside the layout so the stack
+     keeps its exact --rail-right content width (probes measure children). */
+  position: relative;
+}
+
+.edge-right::before {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+  z-index: 1;
+  pointer-events: none;
+}
+
+.edge-right .edge-stack {
+  flex: 0 0 auto;
+  width: var(--rail-right);
+}
+
+.edge-bottom .edge-stack {
+  flex-direction: row;
+}
+
+/* One zone of an edge: holds a stack of tool windows + splitters.
+   Sizing comes from inline flex (zoneStyle in App.tsx). */
+.tool-zone {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.edge-bottom .tool-zone {
+  flex-direction: row;
+}
+
+/* ---- icon stripe (26px, outside --rail-left/--rail-right) ---- */
+
+.stripe {
+  display: flex;
+  flex: 0 0 auto;
+  background: var(--ink);
+  gap: 4px;
+  padding: 6px 0;
+  align-items: center;
+  flex-direction: column;
+}
+
+/* Zone-grouped buttons: first zone at the stripe's start, second at the
+   far end, empty space between (IDEA: icons follow their dock area). */
+.stripe-group {
+  display: flex;
+  flex: 0 0 auto;
+  flex-direction: inherit;
+  gap: inherit;
+  align-items: center;
+}
+
+.stripe-spacer {
+  flex: 1 1 auto;
+}
+
+.stripe-left {
+  width: 26px;
+  border-right: 1px solid var(--line);
+}
+
+.stripe-right {
+  width: 26px;
+  border-left: 1px solid var(--line);
+}
+
+.stripe-bottom {
+  height: 26px;
+  flex-direction: row;
+  padding: 0 6px;
+  gap: 2px;
+  border-top: 1px solid var(--line);
+}
+
+.stripe-btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.stripe-btn:hover {
+  color: var(--muted);
+  background: var(--raised);
+}
+
+.stripe-btn.active {
+  color: var(--lamp);
+  background: var(--raised);
+}
+
+.stripe-btn.active::after {
+  content: "";
+  position: absolute;
+  bottom: 2px;
+  left: 50%;
+  width: 3px;
+  height: 3px;
+  margin-left: -1.5px;
+  border-radius: 50%;
+  background: var(--lamp);
+}
+
+.stripe-bottom .stripe-btn.active::after {
+  bottom: 2px;
+}
+
+/* Unread count on the notifications bell — top-right, so it never
+   collides with the active-state dot (bottom-center). */
+.stripe-badge {
+  position: absolute;
+  top: -3px;
+  right: -3px;
+  min-width: 14px;
+  height: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: var(--lamp);
+  color: var(--ink);
+  font-family: var(--font-mono);
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 14px;
+  text-align: center;
+  pointer-events: none;
+}
+
+/* Console unread dot: run output landed while the window was hidden.
+   Same corner as the count badge, just a bare dot. */
+.stripe-badge-dot {
+  min-width: 8px;
+  width: 8px;
+  height: 8px;
+  padding: 0;
+  top: 0;
+  right: 0;
+  border-radius: 50%;
+}
+
+/* ---- tool window: draggable header + content slot ---- */
+
+.tool-window {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+.tool-header {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: 0 0 32px;
+  padding: 0 4px 0 8px;
+  cursor: grab;
+  user-select: none;
+  border-bottom: 1px solid var(--line);
+  background: var(--panel);
+}
+
+.tool-header:active {
+  cursor: grabbing;
+}
+
+/* Focused window = active tool: accent hairline under the title bar
+   (IDEA's active-tab cue; follows the skin's --lamp). */
+.tool-window:focus-within > .tool-header {
+  border-bottom-color: var(--lamp);
+}
+
+.tool-grip {
+  display: inline-flex;
+  color: var(--faint);
+  flex: 0 0 auto;
+}
+
+.tool-icon {
+  display: inline-flex;
+  color: var(--muted);
+  flex: 0 0 auto;
+}
+
+.tool-window:focus-within > .tool-header .tool-icon {
+  color: var(--lamp);
+}
+
+.tool-title {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+  user-select: none;
+}
+
+.tool-menu-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex: 0 0 auto;
+  width: 22px;
+  height: 22px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+}
+
+.tool-menu-btn:hover {
+  color: var(--lamp);
+  background: var(--raised);
+}
+
+.tool-content {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* ---- merged Exchange window: summary / Request top / Response bottom ---- */
+
+.exchange {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* ---- merged History | Exchange: history list left / details right ---- */
+
+.exchange-merged {
+  display: flex;
+  flex-direction: row;
+  flex: 1 1 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Width comes from inline flex-basis (historySize ?? 280px); the inline
+   max-width (100% - 227px) reserves EXCHANGE_MIN_W + the splitter on
+   narrow docks. */
+.exchange-hist {
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Right pane: restores the pre-merge .tool-content -> .exchange flex chain. */
+.exchange-detail {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 0;
+  overflow: hidden;
+}
+
+/* Compact label bar mirroring the 30px .exec-summary on the right. */
+.hist-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 2px 8px 2px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+  user-select: none;
+}
+
+.hist-title {
+  flex: 0 0 auto;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+  color: var(--faint);
+}
+
+.hist-count {
+  flex: 0 0 auto;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  font-variant-numeric: tabular-nums;
+}
+
+/* In a very narrow (capped) pane, clip rather than spawn an x-scrollbar. */
+.exchange-hist .request-rail {
+  overflow-x: hidden;
+}
+
+.exchange-sec {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+
+/* One-line execution summary under the tool-window title bar. */
+.exec-summary {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  flex: 0 0 auto;
+  min-height: 30px;
+  padding: 2px 6px 2px 10px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+  min-width: 0;
+}
+
+.sum-status {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  font-weight: 700;
+  padding: 2px 8px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  color: var(--status, var(--text));
+  background: color-mix(in srgb, var(--status, var(--faint)) 16%, transparent);
+}
+
+.sum-idle {
+  --status: var(--faint);
+}
+
+.sum-metric {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  flex: 0 0 auto;
+  white-space: nowrap;
+}
+
+.sum-metric.muted {
+  color: var(--faint);
+  font-family: var(--font-ui);
+  font-size: 12px;
+}
+
+.sum-sep {
+  display: inline-block;
+  width: 1px;
+  height: 12px;
+  background: var(--line);
+  flex: 0 0 auto;
+}
+
+.sum-clock {
+  font-variant-numeric: tabular-nums;
+}
+
+/* Section bar: full-width toggle button + sibling action buttons. */
+.sec-bar {
+  flex: 0 0 28px;
+  display: flex;
+  align-items: stretch;
+  min-width: 0;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.sec-bar:hover {
+  background: var(--raised);
+}
+
+/* Full-row clickable collapse button (chevron + title + meta). */
+.sec-header {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 0 4px 0 8px;
+  border: none;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  user-select: none;
+  text-align: left;
+  font: inherit;
+}
+
+.sec-header:hover {
+  color: var(--text);
+}
+
+.sec-header:hover .sec-chevron {
+  color: var(--lamp);
+}
+
+.sec-chevron {
+  flex: 0 0 auto;
+  font-size: 10px;
+  color: var(--faint);
+}
+
+.sec-title {
+  flex: 0 0 auto;
+  font-family: var(--font-ui);
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.14em;
+  text-transform: uppercase;
+}
+
+/* Request name (### label) + method badge + url + meta, ellipsizing
+   as one flex row. */
+.sec-meta {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow: hidden;
+}
+
+.sec-name {
+  font-family: var(--font-ui);
+  font-size: 11px;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 28%;
+}
+
+.sec-method {
+  font-family: var(--font-mono);
+  font-size: 10px;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  padding: 2px 6px;
+  border-radius: 4px;
+  flex: 0 0 auto;
+  color: var(--m, var(--text));
+  background: color-mix(in srgb, var(--m, var(--faint)) 15%, transparent);
+}
+
+.sec-method.method-GET {
+  --m: var(--m-get);
+}
+.sec-method.method-POST {
+  --m: var(--m-post);
+}
+.sec-method.method-PUT {
+  --m: var(--m-put);
+}
+.sec-method.method-PATCH {
+  --m: var(--m-patch);
+}
+.sec-method.method-DELETE {
+  --m: var(--m-delete);
+}
+
+.sec-url {
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex: 1 1 auto;
+  user-select: text;
+  cursor: text;
+}
+
+.sec-info {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 45%;
+}
+
+.sec-actions {
+  flex: 0 0 auto;
+  display: flex;
+  align-items: center;
+  gap: 2px;
+  padding-right: 4px;
+}
+
+/* 24px icon button shared by section rows and the summary bar. */
+.sec-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 24px;
+  height: 24px;
+  padding: 0;
+  border: none;
+  border-radius: 4px;
+  background: transparent;
+  color: var(--faint);
+  cursor: pointer;
+  flex: 0 0 auto;
+}
+
+.sec-btn:hover {
+  color: var(--text);
+  background: var(--raised-2);
+}
+
+.sec-btn.copied {
+  color: var(--s2xx);
+}
+
+.sec-btn.run {
+  color: var(--lamp);
+}
+
+.sec-btn.run:hover {
+  color: var(--lamp);
+  background: color-mix(in srgb, var(--lamp) 14%, transparent);
+}
+
+.sec-btn.run:disabled {
+  color: var(--faint);
+  background: transparent;
+  cursor: default;
+}
+
+.toolbar-spacer {
+  flex: 1;
+  min-width: 0;
+}
+
+/* Passes flex/min-height down to the nested panel one level deeper —
+   reproduces what .tool-content did before the merge. */
+.sec-body {
+  display: flex;
+  flex-direction: column;
+  flex: 1 1 auto;
+  min-height: 0;
+  min-width: 0;
+  overflow: hidden;
+}
+
+/* Collapsed keeps the header, hides the panel — panel stays mounted. */
+.exchange-sec.collapsed > .sec-body {
+  display: none;
+}
+
+/* Mantine Menu overrides via classNames API (never .mantine-* here). */
+.tool-menu {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px;
+  min-width: 160px;
+}
+
+.tool-menu-item {
+  font-size: 12px;
+  color: var(--text);
+  border-radius: 4px;
+}
+
+.tool-menu-item[data-hovered],
+.tool-menu-item:hover {
+  background: color-mix(in srgb, var(--lamp) 14%, transparent);
+  color: var(--text);
+}
+
+.tool-menu-label {
+  font-size: 10px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--faint);
+  padding: 4px 8px 2px;
+}
+
+.tool-menu-divider {
+  border-color: var(--line);
+  margin: 4px 0;
+}

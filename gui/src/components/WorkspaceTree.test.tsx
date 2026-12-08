@@ -70,12 +70,46 @@ const store = vi.hoisted(() => {
 });
 
 vi.mock("../store", () => ({ useStore: store.useStore }));
-vi.mock("./NewFileDialog", () => ({ NewFileDialog: () => null }));
-vi.mock("./DeleteConfirmDialog", () => ({ DeleteConfirmDialog: () => null }));
+vi.mock("./NewFileDialog", () => ({
+  NewFileDialog: (props: { dir: string; onClose: () => void }) => (
+    <div data-testid="new-file" data-dir={props.dir}>
+      <button data-testid="new-file-close" onClick={props.onClose} />
+    </div>
+  ),
+}));
+vi.mock("./DeleteConfirmDialog", () => ({
+  DeleteConfirmDialog: (props: {
+    opened: boolean;
+    items: { path: string }[];
+    affectedTabs: { name: string; dirty: boolean }[];
+    busy: boolean;
+    error: string | null;
+    onCancel: () => void;
+    onConfirm: () => void;
+  }) =>
+    props.opened ? (
+      <div
+        data-testid="delete-dialog"
+        data-affected={props.affectedTabs.map((t) => t.name).join(",")}
+      >
+        <span data-testid="delete-error">{props.error ?? ""}</span>
+        <span data-testid="delete-busy">{String(props.busy)}</span>
+        <span data-testid="delete-items">{props.items.map((item) => item.path).join(",")}</span>
+        <button data-testid="delete-cancel" onClick={props.onCancel} />
+        <button data-testid="delete-confirm" onClick={props.onConfirm} />
+      </div>
+    ) : null,
+}));
 vi.mock("@tanstack/react-virtual", () => ({
-  useVirtualizer: () => ({
-    getTotalSize: () => 0,
-    getVirtualItems: () => [],
+  useVirtualizer: (options: { count: number }) => ({
+    getTotalSize: () => options.count * 24,
+    getVirtualItems: () =>
+      Array.from({ length: Math.min(options.count, 12) }, (_, index) => ({
+        index,
+        key: index,
+        start: index * 24,
+        size: 24,
+      })),
     scrollToIndex: vi.fn(),
     measureElement: vi.fn(),
   }),
@@ -143,11 +177,12 @@ beforeEach(() => {
     }),
   });
   Element.prototype.scrollIntoView = vi.fn();
-  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) => {
-    callback(0);
-    return 0;
-  });
-  vi.stubGlobal("cancelAnimationFrame", vi.fn());
+  // Deferred: Mantine's Menu transition calls rAF from an effect and
+  // breaks if the callback runs synchronously inside it.
+  vi.stubGlobal("requestAnimationFrame", (callback: FrameRequestCallback) =>
+    window.setTimeout(() => callback(0), 0),
+  );
+  vi.stubGlobal("cancelAnimationFrame", (id: number) => window.clearTimeout(id));
 });
 
 afterEach(() => {
@@ -242,5 +277,235 @@ describe("WorkspaceTree selection and expansion", () => {
     expect(fileRow?.dataset.selected).toBe("true");
     expect(otherRow?.dataset.selected).toBe("true");
     expect(container.querySelector(".workspace-sel-count")).toBeNull();
+  });
+
+  it("selects a shift-clicked range from the anchor", () => {
+    const { container } = renderTree();
+    const fileRow = container.querySelector<HTMLElement>(`[data-path="${FILE}"]`);
+    const otherRow = container.querySelector<HTMLElement>(`[data-path="${OTHER}"]`);
+
+    fireEvent.click(fileRow!);
+    fireEvent.click(otherRow!, { shiftKey: true });
+
+    expect(fileRow?.dataset.selected).toBe("true");
+    expect(otherRow?.dataset.selected).toBe("true");
+  });
+
+  it("prunes a selection whose path disappears from the tree", () => {
+    store.state.activePath = null;
+    const { container, rerender } = renderTree();
+    const otherRow = container.querySelector<HTMLElement>(`[data-path="${OTHER}"]`);
+    fireEvent.click(otherRow!);
+    expect(container.querySelector('[title="Delete selected…"]')).not.toBeNull();
+
+    // A rescan no longer returns OTHER.
+    store.state.workspace = [
+      {
+        path: ROOT,
+        name: "ws",
+        is_dir: true,
+        children: [
+          {
+            path: SUB,
+            name: "sub",
+            is_dir: true,
+            children: [{ path: FILE, name: "c.rest", is_dir: false }],
+          },
+        ],
+      },
+    ];
+    rerender(
+      <MantineProvider>
+        <WorkspaceTree />
+      </MantineProvider>,
+    );
+
+    expect(container.querySelector('[title="Delete selected…"]')).toBeNull();
+  });
+});
+
+describe("WorkspaceTree toolbar, roots, and menus", () => {
+  it("shows the empty state and runs the toolbar actions", () => {
+    store.state.workspaceRoots = [];
+    store.state.workspace = [];
+    store.state.activePath = null;
+    const { container } = renderTree();
+
+    expect(container.querySelector(".rail-empty")).not.toBeNull();
+    fireEvent.click(screen.getByText("Add folder…"));
+    expect(store.state.addFolder).toHaveBeenCalled();
+
+    const rescan = container.querySelector<HTMLButtonElement>('[title="Rescan workspace"]')!;
+    expect(rescan.disabled).toBe(true);
+    fireEvent.click(container.querySelector('[title="Open file…"]')!);
+    expect(store.state.openFilePicker).toHaveBeenCalled();
+    fireEvent.click(container.querySelector('[title="Add folder"]')!);
+    fireEvent.click(container.querySelector('[title="Settings"]')!);
+    expect(store.state.openSettings).toHaveBeenCalled();
+  });
+
+  it("shows the no-files hint for a scanned but empty root", () => {
+    store.state.workspaceRoots = [ROOT];
+    store.state.workspace = [{ path: ROOT, name: "ws", is_dir: true, children: [] }];
+    store.state.activePath = null;
+    renderTree();
+
+    expect(screen.getByText(/No supported files found/)).toBeTruthy();
+  });
+
+  it("renders a missing mount and unmounts it from the row", () => {
+    store.state.workspaceRoots = [ROOT, "C:/gone"];
+    store.state.activePath = null;
+    const { container } = renderTree();
+
+    const missing = container.querySelector('[data-missing-path="C:/gone"]');
+    expect(missing).not.toBeNull();
+    fireEvent.click(missing!.querySelector(".missing-remove")!);
+    expect(store.state.removeFolder).toHaveBeenCalledWith("C:/gone");
+  });
+
+  it("opens the new-file dialog from a folder and removes a root from its row", () => {
+    const { container } = renderTree();
+
+    fireEvent.click(container.querySelector(`[data-path="${SUB}"] .tree-new`)!);
+    expect(screen.getByTestId("new-file").dataset.dir).toBe(SUB);
+
+    fireEvent.click(container.querySelector(`[data-path="${ROOT}"] .tree-remove`)!);
+    expect(store.state.removeFolder).toHaveBeenCalledWith(ROOT);
+  });
+
+  it("selects a right-clicked row but leaves nested affordances alone", () => {
+    store.state.activePath = null;
+    const { container } = renderTree();
+    const otherRow = container.querySelector<HTMLElement>(`[data-path="${OTHER}"]`);
+    const folderRow = container.querySelector<HTMLElement>(`[data-path="${SUB}"]`);
+
+    fireEvent.contextMenu(otherRow!);
+    expect(otherRow?.dataset.selected).toBe("true");
+
+    // Right-clicking the chevron must not move the selection.
+    fireEvent.contextMenu(folderRow!.querySelector(".tree-chevron")!);
+    expect(folderRow?.dataset.selected).toBeUndefined();
+    expect(otherRow?.dataset.selected).toBe("true");
+  });
+
+  it("handles Delete, repeated Delete, and Escape from the panel", async () => {
+    store.state.deleteWorkspacePaths.mockResolvedValue({ deleted: [], failed: [] });
+    const { container } = renderTree();
+    const panel = container.querySelector(".workspace-panel")!;
+
+    // The active file is selected on mount, so Delete opens the dialog.
+    fireEvent.keyDown(panel, { key: "Delete" });
+    expect(screen.getByTestId("delete-dialog")).toBeTruthy();
+    expect(screen.getByTestId("delete-items").textContent).toBe(FILE);
+
+    // A repeated key and a second Delete while the dialog is open are no-ops.
+    fireEvent.keyDown(panel, { key: "Delete", repeat: true });
+    fireEvent.keyDown(panel, { key: "Delete" });
+    expect(screen.getAllByTestId("delete-dialog")).toHaveLength(1);
+
+    fireEvent.click(screen.getByTestId("delete-cancel"));
+    expect(screen.queryByTestId("delete-dialog")).toBeNull();
+
+    // Escape clears the selection; Delete then has nothing to delete.
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(container.querySelector('[title="Delete selected…"]')).toBeNull();
+    fireEvent.keyDown(panel, { key: "Delete" });
+    expect(screen.queryByTestId("delete-dialog")).toBeNull();
+  });
+
+  it("confirms a delete, keeps affected tabs visible in the dialog", async () => {
+    store.state.tabs = [{ path: FILE, fileName: "c.rest", dirty: true }];
+    store.state.deleteWorkspacePaths.mockResolvedValue({
+      deleted: [{ path: FILE, is_dir: false, undo_available: true }],
+      failed: [],
+    });
+    const { container } = renderTree();
+    fireEvent.click(container.querySelector(`[data-path="${FILE}"]`)!);
+    fireEvent.keyDown(container.querySelector(".workspace-panel")!, { key: "Delete" });
+
+    expect(screen.getByTestId("delete-dialog").dataset.affected).toBe("c.rest");
+    fireEvent.click(screen.getByTestId("delete-confirm"));
+
+    await waitFor(() => expect(store.state.deleteWorkspacePaths).toHaveBeenCalledWith([FILE]));
+    await waitFor(() => expect(screen.queryByTestId("delete-dialog")).toBeNull());
+  });
+
+  it("keeps failed paths selected and shows the delete error", async () => {
+    store.state.deleteWorkspacePaths.mockResolvedValue({
+      deleted: [],
+      failed: [{ path: FILE, error: "locked" }],
+    });
+    const { container } = renderTree();
+    fireEvent.click(container.querySelector(`[data-path="${FILE}"]`)!);
+    fireEvent.keyDown(container.querySelector(".workspace-panel")!, { key: "Delete" });
+    fireEvent.click(screen.getByTestId("delete-confirm"));
+
+    await waitFor(() => expect(screen.getByTestId("delete-error").textContent).toContain("locked"));
+    expect(screen.getByTestId("delete-dialog")).toBeTruthy();
+    expect(container.querySelector(`[data-path="${FILE}"]`)?.getAttribute("data-selected")).toBe(
+      "true",
+    );
+  });
+
+  it("reports a thrown delete failure inside the dialog", async () => {
+    store.state.deleteWorkspacePaths.mockRejectedValue(new Error("boom"));
+    const { container } = renderTree();
+    fireEvent.click(container.querySelector(`[data-path="${FILE}"]`)!);
+    fireEvent.keyDown(container.querySelector(".workspace-panel")!, { key: "Delete" });
+    fireEvent.click(screen.getByTestId("delete-confirm"));
+
+    await waitFor(() => expect(screen.getByTestId("delete-error").textContent).toContain("boom"));
+    expect(screen.getByTestId("delete-dialog")).toBeTruthy();
+  });
+
+  it("toggles multi-select off and clears it from the blank tree area", () => {
+    const { container } = renderTree();
+    const otherRow = container.querySelector<HTMLElement>(`[data-path="${OTHER}"]`);
+
+    fireEvent.click(otherRow!, { ctrlKey: true });
+    expect(otherRow?.dataset.selected).toBe("true");
+    fireEvent.click(otherRow!, { ctrlKey: true });
+    expect(otherRow?.dataset.selected).toBeUndefined();
+
+    fireEvent.click(otherRow!, { ctrlKey: true });
+    fireEvent.click(container.querySelector(".tree-content")!);
+    expect(otherRow?.dataset.selected).toBeUndefined();
+    expect(container.querySelector('[title="Delete selected…"]')).toBeNull();
+
+    fireEvent.click(container.querySelector('[title="Rescan workspace"]')!);
+    expect(store.state.rescanWorkspace).toHaveBeenCalled();
+  });
+
+  it("leaves the delete dialog open on Escape and closes the new-file dialog", () => {
+    const { container } = renderTree();
+    const panel = container.querySelector(".workspace-panel")!;
+
+    fireEvent.keyDown(panel, { key: "Delete" });
+    fireEvent.keyDown(panel, { key: "Escape" });
+    expect(screen.getByTestId("delete-dialog")).toBeTruthy();
+    fireEvent.click(screen.getByTestId("delete-cancel"));
+
+    fireEvent.click(container.querySelector(`[data-path="${SUB}"] .tree-new`)!);
+    fireEvent.click(screen.getByTestId("new-file-close"));
+    expect(screen.queryByTestId("new-file")).toBeNull();
+  });
+
+  it("flattens a large tree into the virtualized window", () => {
+    const files = Array.from({ length: 401 }, (_, index) => ({
+      path: `C:/ws/f${index}.http`,
+      name: `f${index}.http`,
+      is_dir: false,
+    }));
+    store.state.workspace = [{ path: ROOT, name: "ws", is_dir: true, children: files }];
+    store.state.workspaceRoots = ["C:/gone", ROOT];
+    store.state.activePath = null;
+    const { container } = renderTree();
+
+    expect(container.querySelector('[data-missing-path="C:/gone"]')).not.toBeNull();
+    expect(container.querySelector('[data-path="C:/ws/f0.http"]')).not.toBeNull();
+    expect(container.querySelector('[data-path="C:/ws/f5.http"]')).not.toBeNull();
+    // Only the first window of rows is mounted.
+    expect(container.querySelector('[data-path="C:/ws/f50.http"]')).toBeNull();
   });
 });

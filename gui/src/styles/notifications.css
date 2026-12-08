@@ -1,0 +1,176 @@
+/* ================= notifications panel ================= */
+
+.notify-list {
+  min-height: 0;
+}
+
+.notify-row {
+  display: grid;
+  grid-template-columns: 2px 14px minmax(0, 1fr) auto auto auto auto auto;
+  align-items: center;
+  gap: 8px;
+  margin: 1px 8px;
+  padding: 7px 10px 7px 6px;
+  border-radius: 6px;
+}
+
+.notify-row:hover {
+  background: var(--raised);
+}
+
+.notify-rail {
+  width: 2px;
+  height: 26px;
+  border-radius: 1px;
+  background: var(--faint);
+}
+
+.notify-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.notify-row.level-info .notify-rail {
+  background: var(--s3xx);
+}
+.notify-row.level-info .notify-icon {
+  color: var(--s3xx);
+}
+.notify-row.level-success .notify-rail {
+  background: var(--s2xx);
+}
+.notify-row.level-success .notify-icon {
+  color: var(--s2xx);
+}
+.notify-row.level-warning .notify-rail {
+  background: var(--s4xx);
+}
+.notify-row.level-warning .notify-icon {
+  color: var(--s4xx);
+}
+.notify-row.level-error .notify-rail {
+  background: var(--s5xx);
+}
+.notify-row.level-error .notify-icon {
+  color: var(--s5xx);
+}
+
+.notify-icon {
+  background: transparent;
+}
+
+.notify-body {
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.notify-title {
+  font-size: 12.5px;
+  line-height: 1.3;
+  font-weight: 500;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notify-row.unread .notify-title {
+  color: var(--text);
+  font-weight: 600;
+}
+
+.notify-detail {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.notify-source {
+  font-family: var(--font-mono);
+  font-size: 9.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--faint);
+  border: 1px solid var(--line);
+  border-radius: 3px;
+  padding: 0 4px;
+}
+
+.notify-time {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+}
+
+.notify-dot {
+  width: 4px;
+  height: 4px;
+  border-radius: 50%;
+  background: var(--lamp);
+}
+
+.notify-remove {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.notify-row:hover .notify-remove {
+  display: flex;
+}
+
+.notify-remove:hover {
+  color: var(--s4xx);
+}
+
+/* Detail disclosure: always visible (unlike the hover-only dismiss),
+   so long error text is discoverable without guessing. */
+.notify-expand {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 2px;
+}
+
+.notify-expand:hover,
+.notify-expand:focus-visible {
+  color: var(--lamp);
+}
+
+.notify-full-detail {
+  grid-column: 3 / -1;
+  max-height: 240px;
+  overflow: auto;
+  padding: 6px 8px;
+  background: var(--ink);
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  line-height: 1.6;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  user-select: text;
+}
+
+/* The one-line summary is redundant while the full block is open. */
+.notify-row.expanded .notify-detail {
+  display: none;
+}

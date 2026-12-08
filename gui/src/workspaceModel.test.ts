@@ -6,6 +6,7 @@ import {
   buildDefaultModel,
   collectModelTabIds,
   decideCloseInterception,
+  displayName,
   fileTabNode,
   findSelectedTab,
   findSelectedTabInTabset,
@@ -231,6 +232,49 @@ describe("workspaceModel", () => {
     it("is a no-op when every file is already placed", () => {
       const model = buildDefaultModel(["/a.http"], "/a.http");
       expect(reconcileModel(model, ["/a.http"])).toBe(model);
+    });
+
+    it("reconciles through a split into the root tabset only", () => {
+      const model = {
+        version: 1,
+        root: split("s1", "horizontal", [
+          tabset("root", ["/a.http"], "/a.http"),
+          tabset("right", [], undefined),
+        ]),
+      } as WorkspaceModel<TabData>;
+      const next = reconcileModel(model, ["/a.http", "/b.http"]);
+      if (next.root.type !== "split") throw new Error("expected split");
+      const left = next.root.children[0];
+      const right = next.root.children[1];
+      if (left.type !== "tabset" || right.type !== "tabset") throw new Error("expected tabsets");
+      expect(left.tabs.map((tab) => tab.id)).toEqual(["/a.http", "/b.http"]);
+      expect(left.selectedId).toBe("/a.http");
+      expect(right.tabs).toEqual([]);
+    });
+  });
+
+  describe("edge cases", () => {
+    it("keeps extension-only names and traverses floating windows", () => {
+      expect(displayName("a.http")).toBe("a");
+      expect(displayName(".env")).toBe(".env");
+
+      const model = {
+        version: 1,
+        root: split("s1", "horizontal", [
+          tabset("a", ["/a.http"], "/a.http"),
+          tabset("b", ["/b.http"], "/b.http"),
+        ]),
+        floating: [
+          {
+            ...tabset("f", ["/f.http"], "/f.http"),
+            x: 0,
+            y: 0,
+            width: 100,
+            height: 100,
+          },
+        ],
+      } as unknown as WorkspaceModel<TabData>;
+      expect(collectModelTabIds(model).sort()).toEqual(["/a.http", "/b.http", "/f.http"]);
     });
   });
 });

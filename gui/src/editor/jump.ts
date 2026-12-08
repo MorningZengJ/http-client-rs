@@ -18,6 +18,8 @@ export type VariableToken = Extract<JumpToken, { kind: "variable" }>;
  *  Language-agnostic: header-rule files use this directly so their
  *  YAML/TOML/JSON lines are never mistaken for `.http` file refs. */
 export function variableTokensInLine(line: string): VariableToken[] {
+  // Most `.http` lines have no placeholder; skip the regex entirely.
+  if (!line.includes("{{")) return [];
   const out: VariableToken[] = [];
   const re = /\{\{([^{}]*)\}\}/g;
   let match: RegExpExecArray | null;
@@ -36,6 +38,10 @@ export function variableTokensInLine(line: string): VariableToken[] {
 
 /** File-reference spans on `line` (`>> path`, `<> path`, `< path`). */
 function fileRefTokens(line: string): JumpToken[] {
+  // File references start with `<`/`>`, or with `=` for the file-level
+  // common script (`= path.js`). Ordinary lines skip both regexes.
+  const trimmed = line.trimStart();
+  if (!line.includes("<") && !line.includes(">") && !trimmed.startsWith("=")) return [];
   const out: JumpToken[] = [];
   // Save directives `>> path` / `>>! path`, response reference `<> path`.
   const save = line.match(/^\s*(?:>>!?|<>)\s+(\S.*)$/);
@@ -79,6 +85,16 @@ function fileRefTokens(line: string): JumpToken[] {
 
 /** Every jumpable token in `line` (for hover decorations). */
 export function tokensInLine(line: string): JumpToken[] {
+  // One cheap scan decides whether either tokenizer can match at all.
+  const trimmed = line.trimStart();
+  if (
+    !line.includes("{{") &&
+    !line.includes("<") &&
+    !line.includes(">") &&
+    !trimmed.startsWith("=")
+  ) {
+    return [];
+  }
   const refs = fileRefTokens(line);
   // A file-ref line owns the whole path — including embedded `{{…}}`:
   // clicking `>> {{history}}/x.json` should open the file, not the var.

@@ -158,9 +158,13 @@ export function createTabsSlice(
       deps.cancelIdleSave(path);
       const key = normalizePath(path);
       runtime.suspendedSavePaths.add(key);
+      // Suspension only covers the dialog: an explicit "Save" below must
+      // not be gated as `blocked` by the same flag that holds background
+      // idle/blur saves.
+      let choice: string | null = null;
       try {
         if (tab.dirty) {
-          const choice = await message(i18n.t("store.closeTabMessage", { file: tab.fileName }), {
+          choice = await message(i18n.t("store.closeTabMessage", { file: tab.fileName }), {
             title: i18n.t("store.closeTabTitle"),
             kind: "warning",
             buttons: {
@@ -174,13 +178,13 @@ export function createTabsSlice(
             if (deps.tabByPath(path)?.dirty) deps.scheduleIdleSave(path);
             return;
           }
-          if (choice === "Save") {
-            const saved = await deps.saveTab(path);
-            if (!isSavedResult(saved) || deps.tabByPath(path)?.dirty) return;
-          }
         }
       } finally {
         runtime.suspendedSavePaths.delete(key);
+      }
+      if (choice === "Save") {
+        const saved = await deps.saveTab(path);
+        if (!isSavedResult(saved) || deps.tabByPath(path)?.dirty) return;
       }
       deps.removeTab(path);
     },

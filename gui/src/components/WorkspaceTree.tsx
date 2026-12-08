@@ -36,16 +36,13 @@ import { isPathWithin } from "../path";
 import {
   ancestorDirectories,
   collapseSelection,
-  flattenRoots,
-  flattenVisible,
-  indexNodes,
   rangePaths,
-  rootEntries,
   topmostPaths,
 } from "../workspaceSelection";
 import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
 import { NewFileDialog } from "./NewFileDialog";
 import { DeleteConfirmDialog, type DeleteCandidate } from "./DeleteConfirmDialog";
+import { buildWorkspaceIndex } from "./workspace/treeIndex";
 import type { WorkspaceNode } from "../types";
 
 /** Stable empty tab list used while no delete confirmation is open. */
@@ -64,6 +61,7 @@ interface NodeRowProps {
   onRowClick: (node: WorkspaceNode, event: ReactMouseEvent<HTMLElement>) => void;
   onRowContextMenu: (node: WorkspaceNode) => void;
   onRequestDelete: () => void;
+  onNewFile: (node: WorkspaceNode) => void;
   /** Virtualized lists render one flat row per node, without recursion. */
   withChildren?: boolean;
 }
@@ -131,11 +129,11 @@ function NodeRow({
   onRowClick,
   onRowContextMenu,
   onRequestDelete,
+  onNewFile,
   withChildren = true,
 }: NodeRowProps) {
   const { t } = useTranslation();
   const removeFolder = useStore((s) => s.removeFolder);
-  const [newOpen, setNewOpen] = useState(false);
   const [menuOpen, setMenuOpen] = useState(false);
   const isSelected = selected.has(node.path);
 
@@ -197,7 +195,7 @@ function NodeRow({
               aria-label={t("workspace.newFileIn", { name: node.name })}
               onClick={(event) => {
                 event.stopPropagation();
-                setNewOpen(true);
+                onNewFile(node);
               }}
             >
               <IconPlus size={14} />
@@ -217,13 +215,6 @@ function NodeRow({
             )}
           </div>
         </RowMenu>
-        <NewFileDialog
-          dir={node.path}
-          dirName={node.name}
-          kind="http"
-          opened={newOpen}
-          onClose={() => setNewOpen(false)}
-        />
         {withChildren &&
           isOpen &&
           node.children?.map((child) => (
@@ -237,6 +228,7 @@ function NodeRow({
               onRowClick={onRowClick}
               onRowContextMenu={onRowContextMenu}
               onRequestDelete={onRequestDelete}
+              onNewFile={onNewFile}
             />
           ))}
       </>
@@ -367,18 +359,16 @@ export function WorkspaceTree() {
   // the user collapsed stays collapsed until the next reveal request.
   const expanded = layoutExpanded;
 
-  const allNodes = useMemo(() => indexNodes(workspace), [workspace]);
-  const rootPairs = useMemo(() => rootEntries(roots, workspace), [roots, workspace]);
-  const flat = useMemo(() => flattenVisible(workspace, expanded), [workspace, expanded]);
-  const flatIndex = useMemo(() => new Map(flat.map((node, index) => [node.path, index])), [flat]);
-  const treeRows = useMemo(() => flattenRoots(rootPairs, expanded), [rootPairs, expanded]);
-  const treeRowIndex = useMemo(
-    () =>
-      new Map(
-        treeRows.map((row, index) => [row.kind === "missing" ? row.path : row.node.path, index]),
-      ),
-    [treeRows],
+  const tree = useMemo(
+    () => buildWorkspaceIndex(workspace, roots, expanded),
+    [workspace, roots, expanded],
   );
+  const allNodes = tree.byPath;
+  const rootPairs = tree.rootPairs;
+  const flat = tree.flat;
+  const flatIndex = tree.flatIndex;
+  const treeRows = tree.rows;
+  const treeRowIndex = tree.rowIndex;
   const virtualTree = treeRows.length > VIRTUALIZE_TREE_AFTER;
   const viewportRef = useRef<HTMLDivElement | null>(null);
   const virtualizer = useVirtualizer({
@@ -403,7 +393,7 @@ export function WorkspaceTree() {
       return;
     }
     const frame = requestAnimationFrame(() => {
-      const rows = document.querySelectorAll<HTMLElement>("[data-path]");
+      const rows = viewportRef.current?.querySelectorAll<HTMLElement>("[data-path]") ?? [];
       for (const row of rows) {
         if (row.dataset.path === activePath) {
           row.scrollIntoView({ block: "nearest" });
@@ -416,6 +406,7 @@ export function WorkspaceTree() {
 
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [anchor, setAnchor] = useState<string | null>(null);
+  const [newTarget, setNewTarget] = useState<WorkspaceNode | null>(null);
   const [confirm, setConfirm] = useState<{ items: DeleteCandidate[] } | null>(null);
   // Open tabs are only read by the delete confirmation (unsaved-change
   // warning). Returning a stable empty list while it is closed keeps the
@@ -621,7 +612,7 @@ export function WorkspaceTree() {
 
   const toggle = toggleTreeExpanded;
   const hasRoots = roots.length > 0;
-  const fileCount = useMemo(() => countFiles(workspace), [workspace]);
+  const fileCount = tree.fileCount;
 
   return (
     <section className="workspace-panel" onKeyDown={handlePanelKeyDown}>
@@ -724,6 +715,7 @@ export function WorkspaceTree() {
                           onRowClick={handleRowClick}
                           onRowContextMenu={handleRowContextMenu}
                           onRequestDelete={requestDelete}
+                          onNewFile={setNewTarget}
                           withChildren={false}
                         />
                       )}
@@ -745,6 +737,7 @@ export function WorkspaceTree() {
                       onRowClick={handleRowClick}
                       onRowContextMenu={handleRowContextMenu}
                       onRequestDelete={requestDelete}
+                      onNewFile={setNewTarget}
                     />
                   ) : (
                     <MissingRootRow
@@ -774,15 +767,15 @@ export function WorkspaceTree() {
         onCancel={cancelDelete}
         onConfirm={() => void confirmDelete()}
       />
+      {newTarget && (
+        <NewFileDialog
+          dir={newTarget.path}
+          dirName={newTarget.name}
+          kind="http"
+          opened
+          onClose={() => setNewTarget(null)}
+        />
+      )}
     </section>
   );
-}
-
-function countFiles(nodes: WorkspaceNode[]): number {
-  let total = 0;
-  for (const node of nodes) {
-    if (node.is_dir) total += countFiles(node.children ?? []);
-    else total += 1;
-  }
-  return total;
 }

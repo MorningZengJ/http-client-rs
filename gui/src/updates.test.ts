@@ -365,6 +365,131 @@ describe("update store", () => {
     expect(update.install).toHaveBeenCalledTimes(1);
     expect(relaunch).toHaveBeenCalledTimes(1);
   });
+
+  it("returns to downloaded when the installer fails", async () => {
+    const update = makeUpdate({
+      install: vi.fn(async () => {
+        throw new Error("installer crashed");
+      }),
+    });
+    vi.mocked(check).mockResolvedValue(update as never);
+    await useUpdates.getState().checkNow();
+    await useUpdates.getState().startDownload();
+
+    await useUpdates.getState().install();
+
+    expect(useUpdates.getState().phase).toBe("downloaded");
+    expect(useUpdates.getState().error).toContain("installer crashed");
+    expect(relaunch).not.toHaveBeenCalled();
+  });
+
+  it("treats a browser-offline navigator as offline", async () => {
+    vi.stubGlobal("navigator", { onLine: false });
+    await useUpdates.getState().autoCheck("startup");
+    expect(check).not.toHaveBeenCalled();
+  });
+
+  it("is inert outside Tauri and while a busy phase runs", async () => {
+    vi.mocked(isTauri).mockReturnValue(false);
+    await useUpdates.getState().checkNow();
+    expect(useUpdates.getState().phase).toBe("error");
+    expect(useUpdates.getState().error).toBe("updates.desktopOnly");
+
+    await useUpdates.getState().init();
+    expect(getVersion).not.toHaveBeenCalled();
+
+    await useUpdates.getState().startDownload();
+    await useUpdates.getState().install();
+    expect(relaunch).not.toHaveBeenCalled();
+
+    vi.mocked(isTauri).mockReturnValue(true);
+    useUpdates.setState({ phase: "downloading" });
+    await useUpdates.getState().autoCheck("startup");
+    await useUpdates.getState().checkNow();
+    expect(check).not.toHaveBeenCalled();
+    useUpdates.setState({ phase: "idle" });
+  });
+
+  it("initializes only once", async () => {
+    await useUpdates.getState().init();
+    await useUpdates.getState().init();
+    expect(getVersion).toHaveBeenCalledTimes(1);
+  });
+
+  it("ignores a failed proxy lookup and still checks", async () => {
+    storeState.settings = { ...baseSettings(), proxy: { mode: "manual" } };
+    effectiveProxy.mockRejectedValue(new Error("no proxy"));
+
+    await useUpdates.getState().checkNow();
+
+    expect(effectiveProxy).toHaveBeenCalled();
+    expect(check).toHaveBeenCalledWith({ timeout: 15_000 });
+  });
+
+  it("drops a check that lost the session race, without touching state", async () => {
+    const update = makeUpdate();
+    let resolveCheck: ((value: unknown) => void) | null = null;
+    vi.mocked(check).mockImplementation(
+      () =>
+        new Promise((resolve) => {
+          resolveCheck = resolve;
+        }) as never,
+    );
+    const pending = useUpdates.getState().checkNow();
+    await vi.waitFor(() => expect(check).toHaveBeenCalled());
+    await useUpdates.getState().reset();
+    resolveCheck!(update);
+    await pending;
+
+    expect(useUpdates.getState().phase).toBe("idle");
+    expect(update.close).toHaveBeenCalled();
+
+    let rejectCheck: ((error: Error) => void) | null = null;
+    vi.mocked(check).mockImplementation(
+      () =>
+        new Promise((_, reject) => {
+          rejectCheck = reject;
+        }) as never,
+    );
+    const failing = useUpdates.getState().checkNow();
+    await vi.waitFor(() => expect(vi.mocked(check).mock.calls.length).toBeGreaterThan(1));
+    await useUpdates.getState().reset();
+    rejectCheck!(new Error("late failure"));
+    await failing;
+    expect(useUpdates.getState().phase).toBe("idle");
+    expect(useUpdates.getState().error).toBeNull();
+  });
+
+  it("ignores skip requests without a version or a downloadable phase", async () => {
+    await useUpdates.getState().skipVersion();
+    expect(storage.has("httpc.skippedUpdateVersion")).toBe(false);
+
+    useUpdates.setState({
+      info: {
+        version: "0.2.0",
+        currentVersion: "0.1.0",
+        date: null,
+        body: null,
+        bodyI18n: null,
+      },
+      phase: "idle",
+    });
+    await useUpdates.getState().skipVersion();
+    expect(storage.has("httpc.skippedUpdateVersion")).toBe(false);
+    useUpdates.setState({ info: null });
+  });
+
+  it("opens and closes the release dialog, remembering a dismissal", async () => {
+    const update = makeUpdate();
+    vi.mocked(check).mockResolvedValue(update as never);
+    await useUpdates.getState().checkNow();
+
+    useUpdates.getState().openDialog();
+    expect(useUpdates.getState().dialogOpen).toBe(true);
+    useUpdates.getState().closeDialog();
+    expect(useUpdates.getState().dialogOpen).toBe(false);
+    expect(useUpdates.getState().dismissedVersion).toBe("0.2.0");
+  });
 });
 
 describe("resolveUpdateNotes", () => {

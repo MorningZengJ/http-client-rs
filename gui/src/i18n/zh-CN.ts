@@ -325,6 +325,8 @@ const zhCN = {
     remove: "从历史记录中删除",
     empty: "暂无请求记录。执行请求后会显示在这里。",
     loadFailedTitle: "无法加载请求历史",
+    saveFailedTitle: "无法保存请求历史",
+    saveFailedDetail: "本次会话仍会显示新的请求记录，但退出后会丢失。",
   },
   requestActions: {
     jump: "跳转到文件位置",

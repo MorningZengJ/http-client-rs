@@ -1,0 +1,83 @@
+/* ================= bottom status bar ================= */
+
+.status-bar {
+  flex: 0 0 auto;
+  height: 24px;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  padding: 0 6px;
+  background: var(--panel);
+  border-top: 1px solid var(--line);
+  font-family: var(--font-mono);
+  font-size: 11px;
+  color: var(--muted);
+  user-select: none;
+}
+
+.st-seg {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0 8px;
+  height: 100%;
+  white-space: nowrap;
+}
+
+.st-seg-label {
+  color: var(--faint);
+}
+
+.st-seg-dim {
+  color: var(--faint);
+}
+
+.st-spacer {
+  flex: 1;
+}
+
+button.st-seg {
+  background: none;
+  border: none;
+  color: inherit;
+  font: inherit;
+  cursor: pointer;
+}
+
+button.st-seg:hover {
+  color: var(--text);
+  background: var(--raised);
+}
+
+.st-dot-ready {
+  color: var(--s2xx);
+}
+
+.st-dot-err {
+  color: var(--s4xx);
+}
+
+.st-offline {
+  color: var(--s4xx);
+}
+
+.status-env {
+  width: 150px;
+}
+
+.status-env-input {
+  height: 20px;
+  min-height: 20px;
+  font-size: 11px;
+  font-family: var(--font-mono);
+}
+
+@keyframes st-spin {
+  to {
+    transform: rotate(360deg);
+  }
+}
+
+.st-spin {
+  animation: st-spin 0.9s linear infinite;
+}

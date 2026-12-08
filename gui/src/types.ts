@@ -68,6 +68,10 @@ export interface ExecResponse {
   url: string;
   headers: [string, string][];
   body: number[];
+  /** Original body size when restored from a truncated history entry. */
+  body_bytes?: number;
+  /** True when the stored history entry kept only the first bytes. */
+  body_truncated?: boolean;
   elapsed: Duration;
 }
 
@@ -209,6 +213,14 @@ export interface InheritedHeadersPreview {
   warning: string | null;
 }
 
+/** Payload of `analyze_buffer`: one editor refresh in one IPC call. */
+export interface AnalyzeBuffer {
+  /** `null` when the buffer does not parse. */
+  requests: RequestSummary[] | null;
+  diagnostics: Diagnostic[];
+  inherited_headers: InheritedHeadersPreview;
+}
+
 /** One `console.*` line emitted by an interceptor script. */
 export interface ScriptLog {
   level: string;
@@ -303,8 +315,6 @@ export interface RunOutcome {
   pending_logs: ScriptLog[];
   /** Buffered trace records of a failed run. */
   pending_traces: ScriptTrace[];
-  /** Buffered test results of a failed run. */
-  pending_tests?: ScriptTest[];
 }
 
 /** Payload of the `run_script` command (mirrors ScriptPreviewReport). */
@@ -532,7 +542,7 @@ export interface AppSettings {
   editor_colors: EditorColorScheme;
 }
 
-/** Result of `test_connection` (serde camelCase on the Rust side). */
+/** Result of `test_connection` (serde snake_case on the Rust side). */
 export interface ProbeResult {
   success: boolean;
   status_code?: number | null;

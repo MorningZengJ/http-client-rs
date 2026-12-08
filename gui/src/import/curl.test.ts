@@ -1,4 +1,4 @@
-import { describe, expect, it } from "vitest";
+import { describe, expect, it, vi } from "vitest";
 import { normalizeCurlInput, parseCurl, type CurlToHar } from "./curl";
 
 function harFor(entries: unknown[]): string {
@@ -152,5 +152,71 @@ describe("parseCurl", () => {
       "https://a.test/1",
       "https://b.test/2",
     ]);
+  });
+});
+
+describe("parseCurl error and warning boundaries", () => {
+  it("rejects converter output that is not valid JSON", async () => {
+    const result = await parseCurl("curl https://x/", () => ["{not json", []]);
+    expect(result.ok).toBe(false);
+    if (!result.ok) expect(result.error.code).toBe("curlParseFailed");
+  });
+
+  it("maps converter warnings into import warnings", async () => {
+    const converter = stub(
+      harFor([{ method: "GET", url: "https://x/", headers: [], queryString: [] }]),
+      [["W1", "careful"]],
+    );
+    const result = await parseCurl("curl https://x/", converter);
+    expect(result.ok).toBe(true);
+    if (!result.ok) return;
+    expect(result.result.warnings.some((warning) => warning.detail?.includes("W1: careful"))).toBe(
+      true,
+    );
+  });
+
+  it("treats BOM/whitespace-only input as empty", async () => {
+    for (const input of ["", "   \n\t", "﻿"]) {
+      const result = await parseCurl(input, () => ["", []]);
+      expect(result.ok).toBe(false);
+      if (!result.ok) expect(result.error.code).toBe("emptyInput");
+    }
+  });
+
+  it("rejects HAR documents without entries and converters that throw", async () => {
+    const noEntries = await parseCurl("curl https://x/", () => [JSON.stringify({ log: {} }), []]);
+    expect(noEntries.ok).toBe(false);
+    if (!noEntries.ok) {
+      expect(noEntries.error.code).toBe("curlParseFailed");
+      expect(noEntries.error.detail).toContain("missing HAR entries");
+    }
+
+    const thrown = await parseCurl("curl https://x/", () => {
+      throw new Error("bad shell");
+    });
+    expect(thrown.ok).toBe(false);
+    if (!thrown.ok) {
+      expect(thrown.error.code).toBe("curlParseFailed");
+      expect(thrown.error.detail).toContain("bad shell");
+    }
+  });
+
+  it("reports a missing curlconverter runtime", async () => {
+    vi.resetModules();
+    vi.doMock("curlconverter", () => {
+      throw new Error("no wasm");
+    });
+    try {
+      const fresh = await import("./curl");
+      const result = await fresh.parseCurl("curl https://x/");
+      expect(result.ok).toBe(false);
+      if (!result.ok) {
+        expect(result.error.code).toBe("curlRuntimeMissing");
+        expect(result.error.detail).toBeTruthy();
+      }
+    } finally {
+      vi.doUnmock("curlconverter");
+      vi.resetModules();
+    }
   });
 });

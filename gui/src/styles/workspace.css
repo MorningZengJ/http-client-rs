@@ -1,0 +1,673 @@
+/* ================= left rail: workspace + requests ================= */
+
+.left-rail {
+  background: var(--panel);
+  border-right: 1px solid var(--line);
+  display: flex;
+  flex-direction: column;
+  flex: 0 0 auto;
+  width: var(--rail-left);
+  min-height: 0;
+  min-width: 0;
+}
+
+.workspace-panel {
+  flex: 1 1 auto;
+  min-height: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+.panel-label-row {
+  display: flex;
+  align-items: center;
+  justify-content: flex-end;
+  padding-right: 8px;
+}
+
+.panel-actions {
+  display: flex;
+  gap: 2px;
+}
+
+.panel-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  padding: 3px 7px;
+  border-radius: 4px;
+}
+
+.panel-btn svg {
+  display: block;
+}
+
+.panel-btn:hover:not(:disabled) {
+  color: var(--lamp);
+  background: var(--raised);
+}
+
+.panel-btn:disabled {
+  opacity: 0.35;
+  cursor: default;
+}
+
+.tree-scroll {
+  flex: 1;
+  min-height: 0;
+  padding-bottom: 6px;
+}
+
+.tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  width: 100%;
+  border: none;
+  background: none;
+  color: var(--muted);
+  font-family: var(--font-ui);
+  font-size: 12.5px;
+  padding: 3px 8px;
+  cursor: pointer;
+  text-align: left;
+}
+
+.tree-row:hover {
+  background: var(--raised);
+  color: var(--text);
+}
+
+.tree-row.dir .tree-name {
+  color: var(--text);
+  font-weight: 500;
+}
+
+.tree-chevron {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  width: 14px;
+  flex: 0 0 auto;
+  padding: 0;
+  cursor: pointer;
+  line-height: 1;
+}
+
+.tree-chevron:hover {
+  color: var(--lamp);
+}
+
+.tree-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.tree-remove {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.tree-row.dir:hover .tree-remove {
+  display: flex;
+}
+
+.tree-remove:hover {
+  color: var(--s4xx);
+}
+
+/* New-file affordance on every folder row (hover, like tree-remove). */
+.tree-new {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.tree-row.dir:hover .tree-new {
+  display: flex;
+}
+
+.tree-new:hover {
+  color: var(--lamp);
+}
+
+/* Kind icons replace the old text suffix chip: blue document for
+   request files, braces for JSON, quiet document for the rest. */
+.tree-folder-icon {
+  display: flex;
+  align-items: center;
+  color: var(--faint);
+  flex: 0 0 auto;
+}
+
+.tree-file-icon {
+  display: flex;
+  align-items: center;
+  flex: 0 0 auto;
+}
+
+.tree-file-icon.f-http {
+  color: var(--s3xx);
+}
+
+.tree-file-icon.f-json {
+  color: var(--m-put);
+}
+
+.tree-file-icon.f-other {
+  color: var(--faint);
+}
+
+.tree-file-icon.f-code {
+  color: var(--s2xx);
+}
+
+/* Directory header rules (`.headers.*`) — one identity for every
+   format, distinct from .http / interceptor / env file colors. */
+.tree-file-icon.f-headers {
+  color: var(--m-patch);
+}
+
+/* Workspace selection: the local selection Set is the only highlight
+   source, so clicking a folder clears the open file's row highlight.
+   Multi-select rows share the same lamp bar. */
+.tree-row.selected {
+  background: var(--raised-2);
+  color: var(--text);
+  box-shadow: inset 2px 0 0 var(--lamp);
+}
+
+/* Keep the selection look on hover; (0,3,0) outranks `.tree-row:hover`
+   (0,2,0). The lamp bar comes from the rule above and is untouched. */
+.tree-row.selected:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.tree-row:focus-visible {
+  outline: 1px solid var(--lamp);
+  outline-offset: -1px;
+}
+
+.tree-content {
+  min-height: 100%;
+}
+
+/* ---- stale workspace mount (visible so it can be removed) ---- */
+.tree-row.dir.missing {
+  color: var(--faint);
+  cursor: default;
+}
+
+.tree-row.dir.missing:hover {
+  background: none;
+  color: var(--faint);
+}
+
+.tree-row.dir.missing .tree-name {
+  color: var(--muted);
+  font-weight: 500;
+}
+
+.tree-row.dir.missing .tree-folder-icon {
+  color: var(--s4xx);
+}
+
+.tree-chevron-spacer {
+  flex: 0 0 14px;
+}
+
+.tree-missing-badge {
+  flex: 0 0 auto;
+  padding: 0 4px;
+  border: 1px solid color-mix(in srgb, var(--s4xx) 45%, transparent);
+  border-radius: 3px;
+  color: var(--s4xx);
+  font-size: 10px;
+  line-height: 15px;
+  letter-spacing: 0.04em;
+}
+
+/* A missing mount's × is the only way to remove it: always visible. */
+.tree-row.dir.missing .tree-remove {
+  display: flex;
+}
+
+.tree-row.dir.missing .tree-remove:hover {
+  color: var(--s4xx);
+}
+
+/* ---- delete confirmation list ---- */
+.delete-list {
+  max-height: 220px;
+  overflow: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border: 1px solid var(--line-soft);
+  border-radius: 4px;
+}
+
+.delete-item {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  min-width: 0;
+  font-size: 12px;
+  color: var(--text);
+}
+
+.delete-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.delete-note {
+  flex: 0 0 auto;
+  color: var(--faint);
+  font-size: 11px;
+}
+
+.delete-more {
+  color: var(--faint);
+  font-size: 11px;
+  padding-top: 2px;
+}
+
+.delete-warning {
+  display: flex;
+  align-items: flex-start;
+  gap: 6px;
+  color: var(--s4xx);
+  font-size: 12px;
+}
+
+.delete-warning svg {
+  flex: 0 0 auto;
+  margin-top: 1px;
+}
+
+/* ---- New File dialog: compact flat sheet ---- */
+.newfile-modal {
+  background: var(--raised);
+  border: 1px solid var(--line);
+  border-radius: var(--card-radius);
+  box-shadow: none;
+  color: var(--text);
+  max-width: calc(100vw - 24px);
+}
+
+.newfile-overlay {
+  backdrop-filter: none;
+}
+
+.newfile-header {
+  min-height: 0;
+  padding: 12px 14px 0;
+  background: transparent;
+  border: 0;
+  align-items: center;
+  gap: 8px;
+}
+
+.newfile-title {
+  flex: 1;
+  min-width: 0;
+  color: var(--text);
+  font: 600 13px/1.4 var(--font-ui);
+}
+
+.newfile-heading {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}
+
+.newfile-dir {
+  margin-left: auto;
+  max-width: 170px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--faint);
+  font: 400 10.5px/1.4 var(--font-mono);
+}
+
+.newfile-close {
+  width: 24px;
+  height: 24px;
+  min-width: 24px;
+  border-radius: 4px;
+  color: var(--muted);
+}
+
+.newfile-close:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.newfile-body {
+  padding: 10px 14px 14px;
+}
+
+.newfile-form {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.newfile-field {
+  margin: 0;
+}
+
+.newfile-label {
+  margin-bottom: 5px;
+  color: var(--muted);
+  font: 500 11px/1.4 var(--font-ui);
+}
+
+.newfile-input {
+  height: 32px;
+  min-height: 32px;
+  padding: 0 9px;
+  background: var(--ink);
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  color: var(--text);
+  font: 400 12.5px/1 var(--font-mono);
+  transition: border-color 120ms ease;
+}
+
+.newfile-input:focus {
+  border-color: var(--lamp);
+}
+
+.newfile-input[readonly] {
+  color: var(--text);
+  cursor: default;
+}
+
+.newfile-input[aria-invalid="true"] {
+  border-color: var(--s4xx);
+}
+
+.newfile-error {
+  margin-top: 5px;
+  color: var(--s4xx);
+  font: 400 11.5px/1.4 var(--font-ui);
+}
+
+.newfile-formats {
+  display: flex;
+  gap: 4px;
+}
+
+.newfile-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 28px;
+  padding: 0 10px;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background: transparent;
+  color: var(--muted);
+  font: 400 12px/1 var(--font-mono);
+  cursor: pointer;
+}
+
+.newfile-chip:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.newfile-chip.is-selected,
+.newfile-chip.is-selected:hover {
+  background: var(--s3xx);
+  border-color: var(--s3xx);
+  color: var(--ink);
+  font-weight: 500;
+}
+
+.newfile-chip:focus-visible,
+.newfile-row:focus-visible {
+  outline: 1px solid var(--lamp);
+  outline-offset: -1px;
+}
+
+.newfile-kinds {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+}
+
+.newfile-kinds.has-divider {
+  padding-top: 6px;
+  border-top: 1px solid var(--line-soft);
+}
+
+.newfile-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  width: 100%;
+  height: 30px;
+  padding: 0 9px;
+  border: 0;
+  border-radius: 6px;
+  background: transparent;
+  color: var(--muted);
+  font: 400 12.5px/1 var(--font-ui);
+  text-align: left;
+  cursor: pointer;
+}
+
+.newfile-row:hover {
+  background: var(--raised-2);
+  color: var(--text);
+}
+
+.newfile-row.is-current {
+  color: var(--text);
+}
+
+.newfile-row-icon {
+  flex: 0 0 auto;
+}
+
+.newfile-row-icon.k-http {
+  color: var(--s3xx);
+}
+
+.newfile-row-icon.k-interceptor {
+  color: var(--m-post);
+}
+
+.newfile-row-icon.k-headers {
+  color: var(--m-patch);
+}
+
+.newfile-row-label {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.newfile-row-check {
+  flex: 0 0 auto;
+  margin-left: auto;
+  color: var(--s3xx);
+}
+
+@media (max-width: 480px) {
+  .newfile-dir {
+    display: none;
+  }
+}
+
+.request-rail {
+  /* Bottom section of the left rail: requests of the open file.
+     Height comes from the ToolWindow stack flex (explicit share or
+     natural content cap) — no own sizing here. */
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  background: transparent;
+}
+
+.request-row {
+  display: grid;
+  grid-template-columns: 2px 44px minmax(0, 1fr);
+  align-items: center;
+  gap: 10px;
+  margin: 1px 8px;
+  padding: 8px 10px 8px 6px;
+  border: none;
+  background: transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  text-align: left;
+  width: calc(100% - 16px);
+  color: inherit;
+  font: inherit;
+}
+
+.request-row:hover {
+  background: var(--raised);
+}
+
+.request-row.selected {
+  background: var(--raised-2);
+  box-shadow: inset 0 0 0 1px var(--line);
+}
+
+.request-row .method-rule {
+  width: 2px;
+  height: 26px;
+  border-radius: 1px;
+  background: var(--faint);
+}
+
+.request-row .verb {
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  color: var(--muted);
+}
+
+.request-row.selected .verb {
+  color: var(--text);
+}
+
+.request-row .req-name {
+  min-width: 0;
+}
+
+.request-row .req-name .title {
+  display: block;
+  font-size: 12.5px;
+  line-height: 1.3;
+  color: var(--text);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.request-row .req-name .sub {
+  display: block;
+  font-family: var(--font-mono);
+  font-size: 10.5px;
+  color: var(--faint);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  margin-top: 1px;
+}
+
+/* method accent rules */
+.method-GET .method-rule {
+  background: var(--m-get);
+}
+.method-POST .method-rule {
+  background: var(--m-post);
+}
+.method-PUT .method-rule {
+  background: var(--m-put);
+}
+.method-PATCH .method-rule {
+  background: var(--m-patch);
+}
+.method-DELETE .method-rule {
+  background: var(--m-delete);
+}
+
+.rail-empty {
+  padding: 16px 16px;
+  color: var(--muted);
+  font-size: 12.5px;
+  line-height: 1.55;
+}
+
+.rail-empty strong {
+  color: var(--text);
+  font-weight: 600;
+}
+
+/* ================= history panel ================= */
+
+/* Extra grid column for the hover-revealed delete control; otherwise
+   the row reuses .request-row (layout, method colors, selected). */
+.history-row {
+  grid-template-columns: 2px 44px minmax(0, 1fr) auto;
+}
+
+.history-group {
+  padding: 8px 12px 2px;
+}
+
+.hist-remove {
+  display: none;
+  align-items: center;
+  justify-content: center;
+  background: none;
+  border: none;
+  color: var(--faint);
+  cursor: pointer;
+  padding: 0 4px;
+}
+
+.history-row:hover .hist-remove {
+  display: flex;
+}
+
+.hist-remove:hover {
+  color: var(--s4xx);
+}

@@ -104,10 +104,11 @@ export function SettingsView() {
   // Derive the dirty flag: the draft differs from the persisted
   // snapshot, or the ignored-directories text was edited directly.
   // A committed skin does not make the page dirty: the draft and the
-  // saved snapshot agree on it.
-  const dirty =
-    ignoredDirty ||
-    (draft !== null && saved !== null && JSON.stringify(draft) !== JSON.stringify(saved));
+  // saved snapshot agree on it. Serialization is memoized so unrelated
+  // keystrokes do not stringify the whole settings tree twice.
+  const draftJson = useMemo(() => (draft === null ? "" : JSON.stringify(draft)), [draft]);
+  const savedJson = useMemo(() => (saved === null ? "" : JSON.stringify(saved)), [saved]);
+  const dirty = ignoredDirty || (draft !== null && saved !== null && draftJson !== savedJson);
 
   // The tab's close button consults the store guard, so mirror the
   // draft's dirty state there.

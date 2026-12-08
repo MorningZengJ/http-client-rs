@@ -1,10 +1,11 @@
-import { useEffect, useRef } from "react";
 import { IconFileCode, IconSparkles } from "@tabler/icons-react";
-import { Trans, useTranslation } from "react-i18next";
+import { useTranslation } from "react-i18next";
 import { useStore } from "../store";
 import { useLayout } from "../layout";
 import { responseView } from "../responseView";
 import { BodyView, HeaderTable, Pane, TabRow } from "./ExchangeParts";
+import { ExchangeEmptyState } from "./exchange/ExchangeEmptyState";
+import { useHistoryEntrySnapBack } from "./exchange/useHistoryEntrySnapBack";
 import type { ExecResponse, RunResult } from "../types";
 
 /** Response `Set-Cookie` headers as `name=value` rows with attributes. */
@@ -99,47 +100,30 @@ function ResponseTabs({ result, running }: TabsProps) {
  * Requests-list clicks cannot disturb what is shown here).
  */
 export function ResponsePanel() {
-  const { t } = useTranslation();
   const entry = useStore((s) => s.history.find((h) => h.id === s.selectedHistoryId));
   const running = useStore((s) => s.running);
   // Tab choice lives in the layout store so an edge move (remount)
   // doesn't reset the view.
   const setView = useLayout((s) => s.setRespView);
 
-  // Snap back to Body only when a re-run refreshed the entry the user
-  // is already looking at (same id, newer ranAt). Manually switching
-  // entries keeps the current tab — comparing headers across entries
-  // is a valid workflow. Seeded with the mounted values so mounting
-  // over an entry is not mistaken for a refresh.
-  const entryId = entry?.id ?? null;
-  const ranAt = entry?.ranAt ?? null;
-  const prev = useRef({ id: entryId, ranAt });
-  useEffect(() => {
-    if (entryId && entryId === prev.current.id && ranAt !== prev.current.ranAt) {
-      setView("body");
-    }
-    prev.current = { id: entryId, ranAt };
-  }, [entryId, ranAt, setView]);
+  useHistoryEntrySnapBack(entry, () => setView("body"));
 
   return (
     <aside className="response-rail">
       {entry && <ResponseTabs result={entry.result} running={running} />}
 
-      {!entry && running && (
-        <div className="resp-empty">
-          {t("responsePanel.sendingPrefix")}
-          <span className="k">…</span>
-        </div>
-      )}
-
-      {!running && !entry && (
-        <div className="resp-empty resp-empty-center">
-          <div className="resp-empty-art" aria-hidden="true">
-            <IconFileCode size={56} strokeWidth={1.25} />
-            <IconSparkles size={18} className="spark" />
-          </div>
-          <Trans i18nKey="responsePanel.selectHistory" components={{ k: <span className="k" /> }} />
-        </div>
+      {!entry && (
+        <ExchangeEmptyState
+          running={running}
+          icon={
+            <>
+              <IconFileCode size={56} strokeWidth={1.25} />
+              <IconSparkles size={18} className="spark" />
+            </>
+          }
+          sendingKey="responsePanel.sendingPrefix"
+          emptyKey="responsePanel.selectHistory"
+        />
       )}
     </aside>
   );

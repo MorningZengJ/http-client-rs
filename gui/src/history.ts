@@ -105,6 +105,15 @@ export function sanitizeHistory(raw: string): HistoryEntry[] {
   } catch {
     return [];
   }
+  return sanitizeHistoryEntries(parsed);
+}
+
+/**
+ * Validate an already-parsed JSON value (v1 array or a normalized v2
+ * entry list). Exposed so `historyFile.ts` can hydrate base64 bodies
+ * before validation without re-serializing the whole history.
+ */
+export function sanitizeHistoryEntries(parsed: unknown): HistoryEntry[] {
   if (!Array.isArray(parsed)) return [];
 
   const seen = new Set<string>();
