@@ -17,6 +17,7 @@ import { useUpdates } from "../../updates";
 import type { AppSettings, ProxySettings, ResponseOutputSettings } from "../../types";
 import { categoryMeta } from "./catalog";
 import { SettingsSidebar } from "./Sidebar";
+import { Hint } from "../Hint";
 import { SettingsHeader, SettingsStatus } from "./primitives";
 import { type ProbeState } from "./widgets";
 import { AboutSettings } from "./pages/AboutSettings";
@@ -349,28 +350,32 @@ export function SettingsView() {
             </Text>
           ) : null}
           <span className="settings-footer-spacer" />
-          <Button
-            variant="default"
-            className="st-btn-cancel"
-            disabled={!dirty || saving || savedFlash}
-            onClick={revert}
-          >
-            {t("settings.page.revert")}
-          </Button>
-          <Button
-            className="st-btn-save"
-            onClick={() => void save()}
-            loading={saving}
-            disabled={!draft || savedFlash || conflicts.length > 0}
-          >
-            {savedFlash ? (
-              <>
-                <IconCheck size={14} /> {t("settings.saved")}
-              </>
-            ) : (
-              t("common.save")
-            )}
-          </Button>
+          <Hint label={t("settings.page.revertHint")}>
+            <Button
+              variant="default"
+              className="st-btn-cancel"
+              disabled={!dirty || saving || savedFlash}
+              onClick={revert}
+            >
+              {t("settings.page.revert")}
+            </Button>
+          </Hint>
+          <Hint label={t("settings.page.saveHint")}>
+            <Button
+              className="st-btn-save"
+              onClick={() => void save()}
+              loading={saving}
+              disabled={!draft || savedFlash || conflicts.length > 0}
+            >
+              {savedFlash ? (
+                <>
+                  <IconCheck size={14} /> {t("settings.saved")}
+                </>
+              ) : (
+                t("common.save")
+              )}
+            </Button>
+          </Hint>
         </footer>
       </div>
     </div>

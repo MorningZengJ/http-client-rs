@@ -41,6 +41,7 @@ import {
 } from "../workspaceSelection";
 import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
 import { NewFileDialog } from "./NewFileDialog";
+import { Hint } from "./Hint";
 import { DeleteConfirmDialog, type DeleteCandidate } from "./DeleteConfirmDialog";
 import { buildWorkspaceIndex } from "./workspace/treeIndex";
 import type { WorkspaceNode } from "../types";
@@ -170,17 +171,19 @@ function NodeRow({
             onClick={(event) => onRowClick(node, event)}
             onContextMenu={openContextMenu}
           >
-            <button
-              type="button"
-              className="tree-chevron"
-              onClick={(event) => {
-                event.stopPropagation();
-                toggle(node.path);
-              }}
-              aria-label={isOpen ? t("common.collapse") : t("common.expand")}
-            >
-              {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-            </button>
+            <Hint label={isOpen ? t("workspace.chevronCollapse") : t("workspace.chevronExpand")}>
+              <button
+                type="button"
+                className="tree-chevron"
+                onClick={(event) => {
+                  event.stopPropagation();
+                  toggle(node.path);
+                }}
+                aria-label={isOpen ? t("common.collapse") : t("common.expand")}
+              >
+                {isOpen ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+              </button>
+            </Hint>
             <span className="tree-folder-icon" aria-hidden="true">
               {isOpen ? <IconFolderOpen size={14} /> : <IconFolder size={14} />}
             </span>
@@ -619,48 +622,58 @@ export function WorkspaceTree() {
       <div className="panel-label-row">
         <div className="panel-actions">
           {deleteCount > 0 && (
+            <Hint label={t("workspace.deleteSelected")}>
+              <button
+                type="button"
+                className="panel-btn"
+                aria-label={t("workspace.deleteSelected")}
+                onClick={requestDelete}
+              >
+                <IconTrash size={16} />
+              </button>
+            </Hint>
+          )}
+          <Hint label={t("workspace.openFile")}>
             <button
               type="button"
               className="panel-btn"
-              title={t("workspace.deleteSelected")}
-              onClick={requestDelete}
+              aria-label={t("workspace.openFile")}
+              onClick={() => void openFilePicker()}
             >
-              <IconTrash size={16} />
+              <IconFileImport size={16} />
             </button>
-          )}
-          <button
-            type="button"
-            className="panel-btn"
-            title={t("workspace.openFile")}
-            onClick={() => void openFilePicker()}
-          >
-            <IconFileImport size={16} />
-          </button>
-          <button
-            type="button"
-            className="panel-btn"
-            title={t("workspace.rescan")}
-            onClick={() => void rescan()}
-            disabled={!hasRoots}
-          >
-            <IconRefresh size={16} />
-          </button>
-          <button
-            type="button"
-            className="panel-btn"
-            title={t("workspace.addFolder")}
-            onClick={() => void addFolder()}
-          >
-            <IconFolderPlus size={16} />
-          </button>
-          <button
-            type="button"
-            className="panel-btn"
-            title={t("common.settings")}
-            onClick={() => useStore.getState().openSettings()}
-          >
-            <IconSettings size={16} />
-          </button>
+          </Hint>
+          <Hint label={t("workspace.rescan")}>
+            <button
+              type="button"
+              className="panel-btn"
+              aria-label={t("workspace.rescan")}
+              onClick={() => void rescan()}
+              disabled={!hasRoots}
+            >
+              <IconRefresh size={16} />
+            </button>
+          </Hint>
+          <Hint label={t("workspace.addFolder")}>
+            <button
+              type="button"
+              className="panel-btn"
+              aria-label={t("workspace.addFolder")}
+              onClick={() => void addFolder()}
+            >
+              <IconFolderPlus size={16} />
+            </button>
+          </Hint>
+          <Hint label={t("common.settings")}>
+            <button
+              type="button"
+              className="panel-btn"
+              aria-label={t("common.settings")}
+              onClick={() => useStore.getState().openSettings()}
+            >
+              <IconSettings size={16} />
+            </button>
+          </Hint>
         </div>
       </div>
 

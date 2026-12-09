@@ -191,7 +191,11 @@ export function NewFileDialog({
       size={440}
       trapFocus
       withCloseButton
-      closeButtonProps={{ size: "sm", "aria-label": t("common.close") }}
+      closeButtonProps={{
+        size: "sm",
+        "aria-label": t("common.close"),
+        title: t("common.closeDialog"),
+      }}
       overlayProps={{ backgroundOpacity: 0.55 }}
       title={
         <div className="newfile-heading">

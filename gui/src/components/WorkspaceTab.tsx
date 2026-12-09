@@ -1,4 +1,3 @@
-import { Tooltip } from "@mantine/core";
 import { IconSettings, IconX } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import type { TabNode, TabRenderProps } from "react-resizable-panels";
@@ -6,6 +5,7 @@ import { useShallow } from "zustand/react/shallow";
 import { tabMetaAt, useStore } from "../store";
 import { displayName, type TabData } from "../workspaceModel";
 import { FileKindIcon } from "./FileKindIcon";
+import { Hint } from "./Hint";
 
 /**
  * Renders one tab of a workspace tabset (see the Workspace's `renderTab`
@@ -24,6 +24,7 @@ export function WorkspaceTab({ tab, ...props }: { tab: TabNode<TabData> } & TabR
   const label = isSettings
     ? t("settings.title")
     : displayName(storeTab?.fileName ?? tab.title ?? tab.id);
+  const fullLabel = tab.data.kind === "file" ? tab.data.path : label;
 
   return (
     <div
@@ -58,11 +59,13 @@ export function WorkspaceTab({ tab, ...props }: { tab: TabNode<TabData> } & TabR
           <FileKindIcon kind={storeTab?.kind ?? "file"} size={16} />
         )}
       </span>
-      <span className="tab-name">{label}</span>
+      <Hint label={`${fullLabel} — ${t("tabs.switchHint")}`}>
+        <span className="tab-name">{label}</span>
+      </Hint>
       {storeTab?.dirty && (
         <span className="tab-dirty" title={t("tabs.unsaved")} aria-hidden="true" />
       )}
-      <Tooltip label={t("tabs.close")} withArrow openDelay={400}>
+      <Hint label={t("tabs.close")}>
         <button
           type="button"
           className="tab-close"
@@ -81,7 +84,7 @@ export function WorkspaceTab({ tab, ...props }: { tab: TabNode<TabData> } & TabR
         >
           <IconX size={14} />
         </button>
-      </Tooltip>
+      </Hint>
     </div>
   );
 }

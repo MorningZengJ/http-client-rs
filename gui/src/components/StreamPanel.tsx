@@ -18,6 +18,7 @@ import { api } from "../api";
 import { useStore } from "../store";
 import type { StreamSession } from "../streamPayload";
 import type { StreamKind } from "../types";
+import { Hint } from "./Hint";
 
 /** Scroll positions closer than this to the bottom count as "pinned". */
 const PINNED_THRESHOLD = 48;
@@ -127,24 +128,28 @@ export function StreamPanel(): ReactElement {
     <div className="stream-panel">
       <div className="panel-label-row">
         <div className="panel-actions">
-          <button
-            type="button"
-            className="panel-btn"
-            title={t("streams.closeConnection")}
-            disabled={!active || active.state !== "open"}
-            onClick={() => void closeActive()}
-          >
-            <IconPlugConnectedX size={16} />
-          </button>
-          <button
-            type="button"
-            className="panel-btn"
-            title={t("streams.clearAll")}
-            disabled={sessions.length === 0}
-            onClick={() => void clearAll()}
-          >
-            <IconTrash size={16} />
-          </button>
+          <Hint label={t("streams.closeConnection")}>
+            <button
+              type="button"
+              className="panel-btn"
+              aria-label={t("streams.closeConnection")}
+              disabled={!active || active.state !== "open"}
+              onClick={() => void closeActive()}
+            >
+              <IconPlugConnectedX size={16} />
+            </button>
+          </Hint>
+          <Hint label={t("streams.clearAll")}>
+            <button
+              type="button"
+              className="panel-btn"
+              aria-label={t("streams.clearAll")}
+              disabled={sessions.length === 0}
+              onClick={() => void clearAll()}
+            >
+              <IconTrash size={16} />
+            </button>
+          </Hint>
         </div>
       </div>
 
@@ -223,15 +228,17 @@ export function StreamPanel(): ReactElement {
                     onChange={(event) => setDraft(event.target.value)}
                     onKeyDown={onComposerKey}
                   />
-                  <button
-                    type="button"
-                    className="panel-btn stream-send-btn"
-                    title={t("streams.send")}
-                    disabled={sending || draft.length === 0}
-                    onClick={() => void send()}
-                  >
-                    <IconSend size={14} />
-                  </button>
+                  <Hint label={t("streams.send")}>
+                    <button
+                      type="button"
+                      className="panel-btn stream-send-btn"
+                      aria-label={t("streams.send")}
+                      disabled={sending || draft.length === 0}
+                      onClick={() => void send()}
+                    >
+                      <IconSend size={14} />
+                    </button>
+                  </Hint>
                 </div>
               )}
               {sendError && <div className="stream-send-error">{sendError}</div>}

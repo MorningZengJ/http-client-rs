@@ -1,11 +1,15 @@
 import { useEffect } from "react";
-import { Alert, Text } from "@mantine/core";
+import { ActionIcon, Alert, Text } from "@mantine/core";
+import { IconX } from "@tabler/icons-react";
+import { useTranslation } from "react-i18next";
 import { MAX_VISIBLE_BANNERS, useNotifications, type NotificationEntry } from "../notifications";
+import { Hint } from "./Hint";
 
 /** Warnings are transient; errors stay until the user closes them. */
 const WARNING_AUTO_CLOSE_MS = 5000;
 
 function Banner({ entry, onClose }: { entry: NotificationEntry; onClose: (id: string) => void }) {
+  const { t } = useTranslation();
   useEffect(() => {
     if (entry.level !== "warning") return;
     // `entry.at` resets the countdown when a coalesced repeat refreshes
@@ -20,11 +24,22 @@ function Banner({ entry, onClose }: { entry: NotificationEntry; onClose: (id: st
       color={entry.level === "error" ? "red" : "orange"}
       variant="filled"
       className="notify-banner"
-      withCloseButton
-      onClose={() => onClose(entry.id)}
+      withCloseButton={false}
       title={entry.title}
       role={entry.level === "error" ? "alert" : "status"}
     >
+      <Hint label={t("common.dismissHint")}>
+        <ActionIcon
+          className="notify-banner-close"
+          variant="subtle"
+          color="gray"
+          size="sm"
+          aria-label={t("common.dismiss")}
+          onClick={() => onClose(entry.id)}
+        >
+          <IconX size={14} />
+        </ActionIcon>
+      </Hint>
       {entry.detail != null && (
         <Text size="xs" className="notify-banner-detail">
           {entry.detail}

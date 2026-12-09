@@ -312,6 +312,7 @@ export function ImportDialog({ opened, onClose }: { opened: boolean; onClose: ()
         if (!busy) onClose();
       }}
       title={t("import.title")}
+      closeButtonProps={{ "aria-label": t("common.close"), title: t("common.closeDialog") }}
       size="820px"
       centered
       trapFocus

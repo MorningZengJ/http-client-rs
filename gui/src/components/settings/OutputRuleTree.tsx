@@ -10,6 +10,7 @@ import {
 } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { api } from "../../api";
+import { Hint } from "../Hint";
 import {
   analyzeOutputRules,
   effectiveOutputPath,
@@ -129,18 +130,26 @@ export function OutputRuleTree({
           style={{ paddingLeft: depth * 14 }}
         >
           {hasChildren ? (
-            <button
-              type="button"
-              className="out-rule-chevron"
-              aria-label={
+            <Hint
+              label={
                 isExpanded
                   ? t("settings.workspace.rules.collapse")
                   : t("settings.workspace.rules.expand")
               }
-              onClick={() => toggle(nodeKey)}
             >
-              {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
-            </button>
+              <button
+                type="button"
+                className="out-rule-chevron"
+                aria-label={
+                  isExpanded
+                    ? t("settings.workspace.rules.collapse")
+                    : t("settings.workspace.rules.expand")
+                }
+                onClick={() => toggle(nodeKey)}
+              >
+                {isExpanded ? <IconChevronDown size={14} /> : <IconChevronRight size={14} />}
+              </button>
+            </Hint>
           ) : (
             <span className="out-rule-chevron" />
           )}
@@ -169,27 +178,29 @@ export function OutputRuleTree({
               )
             }
           />
-          <ActionIcon
-            size={26}
-            variant="subtle"
-            color="gray"
-            title={t("settings.workspace.output.browse")}
-            aria-label={t("settings.workspace.output.browse")}
-            onClick={() => browse(node.path)}
-          >
-            <IconFolderOpen size={15} />
-          </ActionIcon>
-          <ActionIcon
-            size={26}
-            variant="subtle"
-            color="gray"
-            disabled={!isOverride}
-            title={t("settings.workspace.rules.reset")}
-            aria-label={t("settings.workspace.rules.reset")}
-            onClick={() => onChange(updateNodeOverride(rules, roots, index, node.path, ""))}
-          >
-            <IconArrowBackUp size={15} />
-          </ActionIcon>
+          <Hint label={t("settings.workspace.output.browse")}>
+            <ActionIcon
+              size={26}
+              variant="subtle"
+              color="gray"
+              aria-label={t("settings.workspace.output.browse")}
+              onClick={() => browse(node.path)}
+            >
+              <IconFolderOpen size={15} />
+            </ActionIcon>
+          </Hint>
+          <Hint label={t("settings.workspace.rules.reset")}>
+            <ActionIcon
+              size={26}
+              variant="subtle"
+              color="gray"
+              disabled={!isOverride}
+              aria-label={t("settings.workspace.rules.reset")}
+              onClick={() => onChange(updateNodeOverride(rules, roots, index, node.path, ""))}
+            >
+              <IconArrowBackUp size={15} />
+            </ActionIcon>
+          </Hint>
         </div>
         {hasChildren && isExpanded
           ? node.children!.map((child) => renderNode(child, depth + 1))
@@ -203,22 +214,26 @@ export function OutputRuleTree({
   return (
     <>
       <Group justify="flex-end" gap="xs">
-        <Button
-          size="xs"
-          variant="subtle"
-          disabled={!showTree}
-          onClick={() => setExpanded(new Set(index.keys()))}
-        >
-          {t("settings.workspace.rules.expandAll")}
-        </Button>
-        <Button
-          size="xs"
-          variant="subtle"
-          disabled={!showTree}
-          onClick={() => setExpanded(new Set())}
-        >
-          {t("settings.workspace.rules.collapseAll")}
-        </Button>
+        <Hint label={t("settings.workspace.rules.expandAll")}>
+          <Button
+            size="xs"
+            variant="subtle"
+            disabled={!showTree}
+            onClick={() => setExpanded(new Set(index.keys()))}
+          >
+            {t("settings.workspace.rules.expandAll")}
+          </Button>
+        </Hint>
+        <Hint label={t("settings.workspace.rules.collapseAll")}>
+          <Button
+            size="xs"
+            variant="subtle"
+            disabled={!showTree}
+            onClick={() => setExpanded(new Set())}
+          >
+            {t("settings.workspace.rules.collapseAll")}
+          </Button>
+        </Hint>
       </Group>
 
       {loading ? (

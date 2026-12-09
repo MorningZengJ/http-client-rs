@@ -11,6 +11,7 @@ import {
 import type { SkinMeta } from "../../skins";
 import type { ProbeResult, ProxyMode, SkinKind } from "../../types";
 import { stField } from "./primitives";
+import { Hint } from "../Hint";
 
 export interface ProbeState {
   url: string;
@@ -245,14 +246,16 @@ export function KeyBindingInput({
       }}
       rightSection={
         value && !recording ? (
-          <ActionIcon
-            variant="subtle"
-            size="sm"
-            aria-label={t("settings.widgets.keyBindingClearAria")}
-            onClick={() => onChange("")}
-          >
-            <IconX size={14} />
-          </ActionIcon>
+          <Hint label={t("settings.widgets.keyBindingClearAria")}>
+            <ActionIcon
+              variant="subtle"
+              size="sm"
+              aria-label={t("settings.widgets.keyBindingClearAria")}
+              onClick={() => onChange("")}
+            >
+              <IconX size={14} />
+            </ActionIcon>
+          </Hint>
         ) : null
       }
     />

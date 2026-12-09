@@ -163,6 +163,17 @@ export function buildTheme(skin: SkinKind) {
       Button: {
         defaultProps: { size: "xs" },
       },
+      Tooltip: {
+        defaultProps: {
+          openDelay: 400,
+          closeDelay: 100,
+          withArrow: true,
+          position: "top",
+          multiline: true,
+          maw: 320,
+          radius: "sm",
+        },
+      },
     },
   });
 }

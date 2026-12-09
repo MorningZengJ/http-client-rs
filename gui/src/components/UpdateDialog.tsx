@@ -112,6 +112,7 @@ export function UpdateDialog() {
       closeOnClickOutside={!installing}
       closeOnEscape={!installing}
       withCloseButton={!installing}
+      closeButtonProps={{ "aria-label": t("common.close"), title: t("common.closeDialog") }}
     >
       {!info ? (
         <Stack gap="sm">

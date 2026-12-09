@@ -8,10 +8,12 @@ import {
   IconExternalLink,
   IconX,
 } from "@tabler/icons-react";
+import { useRef } from "react";
 import { useTranslation } from "react-i18next";
 import type { TabDropTarget, TabsetNode } from "react-resizable-panels";
 import { workspaceBridge } from "../workspaceBridge";
 import { findTabsetById, firstTabsetExcept, type SplitZone, type TabData } from "../workspaceModel";
+import { Hint } from "./Hint";
 
 /**
  * Split entry for one workspace tabset (IDEA's "Editor Split" menu),
@@ -24,6 +26,7 @@ export function TabsetToolbar({ tabset }: { tabset: TabsetNode<TabData> }) {
   const selected = tabset.tabs.find((tab) => tab.id === tabset.selectedId) ?? null;
   const model = workspaceBridge.getModel();
   const hasSibling = model !== null && firstTabsetExcept(model, tabset.id) !== null;
+  const splitRef = useRef<HTMLButtonElement>(null);
 
   const splitActive = (zone: SplitZone) => {
     if (!selected) return;
@@ -52,12 +55,13 @@ export function TabsetToolbar({ tabset }: { tabset: TabsetNode<TabData> }) {
 
   return (
     <Menu position="bottom-end" withinPortal>
+      <Hint target={splitRef} label={t("tabs.splitMenuAria")} />
       <Menu.Target>
         <button
+          ref={splitRef}
           type="button"
           className="split-btn"
           aria-label={t("tabs.splitMenuAria")}
-          title={t("tabs.splitMenuAria")}
         >
           <IconArrowsSplit size={15} />
         </button>

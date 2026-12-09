@@ -1,5 +1,5 @@
 import { useMemo, useState } from "react";
-import { ActionIcon, Button, Text, TextInput, Tooltip } from "@mantine/core";
+import { ActionIcon, Button, Text, TextInput } from "@mantine/core";
 import { IconArrowBackUp, IconPlus, IconSearch } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
 import { formatBinding, normalizeBinding } from "../../../editor/shortcuts";
@@ -18,6 +18,7 @@ import {
 } from "../../../keymap/keymap";
 import { detectOs } from "../../../keymap/os";
 import { SettingsRow, SettingsSection, SettingsStatus, stField } from "../primitives";
+import { Hint } from "../../Hint";
 import { KeyBindingInput } from "../widgets";
 import type { SectionProps } from "./sectionProps";
 
@@ -156,16 +157,18 @@ export function ShortcutSettings({ draft, patch }: SectionProps) {
                       </Text>
                     )}
 
-                    <Button
-                      size="xs"
-                      variant="light"
-                      leftSection={<IconPlus size={12} />}
-                      onClick={() => setAddingFor(id)}
-                    >
-                      {t("settings.shortcuts.addBinding")}
-                    </Button>
+                    <Hint label={t("settings.shortcuts.addBindingHint")}>
+                      <Button
+                        size="xs"
+                        variant="light"
+                        leftSection={<IconPlus size={12} />}
+                        onClick={() => setAddingFor(id)}
+                      >
+                        {t("settings.shortcuts.addBinding")}
+                      </Button>
+                    </Hint>
 
-                    <Tooltip label={t("settings.shortcuts.resetCommand")}>
+                    <Hint label={t("settings.shortcuts.resetCommand")}>
                       <ActionIcon
                         variant="subtle"
                         size="sm"
@@ -175,7 +178,7 @@ export function ShortcutSettings({ draft, patch }: SectionProps) {
                       >
                         <IconArrowBackUp size={14} />
                       </ActionIcon>
-                    </Tooltip>
+                    </Hint>
 
                     {rowConflicts.map((conflict) => (
                       <div className="kb-conflict" key={conflict.binding}>
@@ -196,9 +199,11 @@ export function ShortcutSettings({ draft, patch }: SectionProps) {
       )}
 
       <div className="kb-footer">
-        <Button size="xs" variant="light" onClick={restoreAll}>
-          {t("settings.shortcuts.resetAll")}
-        </Button>
+        <Hint label={t("settings.shortcuts.resetAllHint")}>
+          <Button size="xs" variant="light" onClick={restoreAll}>
+            {t("settings.shortcuts.resetAll")}
+          </Button>
+        </Hint>
       </div>
 
       <Text size="sm" c="dimmed" mt="sm">

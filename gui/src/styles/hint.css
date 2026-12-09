@@ -1,0 +1,9 @@
+/* ==================== hint anchors ==================== */
+
+/* Disabled triggers don't emit pointer events, so the tooltip must anchor on
+   a wrapper that still receives them. The wrapper stays shrink-to-fit so the
+   underlying button keeps its size. */
+.hint-anchor {
+  display: inline-block;
+  min-width: 0;
+}

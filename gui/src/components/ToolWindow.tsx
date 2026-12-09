@@ -1,9 +1,10 @@
 import { Menu } from "@mantine/core";
 import { IconDotsVertical, IconGripVertical, IconX } from "@tabler/icons-react";
-import { useState, type CSSProperties, type ReactNode } from "react";
+import { useRef, useState, type CSSProperties, type ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import { TOOLS, ZONES, ZONE_LABELS, useLayout, type ToolId, type ZoneId } from "../layout";
 import { startToolMove } from "../layoutDrag";
+import { Hint } from "./Hint";
 
 interface Props {
   id: ToolId;
@@ -26,6 +27,7 @@ export function ToolWindow({ id, zone, style, children }: Props) {
   const moveTool = useLayout((s) => s.moveTool);
   const hideTool = useLayout((s) => s.hideTool);
   const [menuOpen, setMenuOpen] = useState(false);
+  const optionsRef = useRef<HTMLButtonElement>(null);
   const Icon = meta.icon;
 
   return (
@@ -39,23 +41,29 @@ export function ToolWindow({ id, zone, style, children }: Props) {
           setMenuOpen(true);
         }}
       >
-        <span className="tool-grip" aria-hidden>
-          <IconGripVertical size={12} />
-        </span>
+        <Hint label={t("layout.stripeDragHintUnbound", { title })}>
+          <span className="tool-grip" aria-hidden>
+            <IconGripVertical size={12} />
+          </span>
+        </Hint>
         <span className="tool-icon" aria-hidden>
           <Icon size={14} />
         </span>
-        <span className="tool-title">{title}</span>
-        <button
-          type="button"
-          className="tool-menu-btn"
-          aria-label={t("layout.closeTool", { title })}
-          title={t("layout.close")}
-          onPointerDown={(e) => e.stopPropagation()}
-          onClick={() => hideTool(id)}
-        >
-          <IconX size={14} />
-        </button>
+        <Hint label={title}>
+          <span className="tool-title">{title}</span>
+        </Hint>
+        <Hint label={t("layout.closeTool", { title })}>
+          <button
+            type="button"
+            className="tool-menu-btn"
+            aria-label={t("layout.closeTool", { title })}
+            onPointerDown={(e) => e.stopPropagation()}
+            onClick={() => hideTool(id)}
+          >
+            <IconX size={14} />
+          </button>
+        </Hint>
+        <Hint target={optionsRef} label={t("layout.toolOptionsHint", { title })} />
         <Menu
           opened={menuOpen}
           onChange={setMenuOpen}
@@ -70,6 +78,7 @@ export function ToolWindow({ id, zone, style, children }: Props) {
         >
           <Menu.Target>
             <button
+              ref={optionsRef}
               type="button"
               className="tool-menu-btn"
               aria-label={t("layout.toolOptionsAria", { title })}

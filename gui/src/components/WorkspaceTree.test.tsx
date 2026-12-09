@@ -197,7 +197,7 @@ describe("WorkspaceTree selection and expansion", () => {
     expect(container.querySelector(".workspace-sel-count")).toBeNull();
     expect(screen.queryByText("1 selected")).toBeNull();
     expect(screen.queryByText("已选 1 项")).toBeNull();
-    expect(await screen.findByTitle("Delete selected…")).toBeTruthy();
+    expect(await screen.findByRole("button", { name: "Delete selected…" })).toBeTruthy();
   });
 
   it("moves the highlight from the active file to a clicked folder", () => {
@@ -296,7 +296,7 @@ describe("WorkspaceTree selection and expansion", () => {
     const { container, rerender } = renderTree();
     const otherRow = container.querySelector<HTMLElement>(`[data-path="${OTHER}"]`);
     fireEvent.click(otherRow!);
-    expect(container.querySelector('[title="Delete selected…"]')).not.toBeNull();
+    expect(container.querySelector('[aria-label="Delete selected…"]')).not.toBeNull();
 
     // A rescan no longer returns OTHER.
     store.state.workspace = [
@@ -320,7 +320,7 @@ describe("WorkspaceTree selection and expansion", () => {
       </MantineProvider>,
     );
 
-    expect(container.querySelector('[title="Delete selected…"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Delete selected…"]')).toBeNull();
   });
 });
 
@@ -335,12 +335,12 @@ describe("WorkspaceTree toolbar, roots, and menus", () => {
     fireEvent.click(screen.getByText("Add folder…"));
     expect(store.state.addFolder).toHaveBeenCalled();
 
-    const rescan = container.querySelector<HTMLButtonElement>('[title="Rescan workspace"]')!;
+    const rescan = container.querySelector<HTMLButtonElement>('[aria-label="Rescan workspace"]')!;
     expect(rescan.disabled).toBe(true);
-    fireEvent.click(container.querySelector('[title="Open file…"]')!);
+    fireEvent.click(container.querySelector('[aria-label="Open file…"]')!);
     expect(store.state.openFilePicker).toHaveBeenCalled();
-    fireEvent.click(container.querySelector('[title="Add folder"]')!);
-    fireEvent.click(container.querySelector('[title="Settings"]')!);
+    fireEvent.click(container.querySelector('[aria-label="Add folder"]')!);
+    fireEvent.click(container.querySelector('[aria-label="Settings"]')!);
     expect(store.state.openSettings).toHaveBeenCalled();
   });
 
@@ -409,7 +409,7 @@ describe("WorkspaceTree toolbar, roots, and menus", () => {
 
     // Escape clears the selection; Delete then has nothing to delete.
     fireEvent.keyDown(panel, { key: "Escape" });
-    expect(container.querySelector('[title="Delete selected…"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Delete selected…"]')).toBeNull();
     fireEvent.keyDown(panel, { key: "Delete" });
     expect(screen.queryByTestId("delete-dialog")).toBeNull();
   });
@@ -471,9 +471,9 @@ describe("WorkspaceTree toolbar, roots, and menus", () => {
     fireEvent.click(otherRow!, { ctrlKey: true });
     fireEvent.click(container.querySelector(".tree-content")!);
     expect(otherRow?.dataset.selected).toBeUndefined();
-    expect(container.querySelector('[title="Delete selected…"]')).toBeNull();
+    expect(container.querySelector('[aria-label="Delete selected…"]')).toBeNull();
 
-    fireEvent.click(container.querySelector('[title="Rescan workspace"]')!);
+    fireEvent.click(container.querySelector('[aria-label="Rescan workspace"]')!);
     expect(store.state.rescanWorkspace).toHaveBeenCalled();
   });
 

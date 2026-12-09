@@ -132,6 +132,7 @@ export function ScriptConsole(): ReactElement {
         opened={globalsOpen}
         onClose={() => setGlobalsOpen(false)}
         title={t("console.globalsTitle")}
+        closeButtonProps={{ "aria-label": t("common.close"), title: t("common.closeDialog") }}
         centered
         size="lg"
       >

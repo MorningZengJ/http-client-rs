@@ -1,15 +1,17 @@
 import { useRef } from "react";
-import { Trans } from "react-i18next";
+import { Trans, useTranslation } from "react-i18next";
 import { useShallow } from "zustand/react/shallow";
 import { useVirtualizer } from "@tanstack/react-virtual";
 import { activeTabMeta, useStore } from "../store";
 import type { RequestSummary } from "../types";
 import { LIST_OVERSCAN, virtualRowStyle } from "../virtualList";
+import { Hint } from "./Hint";
 
 /** Below this many requests the plain list renders. */
 const VIRTUALIZE_AFTER = 60;
 
 export function RequestList() {
+  const { t } = useTranslation();
   const tab = useStore(useShallow(activeTabMeta));
   const selectRequest = useStore((s) => s.selectRequest);
 
@@ -29,28 +31,25 @@ export function RequestList() {
   const renderRow = (request: RequestSummary, index: number) => {
     const title = request.name ?? request.url;
     const sub = request.name ? request.url : "";
+    const hint = t("requestList.rowHint");
     return (
-      <button
-        key={`${request.line}-${index}`}
-        type="button"
-        className={`request-row method-${request.method} ${
-          index === selectedIndex ? "selected" : ""
-        }`}
-        onClick={() => selectRequest(index)}
-      >
-        <span className="method-rule" aria-hidden />
-        <span className="verb">{request.method}</span>
-        <span className="req-name">
-          <span className="title" title={title}>
-            {title}
+      <Hint key={`${request.line}-${index}`} label={`${title} — ${hint}`}>
+        <button
+          type="button"
+          className={`request-row method-${request.method} ${
+            index === selectedIndex ? "selected" : ""
+          }`}
+          aria-label={`${request.method} ${title}`}
+          onClick={() => selectRequest(index)}
+        >
+          <span className="method-rule" aria-hidden />
+          <span className="verb">{request.method}</span>
+          <span className="req-name">
+            <span className="title">{title}</span>
+            {sub && <span className="sub">{sub}</span>}
           </span>
-          {sub && (
-            <span className="sub" title={sub}>
-              {sub}
-            </span>
-          )}
-        </span>
-      </button>
+        </button>
+      </Hint>
     );
   };
 

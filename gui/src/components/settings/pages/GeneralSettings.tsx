@@ -13,6 +13,7 @@ import {
   SettingsSwitch,
 } from "../primitives";
 import type { SectionProps } from "./sectionProps";
+import { Hint } from "../../Hint";
 
 /** "Clear cache" action with inline feedback. */
 function ScriptCacheControl() {
@@ -24,25 +25,27 @@ function ScriptCacheControl() {
       {message && (
         <SettingsStatus tone={message.error ? "error" : "success"}>{message.text}</SettingsStatus>
       )}
-      <Button
-        size="xs"
-        variant="default"
-        loading={busy}
-        onClick={async () => {
-          setBusy(true);
-          setMessage(null);
-          try {
-            await api.clearScriptCache();
-            setMessage({ text: t("settings.general.cache.cleared"), error: false });
-          } catch (error) {
-            setMessage({ text: String(error).slice(0, 80), error: true });
-          } finally {
-            setBusy(false);
-          }
-        }}
-      >
-        {t("settings.general.cache.clear")}
-      </Button>
+      <Hint label={t("settings.general.cache.clear")}>
+        <Button
+          size="xs"
+          variant="default"
+          loading={busy}
+          onClick={async () => {
+            setBusy(true);
+            setMessage(null);
+            try {
+              await api.clearScriptCache();
+              setMessage({ text: t("settings.general.cache.cleared"), error: false });
+            } catch (error) {
+              setMessage({ text: String(error).slice(0, 80), error: true });
+            } finally {
+              setBusy(false);
+            }
+          }}
+        >
+          {t("settings.general.cache.clear")}
+        </Button>
+      </Hint>
     </Group>
   );
 }
@@ -154,6 +157,7 @@ export function GeneralSettings({ draft, patch }: SectionProps) {
         opened={execConfirmOpen}
         onClose={() => setExecConfirmOpen(false)}
         title={t("settings.general.interceptors.scriptExecConfirmTitle")}
+        closeButtonProps={{ "aria-label": t("common.close"), title: t("common.closeDialog") }}
         centered
       >
         <Stack gap="md">

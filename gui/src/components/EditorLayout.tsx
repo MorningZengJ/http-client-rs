@@ -1,6 +1,7 @@
 import { lazy, memo, Suspense, useEffect, type PointerEvent as ReactPointerEvent } from "react";
 import { useTranslation } from "react-i18next";
 import {
+  Separator,
   Workspace,
   useWorkspaceRef,
   type BeforeModelChangeArgs,
@@ -27,6 +28,7 @@ import {
 import { BoundaryFallback, ErrorBoundary } from "./ErrorBoundary";
 import { WorkspaceTab } from "./WorkspaceTab";
 import { TabsetToolbar } from "./TabsetToolbar";
+import { Hint } from "./Hint";
 
 // The editor stack (Monaco, theme, language registration) is the largest
 // dependency in the app. Split it out so the shell paints first; the
@@ -173,6 +175,11 @@ export const EditorLayout = memo(function EditorLayout() {
           </ErrorBoundary>
         )}
         renderTabsetToolbar={(tabset) => <TabsetToolbar tabset={tabset} />}
+        renderSeparator={() => (
+          <Hint label={t("app.splitter.editor")}>
+            <Separator />
+          </Hint>
+        )}
         renderEmptyTabset={renderEmptyTabset}
         // Keep hidden tabs mounted: cursor, scroll and undo history then
         // survive tab switches and tab moves without remounts.

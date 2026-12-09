@@ -22,6 +22,7 @@ import { resolveKeymap } from "../keymap/keymap";
 import { formatBytes } from "../format";
 import { useActiveErrorCount } from "../notifications";
 import { useUpdates } from "../updates";
+import { Hint } from "./Hint";
 
 /** Strip scheme + credentials from a proxy URL for display. */
 function prettyProxy(url: string): string {
@@ -143,35 +144,40 @@ export const StatusBar = memo(function StatusBar() {
       <span className="st-seg st-env-seg">
         <span className="st-seg-label">{t("status.environment")}</span>
         {tab && isHttp ? (
-          <Select
-            className="status-env"
-            classNames={{ input: "status-env-input" }}
-            size="xs"
-            allowDeselect
-            placeholder={t("status.environmentPlaceholder")}
-            data={envData}
-            value={tab.activeEnv}
-            comboboxProps={{
-              position: "top",
-              middlewares: { flip: false, shift: true },
-            }}
-            onChange={(value) => setActiveEnv(value)}
-          />
+          <Hint label={t("toolbar.envHint")}>
+            <Select
+              className="status-env"
+              aria-label={t("toolbar.envHint")}
+              classNames={{ input: "status-env-input" }}
+              size="xs"
+              allowDeselect
+              placeholder={t("status.environmentPlaceholder")}
+              data={envData}
+              value={tab.activeEnv}
+              comboboxProps={{
+                position: "top",
+                middlewares: { flip: false, shift: true },
+              }}
+              onChange={(value) => setActiveEnv(value)}
+            />
+          </Hint>
         ) : (
           <span className="st-seg-dim">—</span>
         )}
       </span>
 
-      <button
-        type="button"
-        className="st-seg st-seg-btn"
-        title={t("status.proxyOpenSettings")}
-        onClick={() => useStore.getState().openSettings("proxy")}
-      >
-        <IconGlobe size={14} />
-        <span>{t("status.proxy", { value: proxyLabel })}</span>
-        <IconChevronDown size={12} />
-      </button>
+      <Hint label={t("status.proxyOpenSettings")}>
+        <button
+          type="button"
+          className="st-seg st-seg-btn"
+          aria-label={t("status.proxyOpenSettings")}
+          onClick={() => useStore.getState().openSettings("proxy")}
+        >
+          <IconGlobe size={14} />
+          <span>{t("status.proxy", { value: proxyLabel })}</span>
+          <IconChevronDown size={12} />
+        </button>
+      </Hint>
 
       <span className="st-spacer" />
 
@@ -191,87 +197,89 @@ export const StatusBar = memo(function StatusBar() {
             <span>UTF-8</span>
             <span>{bufferSize ?? ""}</span>
           </span>
-          <button
-            type="button"
-            className="st-seg st-seg-btn"
-            title={
+          <Hint
+            label={
               formatBindings.length > 0
                 ? t("status.formatTitle", {
                     binding: formatBindings.map(formatBinding).join(" / "),
                   })
                 : t("status.formatTitleUnbound")
             }
-            onClick={() => void formatter?.()}
           >
-            <IconCode size={14} />
-            {t("status.formatButton")}
-          </button>
+            <button type="button" className="st-seg st-seg-btn" onClick={() => void formatter?.()}>
+              <IconCode size={14} />
+              {t("status.formatButton")}
+            </button>
+          </Hint>
         </>
       )}
 
       {/* Update state stays visible after the floating banner is
           dismissed; clicking opens the same details dialog. */}
       {showUpdate && (
-        <button
-          type="button"
-          className="st-seg st-seg-btn"
-          title={t("status.updateTitle")}
-          onClick={() => useUpdates.getState().openDialog()}
-        >
-          {updatePhase === "downloaded" ? (
-            <IconCircleCheck size={14} />
-          ) : updatePhase === "downloading" ? (
-            <IconLoader2 size={12} className="st-spin" />
-          ) : (
-            <IconDownload size={14} />
-          )}
-          <span>
-            {updatePhase === "downloaded"
-              ? t("status.updateReady")
-              : updatePhase === "downloading"
-                ? updatePercent != null
-                  ? t("status.updateDownloading", {
-                      percent: updatePercent,
-                    })
-                  : t("status.updateDownloadingUnknown")
-                : t("status.updateAvailable", {
-                    version: updateInfo?.version ?? "?",
-                  })}
-          </span>
-        </button>
+        <Hint label={t("status.updateTitle")}>
+          <button
+            type="button"
+            className="st-seg st-seg-btn"
+            onClick={() => useUpdates.getState().openDialog()}
+          >
+            {updatePhase === "downloaded" ? (
+              <IconCircleCheck size={14} />
+            ) : updatePhase === "downloading" ? (
+              <IconLoader2 size={12} className="st-spin" />
+            ) : (
+              <IconDownload size={14} />
+            )}
+            <span>
+              {updatePhase === "downloaded"
+                ? t("status.updateReady")
+                : updatePhase === "downloading"
+                  ? updatePercent != null
+                    ? t("status.updateDownloading", {
+                        percent: updatePercent,
+                      })
+                    : t("status.updateDownloadingUnknown")
+                  : t("status.updateAvailable", {
+                      version: updateInfo?.version ?? "?",
+                    })}
+            </span>
+          </button>
+        </Hint>
       )}
 
       {/* Real network state OR the simulated offline toggle — either
           one shows Offline; clicking flips the simulated flag. */}
-      <button
-        type="button"
-        className="st-seg st-seg-btn"
-        title={offline ? t("status.offlineDetail") : t("status.offlineHint")}
-        aria-label={offline ? t("status.restoreNetwork") : t("status.disconnectNetwork")}
-        onClick={toggleOffline}
-      >
-        {online && !offline ? (
-          <>
-            <IconWifi size={14} />
-            {t("status.online")}
-          </>
-        ) : (
-          <>
-            <IconWifiOff size={14} className="st-offline" />
-            {t("status.offline")}
-          </>
-        )}
-      </button>
+      <Hint label={offline ? t("status.offlineDetail") : t("status.offlineHint")}>
+        <button
+          type="button"
+          className="st-seg st-seg-btn"
+          aria-label={offline ? t("status.restoreNetwork") : t("status.disconnectNetwork")}
+          onClick={toggleOffline}
+        >
+          {online && !offline ? (
+            <>
+              <IconWifi size={14} />
+              {t("status.online")}
+            </>
+          ) : (
+            <>
+              <IconWifiOff size={14} className="st-offline" />
+              {t("status.offline")}
+            </>
+          )}
+        </button>
+      </Hint>
 
-      <button
-        type="button"
-        className="st-seg st-seg-btn"
-        title={t("status.settingsTitle")}
-        aria-label={t("status.settingsAria")}
-        onClick={() => useStore.getState().openSettings()}
-      >
-        <IconSettings size={14} />
-      </button>
+      <Hint label={t("status.settingsTitle")}>
+        <button
+          type="button"
+          className="st-seg st-seg-btn"
+          aria-label={t("status.settingsAria")}
+          onClick={() => useStore.getState().openSettings()}
+        >
+          <IconSettings size={14} />
+        </button>
+      </Hint>
     </footer>
   );
 });

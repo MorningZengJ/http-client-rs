@@ -1,6 +1,7 @@
 import { type CSSProperties, type ReactNode } from "react";
 import { IconCheck, IconCopy } from "@tabler/icons-react";
 import { useTranslation } from "react-i18next";
+import { Hint } from "./Hint";
 import { RequestPanel } from "./RequestPanel";
 import { ResponsePanel } from "./ResponsePanel";
 import { ExecutionSummary } from "./ExecutionSummary";
@@ -59,24 +60,26 @@ function Section({ which, collapsed, style, meta, actions, children }: SectionPr
       style={style}
     >
       <div className="sec-bar">
-        <button
-          type="button"
-          className="sec-header"
-          aria-expanded={!collapsed}
-          aria-label={t("exchange.sectionAria", { title })}
-          onClick={() => {
-            // A drag-select over the URL must copy, not collapse.
-            const selection = window.getSelection();
-            if (selection && !selection.isCollapsed) return;
-            toggleSection(which);
-          }}
-        >
-          <span className="sec-chevron" aria-hidden>
-            {collapsed ? "▸" : "▾"}
-          </span>
-          <span className="sec-title">{title}</span>
-          {meta && <span className="sec-meta">{meta}</span>}
-        </button>
+        <Hint label={t("exchange.sectionToggle", { title })}>
+          <button
+            type="button"
+            className="sec-header"
+            aria-expanded={!collapsed}
+            aria-label={t("exchange.sectionAria", { title })}
+            onClick={() => {
+              // A drag-select over the URL must copy, not collapse.
+              const selection = window.getSelection();
+              if (selection && !selection.isCollapsed) return;
+              toggleSection(which);
+            }}
+          >
+            <span className="sec-chevron" aria-hidden>
+              {collapsed ? "▸" : "▾"}
+            </span>
+            <span className="sec-title">{title}</span>
+            {meta && <span className="sec-meta">{meta}</span>}
+          </button>
+        </Hint>
         {actions && <div className="sec-actions">{actions}</div>}
       </div>
       <div className="sec-body">{children}</div>

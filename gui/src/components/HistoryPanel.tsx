@@ -83,6 +83,7 @@ function HistoryRow({ entry, selected }: { entry: HistoryEntry; selected: boolea
           }`}
           role="button"
           tabIndex={0}
+          title={`${title} — ${sub}`}
           onClick={() => selectHistory(entry.id)}
           onContextMenu={(ev) => {
             ev.preventDefault();
@@ -102,12 +103,8 @@ function HistoryRow({ entry, selected }: { entry: HistoryEntry; selected: boolea
           <span className="method-rule" aria-hidden />
           <span className="verb">{request.method}</span>
           <span className="req-name">
-            <span className="title" title={title}>
-              {title}
-            </span>
-            <span className="sub" title={request.url}>
-              {sub}
-            </span>
+            <span className="title">{title}</span>
+            <span className="sub">{sub}</span>
           </span>
           <button
             type="button"
