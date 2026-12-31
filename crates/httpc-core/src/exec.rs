@@ -352,6 +352,10 @@ fn system_proxy() -> Option<SystemProxy> {
 /// surrounding whitespace trimmed, lowercased, scheme prefixes stripped
 /// (`http://proxy:8080` → `proxy:8080`). `<local>` and wildcard entries
 /// are kept verbatim for [`compile_bypass_rules`].
+///
+/// Only the Windows registry reader and the unit tests construct these
+/// rules; other platforms get no `ProxyOverride` list.
+#[cfg(any(windows, test))]
 fn parse_proxy_override(raw: &str) -> Vec<String> {
     raw.split(';')
         .map(str::trim)
@@ -450,6 +454,9 @@ fn system_proxy_bypassed(url: &reqwest::Url, rules: &[BypassRule]) -> bool {
 /// value is either `host:port` (one proxy for every scheme) or the
 /// per-protocol form `http=h:p;https=h:p;…`; HTTPS wins when both are
 /// present. Already-qualified URLs pass through.
+///
+/// Only the Windows registry reader and the unit tests parse this format.
+#[cfg(any(windows, test))]
 fn normalize_proxy_server(raw: &str) -> Option<String> {
     let value = if raw.contains('=') {
         let mut http_pick: Option<&str> = None;

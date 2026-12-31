@@ -4,12 +4,26 @@ on:
   push:
     tags:
       - "v*.*.*"
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Tag to build/release (defaults to the selected ref); must be v<major>.<minor>.<patch>"
+        required: false
+        type: string
+      mode:
+        description: "release = build all platforms and publish; build-only = build all platforms without a Release"
+        required: false
+        default: release
+        type: choice
+        options:
+          - release
+          - build-only
 
 permissions:
   contents: read
 
 concurrency:
-  group: release-${{ github.ref }}
+  group: release-${{ inputs.tag || github.ref_name }}
   cancel-in-progress: false
 
 jobs:
@@ -18,17 +32,52 @@ jobs:
       contents: read
     uses: ./.github/workflows/ci.yml
 
-  release:
+  build:
     needs: checks
-    runs-on: windows-latest
-    timeout-minutes: 60
     permissions:
       contents: write
+    timeout-minutes: 60
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - platform: ubuntu-22.04
+            args: ""
+            name: linux
+          - platform: windows-latest
+            args: ""
+            name: windows
+          - platform: macos-latest
+            args: "--target aarch64-apple-darwin"
+            name: macos-arm64
+          - platform: macos-latest
+            args: "--target x86_64-apple-darwin"
+            name: macos-x64
+    runs-on: ${{ matrix.platform }}
     steps:
       - uses: actions/checkout@v7
         with:
+          ref: ${{ inputs.tag || github.ref }}
           fetch-depth: 0
           fetch-tags: true
+
+      - name: Install Linux dependencies
+        if: matrix.platform == 'ubuntu-22.04'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            libwebkit2gtk-4.1-dev \
+            libayatana-appindicator3-dev \
+            librsvg2-dev \
+            patchelf \
+            libxdo-dev \
+            libssl-dev \
+            build-essential \
+            pkg-config \
+            curl \
+            wget \
+            file \
+            xdg-utils
 
       - uses: actions/setup-node@v6
         with:
@@ -37,6 +86,8 @@ jobs:
           cache-dependency-path: gui/package-lock.json
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.platform == 'macos-latest' && 'aarch64-apple-darwin,x86_64-apple-darwin' || '' }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -46,67 +97,129 @@ jobs:
 
       - name: Resolve and verify version
         shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.tag }}
+          MODE: ${{ inputs.mode }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
-          if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::tag ${tag} does not match v<major>.<minor>.<patch>"
-            exit 1
+          if [[ "${MODE:-}" == "build-only" && -z "${INPUT_TAG:-}" ]]; then
+            version="$(node -p "require('./gui/package.json').version")"
+            tag="v${version}"
+          else
+            tag="${INPUT_TAG:-${GITHUB_REF_NAME}}"
+            if [[ ! "$tag" =~ ^v[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+              echo "::error::tag ${tag} does not match v<major>.<minor>.<patch>"
+              exit 1
+            fi
+            version="${tag#v}"
           fi
-          version="${tag#v}"
+          echo "TAG=${tag}" >> "$GITHUB_ENV"
           echo "VERSION=${version}" >> "$GITHUB_ENV"
           node scripts/check-version-consistency.mjs --version "$version"
 
-      - name: Build NSIS bundle
-        working-directory: gui
+      - name: Build bundles (and draft Release in release mode)
+        uses: tauri-apps/tauri-action@v1
         env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
           TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
-        run: npm run tauri -- build --bundles nsis
+        with:
+          projectPath: gui
+          args: ${{ matrix.args }}
+          tagName: ${{ inputs.mode != 'build-only' && (inputs.tag || github.ref_name) || '' }}
+          releaseName: ${{ inputs.mode != 'build-only' && format('httpc {0}', env.VERSION) || '' }}
+          releaseDraft: true
+          prerelease: false
+          uploadUpdaterJson: false
+          uploadUpdaterSignatures: true
+          uploadWorkflowArtifacts: ${{ inputs.mode == 'build-only' }}
+          retryAttempts: 3
 
-      - name: Prepare release artifacts
+  publish:
+    if: ${{ inputs.mode != 'build-only' }}
+    needs: build
+    runs-on: ubuntu-22.04
+    timeout-minutes: 20
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      TAG: ${{ inputs.tag || github.ref_name }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.tag || github.ref }}
+          fetch-depth: 0
+          fetch-tags: true
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: lts/*
+          cache: npm
+          cache-dependency-path: gui/package-lock.json
+
+      - name: Verify draft release assets
         shell: bash
-        env:
-          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
+          version="${TAG#v}"
+          echo "VERSION=${version}" >> "$GITHUB_ENV"
+          assets="$(gh release view "$TAG" --json assets --jq '.assets[].name')"
+          echo "$assets"
+          for pattern in \
+            '^httpc_[0-9.]+_x64-setup\.exe$' '^httpc_[0-9.]+_x64-setup\.exe\.sig$' \
+            '^httpc_[0-9.]+_aarch64\.app\.tar\.gz$' '^httpc_[0-9.]+_aarch64\.app\.tar\.gz\.sig$' \
+            '^httpc_[0-9.]+_x64\.app\.tar\.gz$' '^httpc_[0-9.]+_x64\.app\.tar\.gz\.sig$' \
+            '^httpc_[0-9.]+_aarch64\.dmg$' '^httpc_[0-9.]+_x64\.dmg$' \
+            '^httpc_[0-9.]+_amd64\.AppImage$' '^httpc_[0-9.]+_amd64\.AppImage\.sig$' \
+            '^httpc_[0-9.]+_amd64\.deb$' '^httpc_[0-9.]+_amd64\.deb\.sig$'; do
+            if ! echo "$assets" | grep -Eq "$pattern"; then
+              echo "::error::missing release asset matching $pattern"
+              exit 1
+            fi
+          done
+
+      - name: Download draft release assets
+        shell: bash
+        run: |
+          set -euo pipefail
+          mkdir -p dist
+          gh release download "$TAG" -D dist --clobber
+
+      - name: Generate latest.json and release notes
+        shell: bash
+        run: |
+          set -euo pipefail
           version="${VERSION}"
+          required="windows-x86_64,darwin-aarch64,darwin-x86_64,linux-x86_64"
           if [ -d "docs/release-notes/${version}" ]; then
-            node scripts/release.mjs --version "$version" --tag "$tag" \
-              --skip-bump --skip-build --skip-checks --no-prompt \
-              --notes-dir "docs/release-notes/${version}"
+            node scripts/release-manifest.mjs --version "$version" --tag "$TAG" \
+              --assets-dir dist --notes-dir "docs/release-notes/${version}" \
+              --notes-out dist/notes.md --require-platforms "$required" \
+              --out dist/latest.json
           else
-            node scripts/release.mjs --version "$version" --tag "$tag" \
-              --skip-bump --skip-build --skip-checks --no-prompt \
-              --notes-from-tag
+            node scripts/release-manifest.mjs --version "$version" --tag "$TAG" \
+              --assets-dir dist --notes-from-tag \
+              --notes-out dist/notes.md --require-platforms "$required" \
+              --out dist/latest.json
           fi
+          node scripts/check-version-consistency.mjs --version "$version" \
+            --latest dist/latest.json --assets-dir dist \
+            --require-platforms "$required"
+
+      - name: Upload latest.json
+        shell: bash
+        run: |
+          set -euo pipefail
+          gh release upload "$TAG" dist/latest.json --clobber
 
       - name: Publish GitHub Release
         shell: bash
-        env:
-          GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          tag="${GITHUB_REF_NAME}"
           version="${VERSION}"
-          out="release-artifacts/${tag}"
-          shopt -s nullglob
-          assets=("${out}"/*-setup.exe "${out}"/*-setup.exe.sig "${out}/latest.json")
-          if [ "${#assets[@]}" -ne 3 ]; then
-            echo "::error::expected installer, signature, and latest.json in ${out}"
-            exit 1
-          fi
-          if gh release view "$tag" >/dev/null 2>&1; then
-            gh release upload "$tag" "${assets[@]}" --clobber
-            gh release edit "$tag" --title "httpc ${version}" \
-              --notes-file "${out}/notes.md" --latest
-          else
-            gh release create "$tag" "${assets[@]}" \
-              --title "httpc ${version}" \
-              --notes-file "${out}/notes.md" \
-              --latest --verify-tag
-          fi
+          gh release edit "$TAG" --title "httpc ${version}" \
+            --notes-file dist/notes.md --draft=false --latest
 
       - name: Verify latest.json endpoint
         shell: bash
@@ -123,7 +236,12 @@ jobs:
                   if (m.version !== expected) {
                     throw new Error(`manifest version ${m.version} != ${expected}`);
                   }
-                  console.log(`latest.json verified: ${m.version}`);
+                  for (const key of ["windows-x86_64", "darwin-aarch64", "darwin-x86_64", "linux-x86_64"]) {
+                    if (!m.platforms?.[key]?.url || !m.platforms?.[key]?.signature) {
+                      throw new Error(`missing platform ${key}`);
+                    }
+                  }
+                  console.log(`latest.json verified: ${m.version} (${Object.keys(m.platforms).join(", ")})`);
                 })
                 .catch((e) => {
                   console.error(`attempt failed: ${e.message}`);

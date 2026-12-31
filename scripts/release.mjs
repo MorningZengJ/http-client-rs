@@ -1,17 +1,23 @@
 #!/usr/bin/env node
 /**
- * Local release orchestrator for httpc (Windows NSIS, GitHub Releases).
+ * Local release orchestrator for httpc (current platform, GitHub Releases).
  *
  * It does NOT touch git history or publish anything. It:
  *   1. bumps gui/package.json + root Cargo.toml (unless --skip-bump)
  *   2. prompts for the signing-key password (hidden; or reads the env)
- *   3. builds the NSIS bundle with updater artifacts
- *   4. copies the installer/.sig to release-artifacts/<tag>/
+ *   3. builds the bundles for the current platform with updater artifacts
+ *      (Windows NSIS, macOS app + DMG, Linux deb + AppImage; see
+ *      tauri.<platform>.conf.json)
+ *   4. copies the updater artifacts and their .sig files to
+ *      release-artifacts/<tag>/
  *   5. generates latest.json + notes.md + SHA256SUMS.txt
  *   6. prints the exact commit/tag/push commands
  *      (with --publish: commits the version bump, tags, and pushes;
  *       the tag-triggered `.github/workflows/release.yml` then runs the
- *       checks, builds the NSIS installer, and publishes the Release)
+ *       checks, builds every platform natively, and publishes the Release)
+ *
+ * Only the current OS is built locally. Pushing a tag builds Windows x64,
+ * macOS arm64/x64 and Linux x64 on GitHub Actions.
  *
  * Usage:
  *   node scripts/release.mjs                    # interactive wizard (no args)
@@ -32,7 +38,7 @@
  *   --repo <owner/repo>  default MorningZengJ/http-client-rs
  *   --key <path>         default %USERPROFILE%\.tauri\httpc-updater.key
  *   --skip-bump          versions already bumped
- *   --skip-build         reuse the existing NSIS installer
+ *   --skip-build         reuse the existing bundles for the current platform
  *   --skip-checks        bypass fmt/clippy/tests/version consistency (resume only)
  *   --allow-dirty        allow a dirty working tree
  *   --no-prompt          require TAURI_SIGNING_PRIVATE_KEY_PASSWORD from env
@@ -585,7 +591,7 @@ async function runWizard({ args, pkg }) {
     }
 
     const build = isYes(
-      await wizardAsk(prompter, "Build NSIS now? (Y/n)", "y"),
+      await wizardAsk(prompter, "Build bundles for this platform now? (Y/n)", "y"),
     );
     const skipBuild = !build;
 
@@ -598,7 +604,7 @@ async function runWizard({ args, pkg }) {
           : notesFile || (notes ? "(inline)" : "auto from git log")
       }`,
     );
-    console.log(`  build:   ${skipBuild ? "no (reuse existing installer)" : "yes"}`);
+    console.log(`  build:   ${skipBuild ? "no (reuse existing bundles)" : "yes"}`);
     console.log(
       `  publish: ${publish ? "yes" : "no (local artifacts + printed steps)"}`,
     );
@@ -670,8 +676,8 @@ async function publishRelease({ args, version, tag, repo, branch }) {
 
   console.log(
     `\nPushed ${tag}. The tag-triggered Release workflow ` +
-      "(.github/workflows/release.yml) will run the checks, build the NSIS " +
-      "installer, and publish the GitHub Release.",
+      "(.github/workflows/release.yml) will run the checks, build the " +
+      "Windows, macOS and Linux bundles, and publish the GitHub Release.",
   );
   console.log(
     `Watch: gh run list --workflow release.yml --limit 5` +
@@ -760,39 +766,97 @@ function promptPassword(prompt) {
   });
 }
 
-function findInstaller(version) {
-  const candidates = [
-    path.join(
-      process.env.CARGO_TARGET_DIR
-        ? path.resolve(root, process.env.CARGO_TARGET_DIR)
-        : path.join(root, "target"),
-      "release",
-      "bundle",
-      "nsis",
-    ),
-    path.join(guiDir, "src-tauri", "target", "release", "bundle", "nsis"),
+/**
+ * Bundle directories for the current platform, in lookup order.
+ *
+ * Cargo builds the workspace into <root>/target; a standalone build from
+ * gui/src-tauri uses gui/src-tauri/target. Both are checked.
+ */
+function bundleRoots() {
+  const targetRoot = process.env.CARGO_TARGET_DIR
+    ? path.resolve(root, process.env.CARGO_TARGET_DIR)
+    : path.join(root, "target");
+  return [
+    path.join(targetRoot, "release", "bundle"),
+    path.join(guiDir, "src-tauri", "target", "release", "bundle"),
   ];
-  const bundleDir = candidates.find((dir) => existsSync(dir));
-  if (!bundleDir) {
+}
+
+/** macOS arch suffix used in GitHub release asset names (x64 / aarch64). */
+function macArch() {
+  return process.arch === "arm64" ? "aarch64" : "x64";
+}
+
+/**
+ * Find the updater artifacts Tauri produced for the current platform and
+ * return `{ source, name }` pairs using the GitHub release asset names
+ * (`httpc_<version>_<arch>.app.tar.gz` etc.). Each artifact must have a
+ * matching `.sig`; a missing signature fails before anything is copied.
+ */
+function collectLocalAssets(version) {
+  const bundles = bundleRoots().filter((dir) => existsSync(dir));
+  if (bundles.length === 0) {
     fail(
-      `NSIS bundle directory not found. Looked in:\n  ${candidates.join("\n  ")}`,
+      `bundle directory not found. Looked in:\n  ${bundleRoots().join("\n  ")}`,
     );
   }
-  const matches = readdirSync(bundleDir)
-    .filter((name) => name.endsWith("-setup.exe") && name.includes(version))
-    .map((name) => path.join(bundleDir, name))
-    .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
-  if (matches.length === 0) {
-    fail(
-      `no *-setup.exe for ${version} in ${bundleDir}\n` +
-        `found: ${readdirSync(bundleDir).join(", ") || "(empty)"}`,
+
+  const wanted = [];
+  if (process.platform === "win32") {
+    wanted.push({
+      dir: "nsis",
+      filter: (name) => name === `httpc_${version}_x64-setup.exe`,
+      name: (name) => name,
+    });
+  } else if (process.platform === "darwin") {
+    const arch = macArch();
+    wanted.push({
+      dir: "macos",
+      filter: (name) => name === "httpc.app.tar.gz",
+      name: () => `httpc_${version}_${arch}.app.tar.gz`,
+    });
+  } else {
+    wanted.push(
+      {
+        dir: "appimage",
+        filter: (name) => name === `httpc_${version}_amd64.AppImage`,
+        name: (name) => name,
+      },
+      {
+        dir: "deb",
+        filter: (name) => name === `httpc_${version}_amd64.deb`,
+        name: (name) => name,
+      },
     );
   }
-  const installer = matches[0];
-  if (!existsSync(`${installer}.sig`)) {
-    fail(`signature missing: ${installer}.sig (createUpdaterArtifacts/signing env)`);
+
+  const assets = [];
+  for (const spec of wanted) {
+    let source = null;
+    for (const bundleDir of bundles) {
+      const dir = path.join(bundleDir, spec.dir);
+      if (!existsSync(dir)) continue;
+      const matches = readdirSync(dir)
+        .filter((name) => spec.filter(name))
+        .map((name) => path.join(dir, name))
+        .sort((a, b) => statSync(b).mtimeMs - statSync(a).mtimeMs);
+      if (matches.length > 0) {
+        source = matches[0];
+        break;
+      }
+    }
+    if (!source) {
+      fail(
+        `no ${spec.dir} updater artifact for ${version} found in:\n` +
+          bundles.map((dir) => `  ${path.join(dir, spec.dir)}`).join("\n"),
+      );
+    }
+    if (!existsSync(`${source}.sig`)) {
+      fail(`signature missing: ${source}.sig (createUpdaterArtifacts/signing env)`);
+    }
+    assets.push({ source, name: spec.name(path.basename(source)) });
   }
-  return installer;
+  return assets;
 }
 
 async function main() {
@@ -923,7 +987,7 @@ async function main() {
       console.log(`  would bump: gui/package.json, gui/package-lock.json, Cargo.toml`);
     }
     if (!args.skipBuild) {
-      console.log(`  would run:  npm run tauri -- build --bundles nsis (in gui/)`);
+      console.log(`  would run:  npm run tauri -- build (in gui/)`);
     }
     console.log(
       notesInput.mode === "localized"
@@ -978,9 +1042,9 @@ async function main() {
   }
 
   if (!args.skipBuild) {
-    console.log("\n==> Building NSIS bundle (can take several minutes)");
+    console.log("\n==> Building bundles for this platform (can take several minutes)");
     spawnNpm(
-      ["run", "tauri", "--", "build", "--bundles", "nsis"],
+      ["run", "tauri", "--", "build"],
       {
         cwd: guiDir,
         stdio: "inherit",
@@ -993,13 +1057,15 @@ async function main() {
     );
   }
 
-  const installer = findInstaller(version);
+  const assets = collectLocalAssets(version);
   const outDir = path.join(root, "release-artifacts", tag);
   mkdirSync(outDir, { recursive: true });
 
-  const installerOut = path.join(outDir, path.basename(installer));
-  copyFileSync(installer, installerOut);
-  copyFileSync(`${installer}.sig`, `${installerOut}.sig`);
+  for (const asset of assets) {
+    const target = path.join(outDir, asset.name);
+    copyFileSync(asset.source, target);
+    copyFileSync(`${asset.source}.sig`, `${target}.sig`);
+  }
 
   const notesPath = path.join(outDir, "notes.md");
   let notes;
@@ -1035,10 +1101,8 @@ async function main() {
     version,
     "--tag",
     tag,
-    "--installer",
-    installerOut,
-    "--notes-file",
-    notesPath,
+    "--assets-dir",
+    outDir,
     "--repo",
     repo,
     "--out",
@@ -1049,30 +1113,32 @@ async function main() {
       "--notes-dir",
       path.relative(root, notesInput.dir).replaceAll(path.sep, "/"),
     );
+  } else {
+    manifestArgs.push("--notes-file", notesPath);
   }
   spawn(process.execPath, manifestArgs, { stdio: "inherit" });
 
-  const sha256 = createHash("sha256")
-    .update(readFileSync(installerOut))
-    .digest("hex");
-  writeFileSync(
-    path.join(outDir, "SHA256SUMS.txt"),
-    `${sha256}  ${path.basename(installerOut)}\n`,
-    "utf8",
-  );
+  const sha256Lines = assets
+    .map((asset) => {
+      const target = path.join(outDir, asset.name);
+      return `${createHash("sha256").update(readFileSync(target)).digest("hex")}  ${asset.name}`;
+    })
+    .join("\n");
+  writeFileSync(path.join(outDir, "SHA256SUMS.txt"), `${sha256Lines}\n`, "utf8");
 
   const branch =
     capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]) || "<branch>";
   const rel = path.relative(root, outDir).replaceAll(path.sep, "/");
 
+  const artifactLines = assets
+    .map((asset) => `    ${asset.name}\n    ${asset.name}.sig`)
+    .join("\n");
   console.log(`
 ==> Release artifacts ready in ${outDir}
-    ${path.basename(installerOut)}
-    ${path.basename(installerOut)}.sig
+${artifactLines}
     latest.json
     notes.md
     SHA256SUMS.txt
-    sha256 ${sha256}
 `);
 
   if (args.publish) {
@@ -1108,8 +1174,9 @@ Next steps (review before running):
      git push origin ${branch}
      git push origin ${tag}
   4. The tag push triggers .github/workflows/release.yml, which runs the
-     checks, builds the NSIS installer, and publishes the GitHub Release
-     (the local files in ${rel}/ are for reference).
+     checks, builds the Windows, macOS and Linux bundles, and publishes the
+     GitHub Release (the local files in ${rel}/ are for reference and cover
+     the current platform only).
   5. Verify: https://github.com/${repo}/releases/latest/download/latest.json
 
 To automate steps 2-3 next time: commit or stash changes so the tree is clean,

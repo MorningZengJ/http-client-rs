@@ -14,7 +14,7 @@
   <a href="#许可证"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.89%2B-orange?style=flat-square&logo=rust" alt="Rust 1.89+"></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square&logo=tauri" alt="Tauri 2"></a>
-  <a href="#桌面端windows"><img src="https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows" alt="平台：Windows"></a>
+  <a href="#安装"><img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="平台：Windows、macOS、Linux"></a>
 </p>
 
 <p align="center">
@@ -71,13 +71,22 @@
 
 ## 安装
 
-### 桌面端（Windows）
+### 桌面端
 
 从 [GitHub Releases](https://github.com/MorningZengJ/http-client-rs/releases/latest)
 下载最新安装包。
 
-- Windows 10/11 x64；Windows 11 已内置 WebView2。
-- 官方安装包目前仅提供 Windows NSIS 版本，尚未发布 macOS 和 Linux 构建。
+- **Windows 10/11 x64** — NSIS 安装包（`httpc_<version>_x64-setup.exe`）；
+  Windows 11 已内置 WebView2。
+- **macOS 11+（Apple Silicon 与 Intel）** — DMG（`httpc_<version>_aarch64.dmg` /
+  `httpc_<version>_x64.dmg`）。应用为 ad-hoc 签名、未公证，首次打开需在
+  “系统设置 → 隐私与安全性”中允许。
+- **Linux x64** — AppImage（`httpc_<version>_amd64.AppImage`）或 Debian 包
+  （`httpc_<version>_amd64.deb`）。AppImage 可能需要 FUSE（Ubuntu 22.04+ 安装
+  `libfuse2`）；deb 面向提供 WebKitGTK 4.1 的 Debian/Ubuntu。
+
+四个构建（Windows x64、macOS arm64/x64、Linux x64）都支持签名自动更新；
+首个多平台版本需要手动安装一次。
 
 ### 命令行
 
@@ -210,20 +219,22 @@ cargo test --workspace --all-targets
 cd gui
 npm ci
 npm run tauri dev        # 开发模式
-npm run tauri build      # 构建 NSIS 安装包
+npm run tauri build      # 构建当前平台的安装包
 npm test
 npm run lint
 npm run format:check
 ```
 
-GitHub Actions 会在 Windows 上对 `feature/desktop-client`、`main` 的推送以及
-Pull Request 运行与上面相同的检查：`cargo fmt`、`cargo clippy`、`cargo test`、
-`npm run lint`、`npm run format:check`、`npm test`、`npm run build` 以及版本与更新器
-一致性检查（`.github/workflows/ci.yml`）。推送 `v<major>.<minor>.<patch>` 格式的 tag
-会触发 `.github/workflows/release.yml`：重新执行检查、构建 NSIS 安装包，并连同
-`latest.json` 发布 GitHub Release；该 workflow 需要仓库 secrets
+GitHub Actions 会在 Windows、Linux 和 macOS 上对 `feature/desktop-client`、`main`
+的推送以及 Pull Request 运行与上面相同的检查：`cargo fmt`、`cargo clippy`、
+`cargo test`、`npm run lint`、`npm run format:check`、`npm test`、`npm run build`
+以及版本与更新器一致性检查（`.github/workflows/ci.yml`）。推送
+`v<major>.<minor>.<patch>` 格式的 tag 会触发 `.github/workflows/release.yml`：
+重新执行检查，在 Windows（NSIS）、macOS（arm64 + x64 DMG）、Linux（AppImage + deb）
+上原生构建并上传到草稿 GitHub Release，全部完成后生成包含四个平台与多语言说明的
+`latest.json` 并发布 Release；该 workflow 需要仓库 secrets
 `TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
-`scripts/release.mjs` 仍作为本地预检与产物准备工具保留。
+`scripts/release.mjs` 仍作为本地预检与当前平台产物准备工具保留。
 
 ## 项目结构
 

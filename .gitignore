@@ -11,6 +11,15 @@
 # IDE
 /.idea/
 
+# OS metadata (macOS Finder / Windows Explorer)
+.DS_Store
+Thumbs.db
+
+# Local environment files (secrets); keep the example template
+.env
+.env.*
+!.env.example
+
 # httpc runtime state (extracted variables from request chaining,
 # saved responses from >> directives)
 .httpc-session.json

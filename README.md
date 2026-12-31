@@ -14,7 +14,7 @@
   <a href="#license"><img src="https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue?style=flat-square" alt="License"></a>
   <a href="https://www.rust-lang.org/"><img src="https://img.shields.io/badge/rust-1.89%2B-orange?style=flat-square&logo=rust" alt="Rust 1.89+"></a>
   <a href="https://tauri.app/"><img src="https://img.shields.io/badge/Tauri-2-24C8D8?style=flat-square&logo=tauri" alt="Tauri 2"></a>
-  <a href="#desktop-windows"><img src="https://img.shields.io/badge/platform-Windows-0078D6?style=flat-square&logo=windows" alt="Platform: Windows"></a>
+  <a href="#install"><img src="https://img.shields.io/badge/Windows%20%7C%20macOS%20%7C%20Linux-blue?style=flat-square" alt="Platform: Windows, macOS, Linux"></a>
 </p>
 
 <p align="center">
@@ -73,14 +73,23 @@ directory-scoped interceptors, and a Monaco-based desktop UI.
 
 ## Install
 
-### Desktop (Windows)
+### Desktop
 
 Download the latest installer from
 [GitHub Releases](https://github.com/MorningZengJ/http-client-rs/releases/latest).
 
-- Windows 10/11 x64; WebView2 is included with Windows 11.
-- Official packages are Windows NSIS installers. macOS and Linux builds are not
-  published yet.
+- **Windows 10/11 x64** — NSIS installer (`httpc_<version>_x64-setup.exe`);
+  WebView2 is included with Windows 11.
+- **macOS 11+ (Apple Silicon and Intel)** — DMG (`httpc_<version>_aarch64.dmg` /
+  `httpc_<version>_x64.dmg`). The app is ad-hoc signed, not notarized, so the
+  first launch must be allowed in System Settings → Privacy & Security.
+- **Linux x64** — AppImage (`httpc_<version>_amd64.AppImage`) or Debian package
+  (`httpc_<version>_amd64.deb`). The AppImage may need FUSE (`libfuse2` on
+  Ubuntu 22.04+); the deb targets Debian/Ubuntu with WebKitGTK 4.1.
+
+Signed in-app updates are available on all four builds (Windows x64, macOS
+arm64/x64, Linux x64); the first multi-platform release has to be installed
+manually once.
 
 ### CLI
 
@@ -214,22 +223,24 @@ cargo test --workspace --all-targets
 cd gui
 npm ci
 npm run tauri dev        # development app
-npm run tauri build      # NSIS installer
+npm run tauri build      # bundles for the current platform
 npm test
 npm run lint
 npm run format:check
 ```
 
-GitHub Actions runs the same checks on Windows for pushes to
+GitHub Actions runs the same checks on Windows, Linux and macOS for pushes to
 `feature/desktop-client` and `main` and for pull requests:
 `cargo fmt`, `cargo clippy`, `cargo test`, `npm run lint`, `npm run format:check`,
 `npm test`, `npm run build`, and the version/updater consistency check
 (`.github/workflows/ci.yml`). Pushing a `v<major>.<minor>.<patch>` tag runs
-`.github/workflows/release.yml`, which repeats the checks, builds the NSIS
-installer, and publishes the GitHub Release with `latest.json`; the workflow
+`.github/workflows/release.yml`, which repeats the checks, builds the Windows
+(NSIS), macOS (arm64 + x64 DMG) and Linux (AppImage + deb) bundles natively,
+uploads them to a draft GitHub Release, then generates `latest.json` with all
+four platforms and the localized notes and publishes the Release; the workflow
 requires the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. `scripts/release.mjs` remains the local
-preflight and artifact builder.
+preflight and artifact builder for the current platform.
 
 ## Project structure
 

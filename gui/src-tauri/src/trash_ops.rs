@@ -620,6 +620,16 @@ fn trash_error_string(error: &trash::Error) -> String {
     }
 }
 
+/// Only `undo_blocking` (Windows and Freedesktop Unix) restores trash
+/// items, so the restore-specific error text is compiled on those platforms
+/// only.
+#[cfg(any(
+    target_os = "windows",
+    all(
+        unix,
+        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
+    )
+))]
 fn restore_error_string(error: &trash::Error) -> String {
     match error {
         trash::Error::RestoreCollision { path, .. } => {

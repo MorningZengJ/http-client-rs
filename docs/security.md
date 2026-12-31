@@ -233,6 +233,14 @@ local-tool behavior.
 
 On Windows these resolve under `%APPDATA%\com.httpc.app\` (config),
 `%LOCALAPPDATA%\com.httpc.app\` (log/cache), keyed by the bundle identifier.
+On macOS they resolve under `~/Library/Application Support/com.httpc.app\`
+(config), `~/Library/Logs/com.httpc.app\` (log) and
+`~/Library/Caches/com.httpc.app\` (cache); on Linux under
+`$XDG_CONFIG_HOME/com.httpc.app\` (or `~/.config/com.httpc.app`),
+`$XDG_DATA_HOME/com.httpc.app/logs\` (or `~/.local/share/com.httpc.app/logs`)
+and `$XDG_CACHE_HOME/com.httpc.app\` (or `~/.cache/com.httpc.app`).
+Trash undo/redo is available on Windows and Freedesktop Linux; on macOS
+deletion still moves items to the Trash but cannot be undone from the app.
 
 ## Single instance
 
