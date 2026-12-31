@@ -134,10 +134,11 @@ describe("ExternalConflictDialog smart merge preview", () => {
       expect(store.state.applyMergedContent).toHaveBeenCalledWith(PATH, "merged"),
     );
     // The editor unmounts when the view returns to the prompt; models are
-    // disposed on the next task so the widget is gone first.
+    // disposed on the next task so the widget is gone first. Wait for the
+    // effect to run instead of sleeping a fixed delay: under a loaded CI
+    // worker the React commit can land after a 10 ms timer.
     expect(original.dispose).not.toHaveBeenCalled();
-    await new Promise((resolve) => setTimeout(resolve, 10));
-    expect(original.dispose).toHaveBeenCalledTimes(1);
+    await waitFor(() => expect(original.dispose).toHaveBeenCalledTimes(1));
     expect(modified.dispose).toHaveBeenCalledTimes(1);
     expect(screen.getByTestId("conflict-dialog")).toBeTruthy();
   });
