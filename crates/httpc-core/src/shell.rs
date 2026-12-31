@@ -242,34 +242,39 @@ pub async fn execute(request: ExecRequest, hard_timeout: Duration) -> ProcessRes
     let timeout = request.timeout(hard_timeout);
     let deadline = tokio::time::Instant::now() + timeout;
     let mut timed_out = false;
-    let mut max_buffer_exceeded = false;
+    let mut overflowed = false;
     let mut exit_status = None;
     tokio::select! {
         result = child.wait() => {
             exit_status = Some(result);
         }
         Some(()) = overflow_rx.recv() => {
-            max_buffer_exceeded = true;
+            overflowed = true;
         }
         _ = tokio::time::sleep_until(deadline) => {
             timed_out = true;
         }
     }
 
-    if timed_out || max_buffer_exceeded {
+    if timed_out || overflowed {
         let _ = child.kill().await;
         let _ = child.wait().await;
     }
 
     let stdout = drain_reader(stdout_task).await;
     let stderr = drain_reader(stderr_task).await;
+    // The child can exit just as a reader hits the cap, so `child.wait()`
+    // may win the select before the overflow message arrives. The shared
+    // flag is set before that message is sent and is authoritative once the
+    // readers have drained.
+    let max_buffer_exceeded = overflowed || overflow.load(Ordering::SeqCst);
 
     let mut result = ProcessResult {
         pid,
         stdout,
         stderr,
         timed_out,
-        max_buffer_exceeded: max_buffer_exceeded || overflow.load(Ordering::SeqCst),
+        max_buffer_exceeded,
         ..Default::default()
     };
     if timed_out {
@@ -632,6 +637,6 @@ mod envelope_and_quote_tests {
         assert_eq!(quote_arg(""), "''");
         assert_eq!(quote_arg("plain"), "plain");
         assert_eq!(quote_arg("a b"), "'a b'");
-        assert_eq!(quote_arg("a'b"), "'a'\''b'");
+        assert_eq!(quote_arg("a'b"), r"'a'\''b'");
     }
 }
