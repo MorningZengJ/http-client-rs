@@ -195,9 +195,37 @@ mod tests {
         assert_eq!(header_value(&first, "X-Client").as_deref(), Some("one"));
 
         fs::write(dir.0.join(".headers.yml"), "headers:\n  X-Client: two\n").unwrap();
+        // Same length as "one" (both three characters): on filesystems
+        // with coarse timestamps the metadata stamp can stay identical
+        // within one tick, so exercise the explicit invalidation path the
+        // watcher/save handlers use instead of relying on the clock.
+        cache.clear();
+        let second = cache.rules(&http).unwrap();
+        assert!(!Arc::ptr_eq(&first, &second), "clear invalidates the entry");
+        assert_eq!(header_value(&second, "X-Client").as_deref(), Some("two"));
+    }
+
+    #[test]
+    fn changing_the_file_length_invalidates_the_entry() {
+        let dir = TempDir::new();
+        let http = http_file(&dir.0);
+        fs::write(dir.0.join(".headers.yml"), "headers:\n  X-Client: one\n").unwrap();
+
+        let cache = HeaderRulesCache::default();
+        let first = cache.rules(&http).unwrap();
+        assert_eq!(header_value(&first, "X-Client").as_deref(), Some("one"));
+
+        fs::write(
+            dir.0.join(".headers.yml"),
+            "headers:\n  X-Client: longer-name\n",
+        )
+        .unwrap();
         let second = cache.rules(&http).unwrap();
         assert!(!Arc::ptr_eq(&first, &second), "changed length invalidates");
-        assert_eq!(header_value(&second, "X-Client").as_deref(), Some("two"));
+        assert_eq!(
+            header_value(&second, "X-Client").as_deref(),
+            Some("longer-name")
+        );
     }
 
     #[test]
