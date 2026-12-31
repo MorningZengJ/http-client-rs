@@ -139,25 +139,47 @@ pub fn strip_root(path: &Path, root: &Path) -> Option<PathBuf> {
     Some(relative)
 }
 
-/// Resolve a path for comparison: canonicalize when possible (including
-/// canonicalizing the parent when the leaf does not exist yet), otherwise
-/// make it absolute and normalize `.` / `..` lexically.
+/// Resolve a path for comparison: canonicalize when possible, otherwise
+/// canonicalize the nearest existing ancestor and reattach the remaining
+/// components lexically.
+///
+/// Walking to the nearest existing ancestor matters for paths whose leaf
+/// or intermediate directories do not exist yet: a plain lexical absolute
+/// keeps Windows 8.3 short names and symlinked prefixes (for example the
+/// runner's `RUNNER~1` temp directory), which then disagree with the
+/// canonicalized comparison root.
 pub(crate) fn absolute_for_compare(path: &Path) -> PathBuf {
     if let Ok(canonical) = std::fs::canonicalize(path) {
         return canonical;
     }
-    if let (Some(parent), Some(name)) = (path.parent(), path.file_name())
-        && let Ok(canonical_parent) = std::fs::canonicalize(parent)
-    {
-        return canonical_parent.join(name);
-    }
-    match std::path::absolute(path) {
-        Ok(absolute) => normalize_lexical(&absolute),
+    let absolute = match std::path::absolute(path) {
+        Ok(absolute) => absolute,
         Err(_) => {
             let base = std::env::current_dir().unwrap_or_default();
-            normalize_lexical(&base.join(path))
+            base.join(path)
         }
+    };
+    let normalized = normalize_lexical(&absolute);
+    let mut ancestor = normalized.as_path();
+    let mut remainder: Vec<&std::ffi::OsStr> = Vec::new();
+    loop {
+        if let Ok(canonical) = std::fs::canonicalize(ancestor) {
+            let mut resolved = canonical;
+            for name in remainder.iter().rev() {
+                resolved.push(name);
+            }
+            return normalize_lexical(&resolved);
+        }
+        let Some(name) = ancestor.file_name() else {
+            break;
+        };
+        remainder.push(name);
+        let Some(parent) = ancestor.parent() else {
+            break;
+        };
+        ancestor = parent;
     }
+    normalized
 }
 
 /// Whether two paths denote the same file for comparison purposes.

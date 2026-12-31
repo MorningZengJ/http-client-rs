@@ -60,11 +60,25 @@ fn serve_one_request(listener: TcpListener) -> mpsc::Receiver<bool> {
         loop {
             match listener.accept() {
                 Ok((mut stream, _)) => {
-                    let mut buffer = [0u8; 4096];
-                    let _ = stream.read(&mut buffer);
+                    // Accepted sockets inherit the listener's non-blocking
+                    // mode on Windows, so a single read can miss the request
+                    // and the response would close the socket with unread
+                    // data (forcing a reset under load). Block until the
+                    // request headers arrive, like the in-crate TestServer.
+                    stream.set_nonblocking(false).ok();
+                    let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
+                    let mut buffer = Vec::new();
+                    let mut chunk = [0u8; 4096];
+                    while !buffer.windows(4).any(|window| window == b"\r\n\r\n") {
+                        match stream.read(&mut chunk) {
+                            Ok(0) | Err(_) => break,
+                            Ok(read) => buffer.extend_from_slice(&chunk[..read]),
+                        }
+                    }
                     let _ = stream.write_all(
                         b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nok",
                     );
+                    let _ = stream.flush();
                     let _ = tx.send(true);
                     return;
                 }

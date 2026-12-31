@@ -1,5 +1,7 @@
-# Normalize line endings: store LF in the repo, checkout native (CRLF on Windows).
-* text=auto
+# Normalize line endings: store LF in the repo and check out LF everywhere.
+# Prettier is configured with `endOfLine: "lf"`, so a native (CRLF) Windows
+# checkout would fail `npm run format:check` in CI.
+* text=auto eol=lf
 
 *.rs    text eol=lf
 *.toml  text eol=lf
