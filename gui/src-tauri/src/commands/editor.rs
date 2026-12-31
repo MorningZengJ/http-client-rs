@@ -399,8 +399,11 @@ pub struct VariableDefinition {
 }
 
 /// Resolve the definition of `{{name}}` for the buffer at `path`:
-/// in-file `> name =` rule, then an environment file key, then the
-/// session file. `null` for dynamic (`$…`) or unknown names.
+/// in-file `> name =` rule, then an environment file key when
+/// `environment` is selected, then the session file. `null` for dynamic
+/// (`$…`) or unknown names, and when no environment is selected and
+/// only environment files define it (the editor shows an environment
+/// menu instead of guessing one).
 #[tauri::command]
 pub async fn jump_variable(
     path: String,
@@ -451,9 +454,10 @@ pub struct VariableEnvironment {
 }
 
 /// Every visible environment that defines `{{name}}` for the file at
-/// `path`. Header-rule files have no active environment, so their
-/// Ctrl+Click menu lets the user pick one. Empty for dynamic/unknown
-/// names or a denied path (navigation is best-effort).
+/// `path`. Used by the editor's Ctrl+Click menu whenever no active
+/// environment applies: header-rule files have none, and `.http` tabs
+/// without a selected environment let the user pick one. Empty for
+/// dynamic/unknown names or a denied path (navigation is best-effort).
 #[tauri::command]
 pub async fn variable_environments(
     path: String,
@@ -1364,9 +1368,22 @@ mod tests {
                 None,
             )
             .await
-            .is_some(),
-            "without a selected environment the definition is still discoverable"
+            .is_none(),
+            "without a selected environment the editor offers the environment menu"
         );
+        let rule = root.join("rule.http");
+        let rule_content = "GET https://example.com/\n> token = json.data.token\n";
+        fs::write(&rule, rule_content).unwrap();
+        let target = jump_variable_inner(
+            rule.to_string_lossy().into_owned(),
+            rule_content.to_string(),
+            "token".to_string(),
+            None,
+        )
+        .await
+        .expect("in-file rules do not need an environment");
+        assert_eq!(Path::new(&target.file), rule.as_path());
+        assert_eq!(target.line, 1, "0-based line of the `> token` rule");
         assert!(
             jump_variable_inner(
                 path.clone(),

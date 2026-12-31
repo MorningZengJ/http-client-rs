@@ -4,6 +4,7 @@ import { api } from "../../api";
 import { consoleRunsFromResults, hasConsoleOutput } from "../../consolePayload";
 import i18n from "../../i18n";
 import { locateHistoryRequest, upsertHistory } from "../../history";
+import { useLayout } from "../../layout";
 import { notify } from "../../notifications";
 import { basename, parentDir, samePath } from "../../path";
 import { collectResponseRefs, insertResponseRefs } from "../../responseRefs";
@@ -39,6 +40,18 @@ export interface RunDeps {
 type RunInitializer = StateCreator<AppState, [], [], RunSlice>;
 type RunSet = Parameters<RunInitializer>[0];
 type RunGet = Parameters<RunInitializer>[1];
+
+/**
+ * Every executed request brings the Exchange window back: reveal it if
+ * hidden and expand a collapsed Response section so the result lands in
+ * view. Runs after the run guards and the pre-run save, right before the
+ * backend call — a rejected guard or cancelled save never reveals it.
+ */
+function revealExchange(): void {
+  const layout = useLayout.getState();
+  if (!layout.visible.response) layout.toggleTool("response");
+  if (useLayout.getState().respCollapsed) useLayout.getState().toggleSection("response");
+}
 
 /** Request execution, history rerun, and standalone interceptor runs. */
 export function createRunSlice(set: RunSet, get: RunGet, deps: RunDeps): RunSlice {
@@ -93,6 +106,7 @@ export function createRunSlice(set: RunSet, get: RunGet, deps: RunDeps): RunSlic
         if (!afterSave) return;
         content = afterSave.content;
       }
+      revealExchange();
       const outcome = await api.run({
         path,
         content,

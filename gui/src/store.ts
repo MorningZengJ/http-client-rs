@@ -14,7 +14,10 @@ import {
   templateForNewFile,
 } from "./store/services/newFile";
 import { restoreSession } from "./store/services/sessionRestore";
-import { installResponseRefIndexSubscription } from "./store/services/subscriptions";
+import {
+  installExternalCheckSubscription,
+  installResponseRefIndexSubscription,
+} from "./store/services/subscriptions";
 import { LS_ACTIVE, LS_TABS } from "./store/storageKeys";
 import { createConsoleSlice } from "./store/slices/console";
 import { createConflictsSlice } from "./store/slices/conflicts";
@@ -588,6 +591,7 @@ export function createAppStore() {
 
 export const useStore = createAppStore();
 installResponseRefIndexSubscription(useStore);
+installExternalCheckSubscription(useStore);
 
 // Dev-only escape hatch mirroring `window.__monaco`: CDP probes drive
 // store actions (save/flush/check) without depending on layout details.

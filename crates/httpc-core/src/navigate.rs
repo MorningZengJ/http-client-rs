@@ -25,7 +25,9 @@ pub struct Definition {
 /// `http_path` with editor buffer `content`:
 ///
 /// 1. an in-file `> name = …` extract rule (line of the rule),
-/// 2. an environment file key (see `env::find_variable_source`),
+/// 2. an environment file key for the selected `environment` (skipped
+///    when no environment is selected — the editor offers an
+///    environment picker instead of guessing one),
 /// 3. a `.httpc-session.json` key (persisted extract from an earlier run).
 ///
 /// `None` for dynamic variables (`$…`), unknown names, or missing files.
@@ -66,8 +68,12 @@ pub fn variable_definition(
         });
     }
 
-    // 2. Environment file.
-    if let Some(src) = env::find_variable_source(http_path, name, environment) {
+    // 2. Environment file, only for the environment the user selected.
+    //    Without one, the editor lists the defining environments and lets
+    //    the user pick — jumping to an arbitrary environment would lie.
+    if let Some(environment) = environment
+        && let Some(src) = env::find_variable_source(http_path, name, Some(environment))
+    {
         return Some(Definition {
             file: src.file,
             line: src.line,
@@ -102,8 +108,10 @@ pub struct EnvironmentDefinition {
 }
 
 /// Every visible environment that defines `{{name}}`, sorted by
-/// environment name. Used by the headers editor's Ctrl+Click menu:
-/// header-rule files have no active environment, so the user picks one.
+/// environment name. Used by the editor's Ctrl+Click menu whenever no
+/// active environment applies: header-rule files have none, and `.http`
+/// tabs without a selected environment let the user pick one instead of
+/// jumping to an arbitrary environment.
 ///
 /// Visibility and precedence match a normal run: the same
 /// `load_environments` discovery, private-before-shared resolution.
@@ -258,6 +266,39 @@ mod tests {
             .expect("definition exists");
         assert_eq!(def.file, ws.root.join("http-client.env.json"));
         assert_eq!(def.line, 2, "line of the \"host\" key");
+    }
+
+    #[test]
+    fn no_environment_skips_env_files_but_keeps_in_file_rules_and_session() {
+        let ws = TempWs::new();
+        ws.write("http-client.env.json", r#"{"dev":{"token":"env"}}"#);
+        let http = ws.write("a.http", "GET {{token}}/\n");
+        assert!(
+            variable_definition(&http, "GET {{token}}/\n", "token", None).is_none(),
+            "no selected environment must not guess an environment"
+        );
+
+        let with_rule = ws.write(
+            "b.http",
+            "GET http://x/\n> token = json.data.token\nAuthorization: {{token}}\n",
+        );
+        let content = fs::read_to_string(&with_rule).unwrap();
+        let def =
+            variable_definition(&with_rule, &content, "token", None).expect("in-file rule exists");
+        assert_eq!(
+            def.file, with_rule,
+            "in-file rules are environment-independent"
+        );
+        assert_eq!(def.line, 1);
+
+        let session = ws.write("c.http", "GET http://x/\nAuthorization: {{sid}}\n");
+        ws.write(
+            ".httpc-session.json",
+            "{\n  \"\": {\n    \"sid\": \"abc\"\n  }\n}\n",
+        );
+        let def =
+            variable_definition(&session, "GET http://x/\n", "sid", None).expect("session exists");
+        assert_eq!(def.file, ws.root.join(".httpc-session.json"));
     }
 
     #[test]

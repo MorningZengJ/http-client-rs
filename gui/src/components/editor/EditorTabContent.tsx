@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import Editor, { type OnMount } from "@monaco-editor/react";
 import { useTranslation } from "react-i18next";
-import { useStore } from "../../store";
+import { useStore, type OpenTab } from "../../store";
 import { api } from "../../api";
 import { EditorToolbar } from "../EditorToolbar";
 import { RequestIntentionMenu, type IntentionAnchor } from "../RequestIntentionMenu";
@@ -24,7 +24,9 @@ import {
   tokensInLine,
   variableTokenAt,
   variableTokensInLine,
+  type VariableToken,
 } from "../../editor/jump";
+import { planVariableJump } from "../../editor/variableJump";
 import { requestAtLine } from "../../editor/requestAtLine";
 import { buildInheritedHeaderZone, inheritedHeaderJumpTarget } from "../../editor/inheritedHeaders";
 import { monacoActionFor } from "../../keymap/commands";
@@ -33,7 +35,8 @@ import { installMonacoShadowRules } from "../../keymap/monaco";
 import { monaco } from "../../editor/setup";
 import { flushEditorViews, rememberEditorView } from "../../editorViews";
 import { notify } from "../../notifications";
-import type { InheritedHeader, VariableEnvironment } from "../../types";
+import { samePath } from "../../path";
+import type { InheritedHeader, VariableDefinition, VariableEnvironment } from "../../types";
 import { useDiagnosticsSync } from "./hooks/useDiagnosticsSync";
 import { useEditorViewRestore } from "./hooks/useEditorViewRestore";
 import { useFormatRegistration } from "./hooks/useFormatRegistration";
@@ -90,8 +93,9 @@ export function EditorTabContent({ path }: { path: string }) {
   // Open intention popup (Alt+Enter): the request under the caret plus
   // its pixel position inside .monaco-root; null = closed.
   const [intentMenu, setIntentMenu] = useState<IntentionAnchor | null>(null);
-  // Header-rule variable menu (Ctrl+Click): the clicked token plus the
-  // environments that define it; null = closed.
+  // Variable environment menu (Ctrl+Click on {{var}} without a usable
+  // active environment): the clicked token plus the environments that
+  // define it; null = closed.
   const [variableMenu, setVariableMenu] = useState<VariableEnvAnchor | null>(null);
   const monacoRootRef = useRef<HTMLDivElement | null>(null);
 
@@ -252,23 +256,15 @@ export function EditorTabContent({ path }: { path: string }) {
     }
   };
 
-  // Header-rule files have no active environment: Ctrl+Click resolves
-  // every visible environment that defines the token and opens a menu.
-  const followHeadersVariable = async (lineNumber: number, column: number) => {
-    const tab = tabOfPath();
-    const editor = editorRef.current;
-    const model = editor?.getModel();
-    if (!tab || !editor || !model || tab.kind !== "headers") return;
-    const token = variableTokenAt(model.getLineContent(lineNumber), column - 1);
-    if (!token) return;
-
-    const candidates = await api.variableEnvironments(tab.path, token.name);
-    if (candidates.length === 0) return; // unknown/dynamic: silent no-op
-
-    // The lookup is async: a tab/model switch may have happened. Never
-    // open the menu over a different buffer.
-    if (tabOfPath()?.path !== tab.path || editor.getModel() !== model) return;
-
+  // Anchor the environment picker at the clicked token inside
+  // `.monaco-root`. The lookup is async, so callers verify the tab/model
+  // did not change before calling this.
+  const openVariableMenu = (
+    editor: monaco.editor.IStandaloneCodeEditor,
+    lineNumber: number,
+    token: VariableToken,
+    candidates: VariableEnvironment[],
+  ) => {
     const visible = editor.getScrolledVisiblePosition({
       lineNumber,
       column: token.start + 1,
@@ -284,13 +280,51 @@ export function EditorTabContent({ path }: { path: string }) {
     });
   };
 
-  // Reveal a picked environment definition. Mirrors the cross-file jump
-  // path in followJump, but clears a stale pendingReveal when the target
-  // tab could not be opened (openPath reports instead of throwing).
-  const revealVariable = async (target: VariableEnvironment) => {
+  // Resolve a variable click: a selected environment jumps straight to
+  // its definition; without one (or when the selected environment does
+  // not define the name) the user picks one of the defining environments
+  // from the menu. Header-rule files have no active environment, so they
+  // always open the picker — and never consult the .http in-file rule
+  // resolver, which would misread YAML/TOML `>` lines as extract rules.
+  const followVariable = async (
+    tab: OpenTab,
+    editor: monaco.editor.IStandaloneCodeEditor,
+    model: monaco.editor.ITextModel,
+    lineNumber: number,
+    token: VariableToken,
+  ) => {
+    if (tab.kind === "http") {
+      const plan = await planVariableJump(api, {
+        path: tab.path,
+        content: tab.content,
+        name: token.name,
+        activeEnv: tab.activeEnv,
+      });
+      // The lookup is async: a tab/model switch may have happened. Never
+      // jump or open the menu over a different buffer.
+      if (tabOfPath()?.path !== tab.path || editorRef.current?.getModel() !== model) return;
+      if (plan.kind === "jump") {
+        await revealVariable(plan.target);
+        return;
+      }
+      if (plan.kind === "menu") openVariableMenu(editor, lineNumber, token, plan.candidates);
+      return;
+    }
+
+    const candidates = await api.variableEnvironments(tab.path, token.name);
+    if (candidates.length === 0) return; // unknown/dynamic: silent no-op
+    if (tabOfPath()?.path !== tab.path || editorRef.current?.getModel() !== model) return;
+    openVariableMenu(editor, lineNumber, token, candidates);
+  };
+
+  // Reveal a variable definition (direct jump or menu pick). Mirrors the
+  // cross-file jump path in followJump, but clears a stale pendingReveal
+  // when the target tab could not be opened (openPath reports instead of
+  // throwing).
+  const revealVariable = async (target: VariableDefinition) => {
     setVariableMenu(null);
     const editor = editorRef.current;
-    if (editor && target.file === path) {
+    if (editor && samePath(target.file, path)) {
       editor.setPosition({ lineNumber: target.line + 1, column: target.column + 1 });
       editor.revealLineInCenterIfOutsideViewport(target.line + 1);
       editor.focus();
@@ -325,60 +359,49 @@ export function EditorTabContent({ path }: { path: string }) {
     const state = useStore.getState();
     const tab = tabOfPath();
     const editor = editorRef.current;
-    if (!tab || !editor) return;
+    const model = editor?.getModel();
+    if (!tab || !editor || !model) return;
     if (tab.kind === "headers") {
-      await followHeadersVariable(lineNumber, column);
+      const token = variableTokenAt(model.getLineContent(lineNumber), column - 1);
+      if (token) await followVariable(tab, editor, model, lineNumber, token);
       return;
     }
     if (tab.kind !== "http") return;
-    const line = editor.getModel()?.getLineContent(lineNumber) ?? "";
+    const line = model.getLineContent(lineNumber);
     const token = tokenAt(line, column - 1);
     if (!token) return;
 
     if (token.kind === "variable") {
-      const def = await api.jumpVariable(tab.path, tab.content, token.name, tab.activeEnv);
-      if (!def) return; // dynamic/unknown: no-op
-      if (def.file === tab.path) {
-        editor.setPosition({ lineNumber: def.line + 1, column: def.column + 1 });
-        editor.revealLineInCenterIfOutsideViewport(def.line + 1);
-        editor.focus();
-      } else {
-        state.setPendingReveal({
-          path: def.file,
-          line: def.line,
-          column: def.column,
-        });
-        await state.openPath(def.file);
-      }
-    } else {
-      // `<> filename` carries no directory: consult the active tab's
-      // output-directory index first. On a cold cache rebuild it once,
-      // then let the backend search the configured directories (which
-      // also covers a cache miss after an edit).
-      const responseRef = isResponseReferenceLine(line);
-      if (responseRef) {
-        const cached = state.responseRefIndex[token.ref];
-        if (cached) {
-          await state.openPath(cached);
-          return;
-        }
-        await state.refreshResponseRefIndex();
-        const refreshed = useStore.getState().responseRefIndex[token.ref];
-        if (refreshed) {
-          await state.openPath(refreshed);
-          return;
-        }
-      }
-      const file = await api.jumpFileReference(
-        tab.path,
-        token.ref,
-        tab.activeEnv,
-        state.workspaceRoots,
-        responseRef,
-      );
-      if (file) await state.openPath(file);
-      // Missing file → silent no-op (no dead-link error notification).
+      await followVariable(tab, editor, model, lineNumber, token);
+      return;
     }
+    // `<> filename` carries no directory: consult the active tab's
+    // output-directory index first. On a cold cache rebuild it once,
+    // then let the backend search the configured directories (which
+    // also covers a cache miss after an edit).
+    const responseRef = isResponseReferenceLine(line);
+    if (responseRef) {
+      const cached = state.responseRefIndex[token.ref];
+      if (cached) {
+        await state.openPath(cached);
+        return;
+      }
+      await state.refreshResponseRefIndex();
+      const refreshed = useStore.getState().responseRefIndex[token.ref];
+      if (refreshed) {
+        await state.openPath(refreshed);
+        return;
+      }
+    }
+    const file = await api.jumpFileReference(
+      tab.path,
+      token.ref,
+      tab.activeEnv,
+      state.workspaceRoots,
+      responseRef,
+    );
+    if (file) await state.openPath(file);
+    // Missing file → silent no-op (no dead-link error notification).
   };
 
   // Run the request at the cursor (run_request, Ctrl+Enter by default):
@@ -733,7 +756,7 @@ export function EditorTabContent({ path }: { path: string }) {
 
     // The intention popup anchors to the caret: a cursor move, a scroll
     // or a model swap (tab switch) all invalidate the anchor and close it.
-    // The headers environment menu anchors to the clicked token, but a
+    // The variable environment menu anchors to the clicked token, but a
     // scroll/model swap invalidates it the same way (its own click-time
     // cursor change is dispatched before this handler can run).
     editor.onDidChangeCursorPosition(() => {
@@ -836,7 +859,7 @@ export function EditorTabContent({ path }: { path: string }) {
     return () => window.removeEventListener("keydown", onKeyDown, true);
   }, [intentMenu]);
 
-  // The headers environment menu owns focus while open; Escape closes
+  // The variable environment menu owns focus while open; Escape closes
   // it and restores the editor caret, matching the intention menu.
   useEffect(() => {
     if (!variableMenu) return;
@@ -858,7 +881,7 @@ export function EditorTabContent({ path }: { path: string }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [requests, storeTab?.path]);
 
-  useStoreModelSync(path, storeTab?.content ?? null, editorRef);
+  useStoreModelSync(path, storeTab?.content ?? null, editorRef, editorReady);
 
   useSelectionReveal(path, requests, selectedIndex, editorRef);
 
@@ -913,7 +936,7 @@ export function EditorTabContent({ path }: { path: string }) {
             onClose={() => setIntentMenu(null)}
           />
         )}
-        {storeTab.kind === "headers" && (
+        {(storeTab.kind === "headers" || storeTab.kind === "http") && (
           <VariableEnvMenu
             anchor={variableMenu}
             onPick={(candidate) => void revealVariable(candidate)}

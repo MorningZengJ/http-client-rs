@@ -15,10 +15,12 @@ export interface VariableEnvAnchor {
 }
 
 /**
- * Ctrl+Click on a `{{variable}}` in a `.headers.*` file: header rules
- * have no active environment, so the user picks which environment's
- * definition to jump to. Mirrors `RequestIntentionMenu`'s caret anchor
- * so both popups behave the same inside the Monaco surface.
+ * Ctrl+Click on a `{{variable}}` that has no single active environment:
+ * `.headers.*` files (header rules never select one) and `.http` tabs
+ * with no selected environment (or one that does not define the name)
+ * let the user pick which environment's definition to jump to. Mirrors
+ * `RequestIntentionMenu`'s caret anchor so both popups behave the same
+ * inside the Monaco surface.
  */
 export function VariableEnvMenu({
   anchor,

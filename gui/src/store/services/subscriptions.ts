@@ -70,3 +70,18 @@ export function installResponseRefIndexSubscription(store: StoreApi<AppState>): 
     }
   });
 }
+
+/**
+ * Reconcile the newly active tab with disk whenever the active file
+ * changes. The watcher event is the fast path; this covers missed or
+ * coalesced events (e.g. a file edited while the app was in the
+ * background) without reading every open tab on each switch.
+ */
+export function installExternalCheckSubscription(store: StoreApi<AppState>): void {
+  store.subscribe((state, prev) => {
+    if (!isTauri()) return;
+    if (state.activePath === prev.activePath) return;
+    const path = state.activePath;
+    if (path) void store.getState().checkExternalTab(path);
+  });
+}

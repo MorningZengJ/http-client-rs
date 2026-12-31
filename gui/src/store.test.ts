@@ -217,6 +217,81 @@ describe("run guard wiring", () => {
   });
 });
 
+describe("exchange panel reveal on run", () => {
+  async function hideExchange() {
+    const { useLayout } = await import("./layout");
+    const layout = useLayout.getState();
+    useLayout.setState({
+      visible: { ...layout.visible, response: false },
+      respCollapsed: true,
+    });
+    return useLayout;
+  }
+
+  it("reveals a hidden Exchange window and expands a collapsed Response section", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const useLayout = await hideExchange();
+    s.setState({ tabs: [makeTab()], activePath: HTTP });
+    apiMock.run.mockResolvedValue({
+      results: [makeResult()],
+      error: null,
+      pending_logs: [],
+      pending_traces: [],
+    });
+
+    await s.getState().runAll();
+
+    expect(useLayout.getState().visible.response).toBe(true);
+    expect(useLayout.getState().respCollapsed).toBe(false);
+  });
+
+  it("reveals the Exchange window even when the run fails", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const useLayout = await hideExchange();
+    s.setState({ tabs: [makeTab()], activePath: HTTP });
+    apiMock.run.mockResolvedValue({
+      results: [],
+      error: { kind: "other", message: "boom", stack: [] },
+      pending_logs: [],
+      pending_traces: [],
+    });
+
+    await s.getState().runAll();
+
+    expect(useLayout.getState().visible.response).toBe(true);
+  });
+
+  it("does not reveal the Exchange window when the run guard rejects", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const useLayout = await hideExchange();
+    s.setState({ tabs: [makeTab()], activePath: HTTP, offline: true });
+
+    await s.getState().runAll();
+
+    expect(useLayout.getState().visible.response).toBe(false);
+    expect(useLayout.getState().respCollapsed).toBe(true);
+  });
+
+  it("does not reveal the Exchange window when the pre-run save conflicts", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const useLayout = await hideExchange();
+    s.setState({
+      tabs: [makeTab({ dirty: true, content: "new", lastDiskContent: "old" })],
+      activePath: HTTP,
+    });
+    apiMock.saveFile.mockResolvedValue({ status: "conflict", disk_content: "disk" });
+
+    await s.getState().runAll();
+
+    expect(apiMock.run).not.toHaveBeenCalled();
+    expect(useLayout.getState().visible.response).toBe(false);
+  });
+});
+
 describe("save and conflict ordering", () => {
   it("serializes two saves of the same path", async () => {
     const { store } = await loadStore();
@@ -2733,6 +2808,46 @@ describe("external change and flush boundaries", () => {
 
     expect(s.getState().tabs[1]!.dirty).toBe(false);
     expect(apiMock.previewInheritedHeaders).toHaveBeenCalledWith(HTTP, "", null);
+  });
+
+  it("checks one tab on demand and reconciles the newly active tab", async () => {
+    const { store } = await loadStore();
+    const s = store.useStore;
+    const other = `${ROOT}\\b.http`;
+    tauriState.tauri = true;
+    s.setState({
+      tabs: [
+        makeTab({ content: "base", mergeBase: "base", lastDiskContent: "old" }),
+        makeTab({
+          path: other,
+          fileName: "b.http",
+          content: "base",
+          mergeBase: "base",
+          lastDiskContent: "old",
+        }),
+      ],
+      activePath: HTTP,
+    });
+    apiMock.readFile.mockResolvedValue("new disk");
+    apiMock.openFile.mockResolvedValue(openedFile(HTTP));
+
+    // The initial activation reconciles the first tab; start clean from there.
+    await vi.advanceTimersByTimeAsync(0);
+    apiMock.readFile.mockClear();
+
+    // Switching tabs reads only the newly active file and reloads it.
+    s.getState().activateTab(other);
+    await vi.advanceTimersByTimeAsync(0);
+
+    expect(apiMock.readFile).toHaveBeenCalledWith(other);
+    expect(apiMock.readFile).not.toHaveBeenCalledWith(HTTP);
+    expect(s.getState().tabs[1]!.content).toBe("### a\nGET http://x/\n");
+
+    // The single-tab check is exposed for focus/activation fallbacks.
+    apiMock.readFile.mockClear();
+    s.getState().checkExternalTab(HTTP);
+    await vi.advanceTimersByTimeAsync(0);
+    expect(apiMock.readFile).toHaveBeenCalledWith(HTTP);
   });
 });
 

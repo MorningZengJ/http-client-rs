@@ -1,6 +1,7 @@
 import type { StateCreator } from "zustand";
 
 import { api } from "../../api";
+import { bumpDebug } from "../../debug";
 import { classifyExternalChange } from "../../externalChange";
 import { isEnvPath, isHeadersPath } from "../../editor/fileLanguage";
 import { analyzeMerge, mergeTooLarge } from "../../editor/merge";
@@ -27,6 +28,8 @@ export interface ConflictsSlice {
   conflicts: FileConflict[];
   /** Watcher `file-changed`: inspect only tabs under these paths. */
   handleFileChanges: (paths: string[]) => void;
+  /** Inspect one open tab against disk (focus/tab-activation fallback). */
+  checkExternalTab: (path: string) => Promise<void>;
   /** Focus fallback: inspect every open tab against disk. */
   checkExternalTabs: () => void;
   /** Save every dirty tab (window blur / before a run). */
@@ -227,6 +230,7 @@ export function createConflictsSlice(
       diagnostics: [],
       selectedIndex,
     });
+    bumpDebug("externalReloads");
     runtime.missingNotified.delete(normalizePath(path));
     deps.scheduleRefresh(path);
     if (current.kind === "env") await deps.refreshHttpEnvironments();
@@ -512,6 +516,10 @@ export function createConflictsSlice(
           if (isEnvPath(changed)) deps.scheduleEnvRefresh();
         }
         for (const path of checks) void checkExternalTab(path);
+      },
+
+      checkExternalTab(path) {
+        return checkExternalTab(path);
       },
 
       checkExternalTabs() {

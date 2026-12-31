@@ -263,6 +263,7 @@ function App() {
       });
     void listen<string[]>("file-changed", (event) => {
       bumpDebug("watcherEvents");
+      bumpDebug("fileChanges");
       useStore.getState().handleFileChanges(event.payload);
     })
       .then(keep)
@@ -312,7 +313,13 @@ function App() {
         /* closing without the flush is the pre-existing behavior */
       });
 
-    const onFocus = () => useStore.getState().scheduleWorkspaceRefresh();
+    // Coming back to the window reconciles open tabs as well as the tree:
+    // a missed or coalesced `file-changed` event must not leave a stale
+    // buffer on screen.
+    const onFocus = () => {
+      useStore.getState().scheduleWorkspaceRefresh();
+      useStore.getState().checkExternalTabs();
+    };
     const onVisibility = () => {
       if (document.visibilityState === "visible") onFocus();
     };
