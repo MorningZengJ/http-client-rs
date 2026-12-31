@@ -8,9 +8,10 @@
  *   3. builds the NSIS bundle with updater artifacts
  *   4. copies the installer/.sig to release-artifacts/<tag>/
  *   5. generates latest.json + notes.md + SHA256SUMS.txt
- *   6. prints the exact commit/tag/publish commands
- *      (with --publish: commits the version bump, tags, pushes, and
- *       creates the GitHub Release via gh)
+ *   6. prints the exact commit/tag/push commands
+ *      (with --publish: commits the version bump, tags, and pushes;
+ *       the tag-triggered `.github/workflows/release.yml` then runs the
+ *       checks, builds the NSIS installer, and publishes the Release)
  *
  * Usage:
  *   node scripts/release.mjs                    # interactive wizard (no args)
@@ -26,6 +27,8 @@
  *   --notes-file <path>
  *   --notes-dir <path>   directory with <locale>.md files (en.md required).
  *                        Defaults to docs/release-notes/<version>/ when it exists.
+ *   --notes-from-tag     use the annotated tag message as the release notes
+ *                        (the source the github-release skill writes to the tag)
  *   --repo <owner/repo>  default MorningZengJ/http-client-rs
  *   --key <path>         default %USERPROFILE%\.tauri\httpc-updater.key
  *   --skip-bump          versions already bumped
@@ -33,7 +36,8 @@
  *   --skip-checks        bypass fmt/clippy/tests/version consistency (resume only)
  *   --allow-dirty        allow a dirty working tree
  *   --no-prompt          require TAURI_SIGNING_PRIVATE_KEY_PASSWORD from env
- *   --publish            commit/tag/push and create the GitHub Release
+ *   --publish            commit the version bump, tag, and push; the Release
+ *                        workflow builds and publishes on the pushed tag
  *   --yes                skip the publish confirmation prompt
  *   --dry-run            validate + print the plan, change nothing
  */
@@ -86,6 +90,7 @@ function parseArgs(argv) {
     "notes",
     "notes-file",
     "notes-dir",
+    "notes-from-tag",
     "repo",
     "key",
     "skip-bump",
@@ -103,6 +108,7 @@ function parseArgs(argv) {
     "skip-checks",
     "allow-dirty",
     "no-prompt",
+    "notes-from-tag",
     "dry-run",
     "publish",
     "yes",
@@ -181,9 +187,11 @@ function checkReqwestUnstableCfg() {
 }
 
 /**
- * Local quality gate before the (slow) release build. CI is not configured,
- * so this is the only place these checks are enforced. `--skip-checks` is an
- * escape hatch for resuming a release whose checks already passed.
+ * Local quality gate before the (slow) release build. GitHub Actions runs
+ * the same checks in `.github/workflows/ci.yml` on every push and pull
+ * request, so this is the local release preflight (and the gate for a
+ * locally prepared release). `--skip-checks` is an escape hatch for
+ * resuming a release whose checks already passed.
  */
 function runPreflightChecks(version) {
   console.log("\n==> Running preflight checks (pass --skip-checks to bypass)");
@@ -227,11 +235,6 @@ function capture(cmd, args, options = {}) {
   });
   if (result.error || result.status !== 0) return null;
   return (result.stdout ?? "").trim();
-}
-
-function ghReady() {
-  if (!capture("gh", ["--version"])) return false;
-  return capture("gh", ["auth", "status"]) !== null;
 }
 
 function versionTags() {
@@ -297,22 +300,43 @@ function readLocalizedNotesOrFail(dir) {
   }
 }
 
+/** Annotated tag message for `tag`, trimmed; empty when there is none. */
+function tagNotes(tag) {
+  return capture("git", [
+    "for-each-ref",
+    "--format=%(contents)",
+    `refs/tags/${tag}`,
+  ]) ?? "";
+}
+
 /**
  * Resolve the single notes source: --notes > --notes-file > --notes-dir >
- * docs/release-notes/<version>/ (when present) > git log.
+ * docs/release-notes/<version>/ (when present) > --notes-from-tag > git log.
  */
-function resolveNotes({ args, version }) {
+function resolveNotes({ args, version, tag }) {
   const explicit = [
     args.notes !== undefined,
     !!args.notesFile,
     !!args.notesDir,
+    !!args.notesFromTag,
   ].filter(Boolean).length;
   if (explicit > 1) {
-    fail("use only one of --notes, --notes-file, --notes-dir");
+    fail("use only one of --notes, --notes-file, --notes-dir, --notes-from-tag");
   }
 
   if (args.notes !== undefined) return { mode: "inline" };
   if (args.notesFile) return { mode: "file" };
+
+  if (args.notesFromTag) {
+    const notes = tagNotes(tag);
+    if (!notes) {
+      fail(
+        `tag ${tag} has no annotation message; create an annotated tag ` +
+          "or pass --notes/--notes-file",
+      );
+    }
+    return { mode: "tag", tag, notes };
+  }
 
   const dir = args.notesDir
     ? path.resolve(root, args.notesDir)
@@ -505,52 +529,34 @@ async function runWizard({ args, pkg }) {
     let publish = isYes(
       await wizardAsk(
         prompter,
-        "Publish to GitHub (commit/tag/push/gh release)? (y/N)",
+        "Publish to GitHub (commit/tag/push; the Release workflow builds and publishes)? (y/N)",
         "n",
       ),
     );
     if (publish && !args.dryRun) {
-      if (!ghReady()) {
-        console.log("note: GitHub CLI (gh) is missing or not authenticated.");
+      const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
+      if (dirty) {
+        console.log("note: working tree is dirty; publishing requires a clean tree.");
+        console.log(
+          dirty
+            .split("\n")
+            .slice(0, 10)
+            .map((line) => `  ${line}`)
+            .join("\n"),
+        );
         const local = await wizardAsk(
           prompter,
-          "Skip publishing and build local artifacts only? (Y/n)",
-          "y",
+          "Skip GitHub publishing and build local artifacts only? (y/N)",
+          "n",
         );
         if (isYes(local)) {
           publish = false;
+          args.allowDirty = true;
         } else {
           console.log(
-            "Install gh (`winget install --id GitHub.cli`), run `gh auth login`, then rerun.",
+            "Publishing needs a clean tree: commit or stash the changes above, then rerun.",
           );
           return null;
-        }
-      }
-      if (publish) {
-        const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
-        if (dirty) {
-          console.log("note: working tree is dirty; publishing requires a clean tree.");
-          console.log(
-            dirty
-              .split("\n")
-              .slice(0, 10)
-              .map((line) => `  ${line}`)
-              .join("\n"),
-          );
-          const local = await wizardAsk(
-            prompter,
-            "Skip GitHub publishing and build local artifacts only? (y/N)",
-            "n",
-          );
-          if (isYes(local)) {
-            publish = false;
-            args.allowDirty = true;
-          } else {
-            console.log(
-              "Publishing needs a clean tree: commit or stash the changes above, then rerun.",
-            );
-            return null;
-          }
         }
       }
     }
@@ -629,20 +635,11 @@ function confirm(prompt) {
   });
 }
 
-async function publishRelease({
-  args,
-  version,
-  tag,
-  repo,
-  branch,
-  installerOut,
-  latestPath,
-  notesPath,
-}) {
+async function publishRelease({ args, version, tag, repo, branch }) {
   console.log(`\n==> Publishing ${tag} to GitHub`);
   if (!args.yes) {
     const ok = await confirm(
-      `Commit version files, create/push tag ${tag}, and create the GitHub Release?`,
+      `Commit version files, create/push tag ${tag}, and let the Release workflow publish?`,
     );
     if (!ok) {
       console.log("publish cancelled; local artifacts remain in release-artifacts/.");
@@ -671,49 +668,14 @@ async function publishRelease({
   spawn("git", ["push", "origin", branch]);
   spawn("git", ["push", "origin", tag]);
 
-  spawn("gh", [
-    "release",
-    "create",
-    tag,
-    installerOut,
-    `${installerOut}.sig`,
-    latestPath,
-    "--title",
-    `httpc ${version}`,
-    "--notes-file",
-    notesPath,
-    "--latest",
-  ]);
-  console.log(`Release created: https://github.com/${repo}/releases/tag/${tag}`);
-
-  const endpoint = `https://github.com/${repo}/releases/latest/download/latest.json`;
-  let ready = false;
-  for (let attempt = 1; attempt <= 5; attempt += 1) {
-    try {
-      const response = await fetch(endpoint, { redirect: "follow" });
-      if (response.ok) {
-        const manifest = await response.json();
-        if (manifest.version === version) {
-          ready = true;
-          break;
-        }
-        console.log(
-          `  endpoint check ${attempt}/5: manifest version ${manifest.version ?? "?"} != ${version}`,
-        );
-      } else {
-        console.log(`  endpoint check ${attempt}/5: HTTP ${response.status}`);
-      }
-    } catch (error) {
-      console.log(
-        `  endpoint check ${attempt}/5: ${error instanceof Error ? error.message : String(error)}`,
-      );
-    }
-    await new Promise((resolve) => setTimeout(resolve, 2000));
-  }
   console.log(
-    ready
-      ? `Endpoint verified: ${endpoint}`
-      : `Warning: ${endpoint} not ready yet; verify manually.`,
+    `\nPushed ${tag}. The tag-triggered Release workflow ` +
+      "(.github/workflows/release.yml) will run the checks, build the NSIS " +
+      "installer, and publish the GitHub Release.",
+  );
+  console.log(
+    `Watch: gh run list --workflow release.yml --limit 5` +
+      `  (https://github.com/${repo}/actions/workflows/release.yml)`,
   );
 }
 
@@ -882,7 +844,7 @@ async function main() {
 
   // Validate the notes source before the (slow) build so a missing
   // translation or malformed directory fails fast.
-  const notesInput = resolveNotes({ args, version });
+  const notesInput = resolveNotes({ args, version, tag });
 
   if (args.publish) {
     if (args.allowDirty && !args.dryRun) {
@@ -893,15 +855,6 @@ async function main() {
     }
     const existingTag = capture("git", ["tag", "--list", tag]);
     if (existingTag) fail(`tag already exists locally: ${tag}`);
-    if (!args.dryRun && !ghReady()) {
-      fail(
-        "GitHub publishing requires the GitHub CLI (gh) and authentication.\n" +
-          "Install gh, run `gh auth login`, or omit --publish to only prepare local artifacts.",
-      );
-    }
-    if (args.dryRun && !ghReady()) {
-      console.log("note: --publish requested, but gh is missing/unauthenticated; the real run will stop.");
-    }
     if (args.skipBump) {
       const dirty = (capture("git", ["status", "--porcelain"]) ?? "").trim();
       const allowed = new Set([
@@ -987,13 +940,15 @@ async function main() {
       console.log(`  would use:  ${args.notesFile}`);
     } else if (notesInput.mode === "inline") {
       console.log("  would use:  inline --notes text");
+    } else if (notesInput.mode === "tag") {
+      console.log(`  would use:  annotated tag ${tag} message`);
     } else {
       console.log("  would derive release notes from git log");
     }
     console.log(
       args.publish
-        ? "  would publish: commit version files, tag, push, gh release create"
-        : "  would print: commit/tag/push/GitHub steps (pass --publish to automate)",
+        ? "  would publish: commit version files, tag, push (Release workflow builds and publishes)"
+        : "  would print: commit/tag/push steps (pass --publish to automate)",
     );
     console.log("\ndry run: nothing changed.");
     return;
@@ -1060,6 +1015,9 @@ async function main() {
     notes = readFileSync(path.resolve(root, args.notesFile), "utf8");
   } else if (notesInput.mode === "inline") {
     notes = args.notes;
+  } else if (notesInput.mode === "tag") {
+    notes = notesInput.notes;
+    console.log(`==> Using release notes from annotated tag ${tag}`);
   } else {
     notes = autoReleaseNotes();
     console.log(
@@ -1106,10 +1064,6 @@ async function main() {
   const branch =
     capture("git", ["rev-parse", "--abbrev-ref", "HEAD"]) || "<branch>";
   const rel = path.relative(root, outDir).replaceAll(path.sep, "/");
-  const exe = `${rel}/${path.basename(installerOut)}`;
-  const sig = `${exe}.sig`;
-  const latest = `${rel}/latest.json`;
-  const notesRel = `${rel}/notes.md`;
 
   console.log(`
 ==> Release artifacts ready in ${outDir}
@@ -1122,16 +1076,7 @@ async function main() {
 `);
 
   if (args.publish) {
-    await publishRelease({
-      args,
-      version,
-      tag,
-      repo,
-      branch,
-      installerOut,
-      latestPath,
-      notesPath,
-    });
+    await publishRelease({ args, version, tag, repo, branch });
   } else {
     // The notes source may be dirty too (for example after the dirty-tree
     // fallback); include it so following these steps leaves a complete
@@ -1162,18 +1107,13 @@ Next steps (review before running):
   3. git tag -a ${tag} -m "httpc ${version}"
      git push origin ${branch}
      git push origin ${tag}
-  4. Create/publish GitHub Release ${tag} (NOT draft, NOT prerelease):
-       upload ${exe}
-       upload ${sig}
-       upload ${latest}
-       title: httpc ${version}
-       notes: ${notesRel}
-     Web: https://github.com/${repo}/releases/new?tag=${tag}
-     gh:  gh release create ${tag} "${exe}" "${sig}" "${latest}" --title "httpc ${version}" --notes-file "${notesRel}" --latest
+  4. The tag push triggers .github/workflows/release.yml, which runs the
+     checks, builds the NSIS installer, and publishes the GitHub Release
+     (the local files in ${rel}/ are for reference).
   5. Verify: https://github.com/${repo}/releases/latest/download/latest.json
 
-To automate steps 2-4 next time: commit or stash changes so the tree is clean,
-make sure \`gh auth status\` succeeds, then re-run with --publish.
+To automate steps 2-3 next time: commit or stash changes so the tree is clean,
+then re-run with --publish (local publishing is handled by the Release workflow).
 `);
   }
 

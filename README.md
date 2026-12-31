@@ -220,8 +220,16 @@ npm run lint
 npm run format:check
 ```
 
-There is no CI pipeline yet; `scripts/release.mjs` runs the same format, lint,
-test, and version-consistency checks as a release preflight.
+GitHub Actions runs the same checks on Windows for pushes to
+`feature/desktop-client` and `main` and for pull requests:
+`cargo fmt`, `cargo clippy`, `cargo test`, `npm run lint`, `npm run format:check`,
+`npm test`, `npm run build`, and the version/updater consistency check
+(`.github/workflows/ci.yml`). Pushing a `v<major>.<minor>.<patch>` tag runs
+`.github/workflows/release.yml`, which repeats the checks, builds the NSIS
+installer, and publishes the GitHub Release with `latest.json`; the workflow
+requires the repository secrets `TAURI_SIGNING_PRIVATE_KEY` and
+`TAURI_SIGNING_PRIVATE_KEY_PASSWORD`. `scripts/release.mjs` remains the local
+preflight and artifact builder.
 
 ## Project structure
 

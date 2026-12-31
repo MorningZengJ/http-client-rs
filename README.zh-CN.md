@@ -216,8 +216,14 @@ npm run lint
 npm run format:check
 ```
 
-仓库目前没有 CI 流水线；`scripts/release.mjs` 会在发布前执行与上面相同的
-格式、lint、测试和版本一致性检查。
+GitHub Actions 会在 Windows 上对 `feature/desktop-client`、`main` 的推送以及
+Pull Request 运行与上面相同的检查：`cargo fmt`、`cargo clippy`、`cargo test`、
+`npm run lint`、`npm run format:check`、`npm test`、`npm run build` 以及版本与更新器
+一致性检查（`.github/workflows/ci.yml`）。推送 `v<major>.<minor>.<patch>` 格式的 tag
+会触发 `.github/workflows/release.yml`：重新执行检查、构建 NSIS 安装包，并连同
+`latest.json` 发布 GitHub Release；该 workflow 需要仓库 secrets
+`TAURI_SIGNING_PRIVATE_KEY` 和 `TAURI_SIGNING_PRIVATE_KEY_PASSWORD`。
+`scripts/release.mjs` 仍作为本地预检与产物准备工具保留。
 
 ## 项目结构
 
