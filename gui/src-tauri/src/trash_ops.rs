@@ -8,7 +8,9 @@
 
 use std::collections::HashSet;
 use std::path::{Path, PathBuf};
+#[cfg(httpc_trash_restore)]
 use std::sync::Mutex;
+#[cfg(httpc_trash_restore)]
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use serde::Serialize;
@@ -23,35 +25,33 @@ use crate::path_policy::PathPolicy;
 use crate::roots::{canonical_entry, canonical_roots, dedupe_topmost, removed_roots};
 use crate::settings::SettingsStore;
 
+#[cfg(httpc_trash_restore)]
 const STACK_CAP: usize = 50;
-const RESTORE_SUPPORTED: bool = cfg!(any(
-    target_os = "windows",
-    all(
-        unix,
-        not(any(
-            target_os = "macos",
-            target_os = "ios",
-            target_os = "android"
-        ))
-    )
-));
 
+/// Undo/redo state is only compiled for platforms with trash restore support
+/// (`cfg(httpc_trash_restore)`, set by `build.rs` for Windows and Freedesktop
+/// Unix). The type exists everywhere because the Tauri builder manages it
+/// unconditionally.
 #[derive(Default)]
 pub struct DeleteStacks {
+    #[cfg(httpc_trash_restore)]
     inner: Mutex<Stacks>,
 }
 
+#[cfg(httpc_trash_restore)]
 #[derive(Default)]
 struct Stacks {
     undo: Vec<DeleteOp>,
     redo: Vec<RedoOp>,
 }
 
+#[cfg(httpc_trash_restore)]
 struct DeleteOp {
     removed_roots: Vec<String>,
     items: Vec<(String, trash::TrashItem)>,
 }
 
+#[cfg(httpc_trash_restore)]
 struct RedoOp {
     paths: Vec<String>,
 }
@@ -128,13 +128,7 @@ pub async fn delete_paths(
 
 #[tauri::command]
 pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, IpcError> {
-    #[cfg(any(
-        target_os = "windows",
-        all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        )
-    ))]
+    #[cfg(httpc_trash_restore)]
     {
         let cache = app.state::<ContextCache>().inner().clone();
         let rules_cache = app.state::<HeaderRulesCache>().inner().clone();
@@ -146,13 +140,7 @@ pub async fn undo_delete(app: AppHandle) -> Result<Option<UndoOutcome>, IpcError
         rules_cache.clear();
         Ok(outcome)
     }
-    #[cfg(not(any(
-        target_os = "windows",
-        all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        )
-    )))]
+    #[cfg(not(httpc_trash_restore))]
     {
         let _ = app;
         Ok(None)
@@ -164,13 +152,7 @@ pub async fn redo_delete(
     app: AppHandle,
     roots: Vec<String>,
 ) -> Result<Option<RedoOutcome>, IpcError> {
-    #[cfg(any(
-        target_os = "windows",
-        all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        )
-    ))]
+    #[cfg(httpc_trash_restore)]
     {
         let cache = app.state::<ContextCache>().inner().clone();
         let rules_cache = app.state::<HeaderRulesCache>().inner().clone();
@@ -182,13 +164,7 @@ pub async fn redo_delete(
         rules_cache.clear();
         Ok(outcome)
     }
-    #[cfg(not(any(
-        target_os = "windows",
-        all(
-            unix,
-            not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-        )
-    )))]
+    #[cfg(not(httpc_trash_restore))]
     {
         let _ = (app, roots);
         Ok(None)
@@ -221,31 +197,35 @@ fn delete_blocking(
         deleted,
         failed,
         removed_roots,
+        #[cfg(httpc_trash_restore)]
         items,
     } = deletion;
     // A deleted mount disappears from the backend-owned root list; undo
     // puts it back.
     sync_workspace_roots(app, &[], &removed_roots);
 
-    let state = app.state::<DeleteStacks>();
-    let mut stacks = state
-        .inner
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    if !deleted.is_empty() {
-        // Any effective deletion invalidates the redo branch.
-        stacks.redo.clear();
-    }
-    if !items.is_empty() {
-        stacks.undo.push(DeleteOp {
-            removed_roots: removed_roots.clone(),
-            items,
-        });
-        trim(&mut stacks.undo);
-    }
-    let can_undo = !stacks.undo.is_empty();
-    let can_redo = !stacks.redo.is_empty();
-    drop(stacks);
+    #[cfg(httpc_trash_restore)]
+    let (can_undo, can_redo) = {
+        let state = app.state::<DeleteStacks>();
+        let mut stacks = state
+            .inner
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        if !deleted.is_empty() {
+            // Any effective deletion invalidates the redo branch.
+            stacks.redo.clear();
+        }
+        if !items.is_empty() {
+            stacks.undo.push(DeleteOp {
+                removed_roots: removed_roots.clone(),
+                items,
+            });
+            trim(&mut stacks.undo);
+        }
+        (!stacks.undo.is_empty(), !stacks.redo.is_empty())
+    };
+    #[cfg(not(httpc_trash_restore))]
+    let (can_undo, can_redo) = (false, false);
 
     Ok(DeleteOutcome {
         deleted,
@@ -256,13 +236,7 @@ fn delete_blocking(
     })
 }
 
-#[cfg(any(
-    target_os = "windows",
-    all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    )
-))]
+#[cfg(httpc_trash_restore)]
 fn undo_blocking(app: &AppHandle) -> Result<Option<UndoOutcome>, String> {
     let state = app.state::<DeleteStacks>();
     // Take the operation under the lock, but never hold it across the
@@ -353,13 +327,7 @@ fn undo_blocking(app: &AppHandle) -> Result<Option<UndoOutcome>, String> {
     }))
 }
 
-#[cfg(any(
-    target_os = "windows",
-    all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    )
-))]
+#[cfg(httpc_trash_restore)]
 fn redo_blocking(app: &AppHandle, roots: Vec<String>) -> Result<Option<RedoOutcome>, String> {
     let state = app.state::<DeleteStacks>();
     // As in undo: pop under the lock, do the recycle-bin work outside it,
@@ -435,6 +403,7 @@ struct Deletion {
     deleted: Vec<DeletedEntry>,
     failed: Vec<DeleteFailure>,
     removed_roots: Vec<String>,
+    #[cfg(httpc_trash_restore)]
     items: Vec<(String, trash::TrashItem)>,
 }
 
@@ -469,15 +438,19 @@ fn run_deletion(paths: &[String], roots: &[String]) -> Result<Deletion, String> 
         .map(|(candidate, _)| candidate.canonical.clone())
         .collect();
     let removed_roots = removed_roots(roots, &deleted_canonical);
+    #[cfg(httpc_trash_restore)]
     let items = match_trash_items(&successful);
     let deleted = successful
         .iter()
         .map(|(candidate, is_dir)| DeletedEntry {
             path: candidate.display.clone(),
             is_dir: *is_dir,
+            #[cfg(httpc_trash_restore)]
             undo_available: items
                 .iter()
                 .any(|(display, _)| display == &candidate.display),
+            #[cfg(not(httpc_trash_restore))]
+            undo_available: false,
         })
         .collect();
 
@@ -485,6 +458,7 @@ fn run_deletion(paths: &[String], roots: &[String]) -> Result<Deletion, String> 
         deleted,
         failed,
         removed_roots,
+        #[cfg(httpc_trash_restore)]
         items,
     })
 }
@@ -537,8 +511,9 @@ fn prepare(paths: &[String], roots: &[String]) -> Result<Vec<Candidate>, String>
     Ok(candidates)
 }
 
+#[cfg(httpc_trash_restore)]
 fn match_trash_items(successful: &[(Candidate, bool)]) -> Vec<(String, trash::TrashItem)> {
-    if !RESTORE_SUPPORTED || successful.is_empty() {
+    if successful.is_empty() {
         return Vec::new();
     }
     let started = SystemTime::now()
@@ -584,28 +559,12 @@ fn match_trash_items(successful: &[(Candidate, bool)]) -> Vec<(String, trash::Tr
     matched
 }
 
-#[cfg(any(
-    target_os = "windows",
-    all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    )
-))]
+#[cfg(httpc_trash_restore)]
 fn list_trash() -> Result<Vec<trash::TrashItem>, trash::Error> {
     trash::os_limited::list()
 }
 
-#[cfg(not(any(
-    target_os = "windows",
-    all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    )
-)))]
-fn list_trash() -> Result<Vec<trash::TrashItem>, trash::Error> {
-    Ok(Vec::new())
-}
-
+#[cfg(httpc_trash_restore)]
 fn trim<T>(stack: &mut Vec<T>) {
     if stack.len() > STACK_CAP {
         stack.remove(0);
@@ -623,13 +582,7 @@ fn trash_error_string(error: &trash::Error) -> String {
 /// Only `undo_blocking` (Windows and Freedesktop Unix) restores trash
 /// items, so the restore-specific error text is compiled on those platforms
 /// only.
-#[cfg(any(
-    target_os = "windows",
-    all(
-        unix,
-        not(any(target_os = "macos", target_os = "ios", target_os = "android"))
-    )
-))]
+#[cfg(httpc_trash_restore)]
 fn restore_error_string(error: &trash::Error) -> String {
     match error {
         trash::Error::RestoreCollision { path, .. } => {
