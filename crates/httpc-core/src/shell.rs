@@ -70,6 +70,10 @@ struct ShellOptions {
     max_buffer: Option<usize>,
     shell: Option<ShellChoice>,
     input: Option<String>,
+    // Node's child_process option; only Windows hides the console window.
+    // Kept in the shared shape so JS options deserialize on every platform,
+    // but the field and its accessor are only read on Windows.
+    #[cfg(windows)]
     windows_hide: Option<bool>,
     signal: Option<JsonValue>,
 }
@@ -107,6 +111,7 @@ impl ExecRequest {
         }
     }
 
+    #[cfg(windows)]
     fn windows_hide(&self) -> bool {
         self.options.windows_hide.unwrap_or(true)
     }
